@@ -1,0 +1,104 @@
+\section{Introduction}
+\label{sec:intro}
+
+A MUMPS database is a collection of \emph{globals}: sparse trees whose edges are labelled by
+strings (\emph{subscripts}) and whose nodes may hold string values. Applications store records,
+indexes and cross-references side by side in these trees. The structure of the data, including
+which subscripts are valid keys and which values must refer to existing entries elsewhere in the
+database, is a convention between programs. The language does not record it, and nothing checks it.
+
+SchemaTypes~\cite{schematypes} is a schema language that makes these conventions explicit. A
+SchemaTypes schema has two levels.
+\begin{itemize}
+\item The \emph{index level} describes the logical layer of the database: strings, predicates on
+  strings, and proofs that predicates hold. A predicate such as $\mathit{CustId}(\mathit{cust})$
+  stands for the set of valid customer identifiers.
+\item The \emph{type level} describes the physical layer: dictionaries keyed by strings, records
+  with fixed labels, and string values refined by predicates. A dictionary may be \emph{guarded} by
+  a predicate, which says that its keys satisfy the predicate. A refinement may require a stored
+  string to satisfy a predicate, which is how a schema expresses a reference to an entry stored
+  elsewhere.
+\end{itemize}
+Types are indexed by strings and predicates. Kinds record which proofs an operator needs before
+it can be applied. The \emph{surface language} is the one schema authors write. The specification
+also defines a \emph{core language} that the surface language translates to, and a compilation of
+schemas to test programs in \emph{MiniMUMPS}, a small calculus for reading a database.
+
+\paragraph{This project.}
+The long-term goal is to prove, in Lean, that pieces of MUMPS code preserve schemas: if a program
+runs on a database that conforms to a schema, the database still conforms afterwards. Such
+theorems need a formal account of schemas in the same logic as the programs. This project
+provides that account for the surface language. It embeds the syntax, the judgments and a kind
+checker in Lean~4~\cite{lean4}, and it makes schemas pleasant to write, read and check inside Lean.
+
+The project deliberately does \emph{not} include the compilation of schemas to testers or other
+validation code. The schemas are there to state theorems about programs, not to generate programs.
+The core language and the translation to it are also out of scope for now.
+
+\paragraph{Contributions.}
+\begin{itemize}
+\item \emph{A representation designed for proofs} (\cref{sec:representation}). Index and type
+  variables are de Bruijn indices~\cite{debruijn} that carry the author's names as hints. Proof
+  parameters are not variables: a proof parameter of a kind or a type is a non-binding former, and
+  going under it adds a \emph{hypothesis} to the context. Consequently a sort context is one list
+  of entries, its well-formedness is an ordinary inductive predicate on that list, and no rule needs
+  freshness side conditions, renaming or casts.
+\item \emph{The judgments of the specification as inductive propositions}
+  (\cref{sec:judgments}). There is one constructor per rule, named after the rule. The few
+  deviations from the paper are forced by the representation or make implicit invariants explicit,
+  and they are listed in \cref{sec:comparison}.
+\item \emph{A verified kind checker} (\cref{sec:checker,sec:correctness}). The function
+  \code{kindOf} synthesizes a kind or reports an error with a trail of locations. The main theorem,
+\[
+  \code{kindOf}\;\Omega\;\Gamma\;\tau = \ok{\kappa} \iff \kinding{\Omega}{\Gamma}{\tau}{\kappa},
+\]
+  states soundness and completeness at once. Uniqueness of kinds and decidability of all the
+  judgments follow.
+\item \emph{An embedding of the concrete syntax} (\cref{sec:embedding}). Schemas are written in
+  the syntax of the F\# implementation, directly in Lean files. Its keywords are not reserved
+  elsewhere in Lean. The command \code{schema N := \ldots} defines the abstract syntax tree
+  \code{N} and theorems \code{N.hasKind} and \code{N.isSchema}. The kernel checks these theorems by
+  evaluating the verified checker, so they do not depend on the elaborator.
+\item \emph{Observability} (\cref{sec:observability}). Every predicate of a schema must be
+  readable off the database: it holds of a tuple exactly when the database has data at a location
+  that the tuple determines. A verified check finds the locations, and the \code{schema} command
+  proves \code{N.observable} by kernel evaluation. In proofs about MUMPS functions,
+  \code{Schema.observe} then turns each predicate condition into a \code{\$DATA} test.
+\item \emph{A pretty printer} (\cref{sec:printing}) that turns nameless terms back into the
+  concrete syntax and recovers the derived forms. Shadowed names are renamed in printed types and
+  marked in error messages.
+\item \emph{A test suite} (\cref{sec:testing}) that includes the acceptance and rejection tests of
+  the F\# implementation, with pinned error messages, and round-trip tests for the printer.
+\end{itemize}
+
+The development has 5{,}911 lines of Lean in 25 files, including the examples and tests. It
+requires Lean \code{v4.36.0} and nothing else; in particular it does not use Mathlib. It contains no
+\code{sorry}, and it does not use \code{native\_decide}. \Cref{sec:appendix} lists the modules.
+
+\paragraph{Relation to an earlier formalization.}
+The SchemaTypes repository contains an earlier Lean formalization of the surface language. It
+indexes every syntactic category by the number of predicate variables and string variables in
+scope, splits a context into a predicate segment and a finite set of proofs, and requires
+existentially quantified orderings of those sets. As a result, many of its definitions need casts
+between types such as \code{PrePredApp (0 + n) (0 + m)} and \code{PrePredApp n m}, and its kinding
+judgment for index application is incomplete. \Cref{sec:old} discusses this design and the
+alternatives chosen here. The present development was written from scratch against the
+specification.
+
+\paragraph{Outline.}
+\Cref{sec:language} introduces the surface language through an example.
+\Cref{sec:representation} describes the representation of syntax and contexts,
+\cref{sec:judgments} the judgments, \cref{sec:checker} the kind checker, and
+\cref{sec:correctness} its correctness proof. \Cref{sec:embedding} covers the concrete syntax and
+the \code{schema} command, and \cref{sec:printing} the pretty printer. \Cref{sec:testing}
+describes the tests, and \cref{sec:comparison} compares the development with the specification
+and the F\# implementation. \Cref{sec:mumps} describes a first prototype of the next step: a
+semantics of schemas over database instances, the observability of predicates, a small fragment
+of MUMPS, specifications of MUMPS functions in a MUMPS-like notation, parsers that let both be
+written in that notation, and a proof that one function meets its specification relative to the
+e-commerce schema.
+
+\paragraph{Conventions.}
+Rule names are set in small capitals (\rulename{K-IndApp}). Lean identifiers are set in typewriter
+type (\code{HasKind.iapp}). Unless noted otherwise, every Lean listing, message and printed term
+in this report was copied from the current development or produced by running it.

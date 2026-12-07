@@ -1,0 +1,218 @@
+import SchemaTypes
+
+/-!
+# Schemas that kind check
+
+These are the schemas of `SchemaTypes/Tests/accept` in the F# implementation. Each `schema`
+command fails to elaborate unless the schema kind checks, so building this file runs the tests.
+-/
+
+namespace Examples.Accept
+
+open SchemaTypes.Surface SchemaTypes.Surface.DSL
+
+/-- Applying `T` to `y` must not let `T`'s bound `y` capture the argument. -/
+schema (unobservable) captureAvoidance :=
+  predicates
+    P(a : str, b : str)
+  end
+  type T = (x : str) => { [y : str] P(x, y) : { z : { y : str | P(x, y) } } }
+  in { d : { [y : str] : (T y) } }
+
+/-- A type function whose parameter is itself an index-to-type function with a proof parameter.
+-/
+schema higherKinded :=
+  predicates
+    Q(a : str)
+  end
+  type Apply = (F :: (x : str) -> (pf : prf Q(x)) -> *) => { [k : str] Q(k) : (F k) }
+  type Leaf = (c : str) => prf Q(c) => { self : { s : str | Q(s) }, name : str }
+  in { d : (Apply !Leaf) }
+
+/-- A type function that takes a string and a proof about it. -/
+schema indexAbstraction :=
+  predicates
+    Kind(k : str)
+    Tagged(k : str, x : str | Kind(k))
+  end
+  type Ref = (k : str) => prf Kind(k) => { x : str | Tagged(k, x) }
+  in {
+    kinds : { [k : str] Kind(k) : { [x : str] Tagged(k, x) : "*" } },
+    favorites : { [k : str] Kind(k) : { best : (Ref k) } }
+  }
+
+/-- A string literal as a predicate argument. -/
+schema literalArgument :=
+  predicates
+    P(k : str, x : str)
+  end
+  in {
+    tagged : { [k, x : str] P(k, x) : "*" },
+    best : { z : str | P("gold", z) }
+  }
+
+/-- A dictionary with two guards, which together supply the proofs that `R` requires. -/
+schema (unobservable) multipleGuards :=
+  predicates
+    P(a : str)
+    Q(a : str)
+    R(a : str | P(a), Q(a))
+  end
+  in {
+    ps : { [x : str] P(x) : "*" },
+    qs : { [x : str] Q(x) : "*" },
+    d : { [x : str] P(x), Q(x) : { [y : str] R(x) : { p : { z : str | P(z) } } } }
+  }
+
+/-- A predicate with no string arguments. -/
+schema (unobservable) nullaryPredicate :=
+  predicates
+    Flag()
+  end
+  in { d : { [k : str] Flag() : str } }
+
+/-- A predicate passed as the argument of an index-to-type function. -/
+schema predicateArgument :=
+  predicates
+    Q(a : str)
+  end
+  type Keyed = (P : pred (x : str)) => { [k : str] P(k) : { other : { o : str | P(o) } } }
+  in { d : (Keyed Q) }
+
+/-- Type-to-type functions applied with `!`. -/
+schema typeApplication :=
+  predicates
+    Q(a : str)
+  end
+  type Keyed = (V :: *) => { [k : str] Q(k) : V }
+  in { d : (Keyed !{ name : str }), e : (Keyed !{ o : str | Q(o) }) }
+
+/-! The following two schemas are rejected by the F# implementation's code generator, because
+no dictionary can serve as a decision procedure for their refinements. They are well kinded, and
+code generation is out of scope here. -/
+
+/-- No dictionary is keyed by `P`, so a tester could not decide `P(z)`. -/
+schema (unobservable) noDecisionProcedure :=
+  predicates
+    P(a : str)
+  end
+  in { d : { p : { z : str | P(z) } } }
+
+/-- The only dictionary keyed by `R` has a key that no proof constrains. -/
+schema (unobservable) unconstrainedKey :=
+  predicates
+    Q(a : str)
+    R(a : str)
+  end
+  in {
+    d : { [c : str] Q(c) : { [x : str] Q(c) : { [y : str] R(y) : "*" } } },
+    e : { [c : str] Q(c) : { r : { z : str | R(z) } } }
+  }
+
+/-! ## Kinds of type operators -/
+
+/-- info: (Q : pred (a : str)) -> (x : str) -> prf Q(x) -> ** -/
+#guard_msgs in
+#kind (Q : pred (a : str)) => (x : str) => prf Q(x) => { s : { y : str | Q(y) } }
+
+/-- info: (* -> *) -> * -/
+#guard_msgs in
+#kind (F :: * -> *) => (F !str)
+
+/-- info: (P : pred (x : str)) -> * -/
+#guard_msgs in
+#kind (P : pred (x : str)) => { [k : str] P(k) : str }
+
+/-- A predicate that requires fewer string sorts may be passed where a predicate on literals is
+expected (`Q-Pred` is contravariant in the string sorts). -/
+schema (unobservable) predicateSubsort :=
+  predicates
+    Q(a : str)
+  end
+  type Keyed = (P : pred (x : "a")) => { [k : "a"] P(k) : str }
+  in { d : (Keyed Q) }
+
+/-- Populated types (`**`) may be passed where proper types (`*`) are expected. -/
+schema populatedSubkind :=
+  type Wrap = (V :: *) => { v : V }
+  in { d : (Wrap !str) }
+
+/-- `in` makes a subset dictionary: its keys may be any of the strings that satisfy the guards. In `allCards`, the second guard needs the proof that the
+first one supplies. -/
+schema (unobservable) subsetGuards :=
+  predicates
+    CustId(c : str)
+    CardId(c : str, k : str | CustId(c))
+  end
+  in {
+    customers : { [c : str] CustId(c) : { cards : { [k : str] in CardId(c, k) : "*" } } },
+    allCards : { [c, k : str] in CustId(c), CardId(c, k) : "*" }
+  }
+
+/-! ## Beyond the F# tests -/
+
+/-- `str+` is the sort of the nonempty strings. A nonempty literal is a nonempty string, so
+`Code("A")` kind checks, and `str+` is also a type. -/
+schema nonemptyStrings :=
+  predicates
+    Code(c : str+)
+    Alias(a : str+, c : str+ | Code(c))
+  end
+  in {
+    codes : { [c : str+] Code(c) : { label : str+, note : str } },
+    aliases : { [a : str+, c : str+] Code(c), Alias(a, c) : "*" },
+    fallback : { x : "A" | Code(x) }
+  }
+
+/-- The requirement `Region(r)` justifies the outer guard on the path to `Store`'s location
+(compare `Reject.unjustifiedGuard`). -/
+schema regions :=
+  predicates
+    Region(r : str)
+    Store(r : str, s : str | Region(r))
+  end
+  in { regions : { [r : str] Region(r) : { name : str, stores : { [s : str] Store(r, s) : "*" } } } }
+
+/--
+info: Store at ^regions(r,"stores",s)
+Region at ^regions(r)
+-/
+#guard_msgs in
+#eval (List.range 2).forM fun i => IO.println (regions.showLocation i)
+
+/-- `Owns(k, c)` lists the card before the customer, but the customer is the outer key: the location
+uses component 1 of the tuple first. -/
+schema permutedKeys :=
+  predicates
+    Cust(c : str)
+    Owns(k : str, c : str | Cust(c))
+  end
+  in { customers : { [c : str] Cust(c) : { name : str, cards : { [k : str] Owns(k, c) : "*" } } } }
+
+/-- info: Owns at ^customers(c,"cards",k) -/
+#guard_msgs in
+#eval IO.println (permutedKeys.showLocation 0)
+
+/--
+info: [SchemaTypes.Surface.Obs.Seg.field "customers",
+ SchemaTypes.Surface.Obs.Seg.comp 1,
+ SchemaTypes.Surface.Obs.Seg.field "cards",
+ SchemaTypes.Surface.Obs.Seg.comp 0]
+-/
+#guard_msgs in
+#eval permutedKeys.locate 0
+
+/-- The first dictionary guarded by `Code` is a subset dictionary, which cannot be its location; the
+search moves on to the second. -/
+schema secondCandidate :=
+  predicates Code(c : str) end
+  in {
+    favourites : { [c : str] in Code(c) : "*" },
+    codes : { [c : str] Code(c) : "*" }
+  }
+
+/-- info: Code at ^codes(c) -/
+#guard_msgs in
+#eval IO.println (secondCandidate.showLocation 0)
+
+end Examples.Accept

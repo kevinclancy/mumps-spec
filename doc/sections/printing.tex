@@ -1,0 +1,100 @@
+\section{Printing}
+\label{sec:printing}
+
+The printer (\code{Pretty.lean}) turns nameless terms back into the concrete syntax. It is used for
+\code{toString}, for the \code{\#kind} and \code{\#check\_schema} commands, and for every type,
+kind, sort and formula that appears in an error message. It has two jobs. It must choose names for
+de Bruijn indices without ever misattributing a variable, and it must recover the derived forms that
+the elaborator expanded.
+
+\subsection{Choosing names}
+
+The printer takes the list of names in scope, innermost first, and prints $\db{i}$ as the $i$-th
+name. Name hints are only hints: two binders may carry the same hint, and the inner one then
+shadows the outer one. The printer handles shadowing in two ways.
+
+\paragraph{Binders in printed terms are renamed.}
+When the printer goes under a binder whose hint is already in scope, it renames the binder by
+adding primes until the name is fresh (\code{freshName}). The renamed binder is printed with its new
+name, and references to it use that name. For example, the schema
+\begin{lean}
+predicates P(a : str) Q(a : str) end
+{ d : { [x : str] P(x) : { [x : str] Q(x) : { r : { y : str | P(x) } } } } }
+\end{lean}
+is printed as
+\begin{leanout}
+predicates P(a : str) Q(a : str) end { d : { [x : str] P(x) : { [x' : str] Q(x') :
+{ r : { y : str | P(x') } } } } }
+\end{leanout}
+The inner $x$ becomes $x'$, and the reference to it in $P(x')$ is printed accordingly. The anonymous
+hint \code{\_} is never renamed. Renaming is conservative: a binder is renamed even when the outer
+variable of the same name is not used inside it.
+
+\paragraph{Context variables in error messages are marked.}
+An error message prints formulas and kinds in a context whose binders the user has already seen,
+so renaming them would be confusing. Instead the innermost variable with a given name keeps its name,
+and each outer variable that it shadows gets a \code{✝} suffix (\code{displayNames}). This is the
+convention Lean uses for inaccessible hypotheses. In the message of \cref{sec:checker},
+\begin{leanout}
+... (the context contains proofs of Q(x), P(x✝))
+\end{leanout}
+\code{x} is the inner key and \code{x✝} the outer one. \code{displayNames} processes the names from
+the outermost inwards, and adds \code{✝} as many times as needed to make a name distinct from the
+names inside it.
+
+\paragraph{Unbound variables.}
+An index with no name in scope prints as \code{\#i}. This happens only for ill-scoped terms, for
+example a type built by hand and checked in the empty context. In that case the checker reports an
+``unbound'' error that mentions the index.
+
+\subsection{Recovering the derived forms}
+
+The elaborator expands several derived forms (\cref{fig:derived}). Without recovery, a printed
+schema would be much longer than its source and hard to read. The printer recognizes the following
+shapes.
+\begin{itemize}
+\item $\refine{\_}{c}{\true}$ prints as \code{str} or \code{"s"}.
+\item A dictionary with no guards whose value is a dictionary \emph{of the same mode} is merged
+  with it, so a chain prints as one dictionary with several keys (\code{ppDict}). The mode must
+  match because the elaborator gives the whole chain the mode of its innermost dictionary
+  (\cref{sec:derived}). A subset dictionary whose value is a total dictionary therefore prints as
+  two dictionaries, as written.
+\item A subset dictionary prints with \code{in} before its guards, or with no guards at all if it
+  has none.
+\item Index abstractions and kind parameters whose hint is \code{\_} print in the anonymous forms
+  \code{q => τ} and \code{q -> κ}. Proof abstractions and proof parameters print as
+  \code{prf φ => τ} and \code{prf φ -> κ}.
+\item Nested applications print as one application with several arguments, with \code{!} before
+  type arguments. Nested type definitions print as one sequence of \code{type} definitions.
+\end{itemize}
+A schema prints as its \code{predicates} block, if it declares predicates, followed by its body
+(\code{ppSchema}). The type printer, \code{ppTy} and its helpers, is a family of mutually recursive \code{partial}
+functions. These functions are never used in proofs. They are also never evaluated by the kernel, because messages are built only on
+failure (\cref{sec:checker}).
+
+\subsection{Round trips}
+
+The printer and the elaborator should be inverse to each other, up to name hints.
+
+\begin{conjecture}[Round trip]
+If $S$ is the elaboration of some concrete schema, then elaborating the printed form of $S$
+gives back $S$, up to name hints:
+\[
+  \mathit{erase}(\sem{\mathit{print}(S)}) = \mathit{erase}(S)
+\]
+where $\mathit{erase}$ replaces every name hint, but not record labels, with the empty string.
+\end{conjecture}
+
+This is not proven. Proving it would require a model of Lean's parser. Instead it is tested
+(\cref{sec:testing}): the command \code{\#test\_roundtrip N} prints the schema \code{N}, parses the
+printed text with Lean's parser in the category \code{st\_schema}, elaborates it, and compares the
+\code{ToExpr} embeddings of the erased terms.
+
+Two restrictions apply. First, the property is stated for terms in the image of the elaborator.
+Some hand-built terms have no concrete syntax. A \emph{total} dictionary with no guards cannot be
+written, because a dictionary written without guards is a subset dictionary. The printer gives it
+the guard \code{true}, which has the same meaning but elaborates to a different term (test in
+\code{Examples/RoundTrip.lean}). Second,
+type definitions are not renamed when they shadow each other. This is harmless for elaborated terms,
+which cannot refer to a shadowed definition, but a hand-built term that does so would print
+incorrectly.

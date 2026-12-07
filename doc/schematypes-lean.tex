@@ -1,0 +1,191 @@
+% SchemaTypes in Lean: project report.
+% Build with:  latexmk schematypes-lean.tex   (uses LuaLaTeX; see latexmkrc)
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amsthm}
+\usepackage{fontspec}
+\usepackage{unicode-math}
+\setmathfont{Latin Modern Math}
+% Lean source uses many Unicode symbols; fall back to math fonts for the few that DejaVu Sans Mono
+% lacks.
+\directlua{luaotfload.add_fallback("monofallback",
+  {"STIXTwoMath:mode=harf;", "Apple Symbols:mode=harf;"})}
+\setmonofont{DejaVu Sans Mono}[Scale=MatchLowercase, RawFeature={fallback=monofallback}]
+
+\usepackage{microtype}
+\usepackage{mathpartir}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{fancyvrb}
+\usepackage[section]{placeins}
+\usepackage{tocloft}
+\setlength{\cftbeforesecskip}{4pt}
+\renewcommand{\cftsecfont}{\bfseries\small}
+\renewcommand{\cftsecpagefont}{\bfseries\small}
+\renewcommand{\cftsubsecfont}{\small}
+\renewcommand{\cftsubsecpagefont}{\small}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+
+\setlist{itemsep=2pt, topsep=4pt}
+
+% let figures share pages with text
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.9}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.8}
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{conjecture}[theorem]{Conjecture}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+% ---------------------------------------------------------------------------------------------
+% Code
+\DefineVerbatimEnvironment{lean}{Verbatim}
+  {fontsize=\small, frame=leftline, framerule=0.6pt, rulecolor=\color{black!25},
+   xleftmargin=1.2em, framesep=0.8em}
+\DefineVerbatimEnvironment{leanout}{Verbatim}
+  {fontsize=\small, frame=single, framerule=0.4pt, rulecolor=\color{black!25},
+   xleftmargin=1.2em, xrightmargin=1.2em, framesep=0.6em}
+\newcommand{\code}[1]{\texttt{#1}}
+
+% ---------------------------------------------------------------------------------------------
+% Notation (following doc/surface-and-core.tex where possible)
+\newcommand{\kw}[1]{\mathsf{#1}}
+\newcommand{\str}{\kw{str}}
+\newcommand{\strplus}{\kw{str}^{+}}
+\newcommand{\lit}[1]{\kw{lit}\,#1}
+\newcommand{\prop}{\kw{prop}}
+\newcommand{\prf}[1]{\kw{prf}\;#1}
+\newcommand{\pred}[1]{\kw{pred}\;#1}
+\newcommand{\true}{\kw{true}}
+\newcommand{\letin}[3]{\kw{let}\;#1 = #2\;\kw{in}\;#3}
+\newcommand{\proper}{\ast}
+\newcommand{\populated}{\ast^{+}}
+\newcommand{\kall}[3]{\forall #1{:}#2.\,#3}
+\newcommand{\kimp}[2]{\kw{prf}\;#1 \to #2}
+\newcommand{\gdict}[4]{\{[#1 : #2]\ #3 : #4\}}
+\newcommand{\sdict}[4]{\{[#1 : #2]\ \kw{in}\ #3 : #4\}}
+\newcommand{\refine}[3]{\{#1 : #2 \mid #3\}}
+\newcommand{\iabs}[3]{\lambda #1{:}#2.\,#3}
+\newcommand{\pabs}[2]{\lambda\,\kw{prf}\;#1.\,#2}
+\newcommand{\tabs}[3]{\lambda #1{:}#2.\,#3}
+\newcommand{\union}[1]{\textstyle\bigcup #1}
+\newcommand{\iapp}[2]{#1\,[#2]}
+\newcommand{\emptyctx}{\diamond}
+\newcommand{\proves}{\Vdash}
+\newcommand{\isprop}{\ \kw{prop}}
+\newcommand{\ishyps}{\ \kw{hyps}}
+\newcommand{\discharge}[3]{#1 \vdash #2 \rightsquigarrow #3}
+\newcommand{\kinding}[4]{#1 \mid #2 \vdash #3 : #4}
+\newcommand{\rulename}[1]{\textsc{#1}}
+\newcommand{\db}[1]{\mathtt{\##1}}
+\newcommand{\shiftop}{{\uparrow}}
+\newcommand{\liftop}[1]{{\Uparrow^{#1}}}
+\newcommand{\sem}[1]{\lBrack #1 \rBrack}
+\newcommand{\hyps}{\mathrm{hyps}}
+\newcommand{\kjoin}{\textstyle\bigsqcup}
+\newcommand{\ok}[1]{\kw{ok}\;#1}
+\newcommand{\err}[1]{\kw{error}\;#1}
+\newcommand{\judgmentbox}[2]{\medskip\noindent\fbox{$#1$}\quad #2\par\vspace{-1.2\baselineskip}}
+
+\newtcolorbox{proposalbox}{colback=black!3, colframe=black!40, boxrule=0.5pt, arc=1pt,
+  left=6pt, right=6pt, top=4pt, bottom=4pt}
+
+\title{\textbf{SchemaTypes in Lean}\\[4pt]
+  \large An embedding of the surface language with a verified kind checker}
+\author{}
+\date{Project report \textperiodcentered{} December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+SchemaTypes is a dependently sorted schema language for hierarchical MUMPS databases. Its
+\emph{surface language} describes the logical layer of a database with strings, predicates on
+strings and proofs that predicates hold, and the physical layer with dictionaries, records and
+refined strings. This report describes a Lean~4 embedding of that surface language. The embedding
+represents variables by de Bruijn indices that carry name hints. It treats proof parameters as
+hypotheses rather than as variables, which makes every sort context a single list of entries. The
+paper's kinding rules are inductive propositions. A structurally recursive kind checker is proven
+sound and complete for them, which also yields uniqueness of kinds and decidability of every
+judgment. Schemas are written in the concrete syntax of the F\# implementation, directly in Lean
+source files. A \code{schema} command elaborates such a schema to abstract syntax and proves that
+it is well kinded, and that every predicate is observable: it can be read off a conforming
+database at a location that the tuple determines. The Lean kernel checks both proofs by evaluating
+verified checkers. A pretty printer recovers the concrete syntax, including the derived forms, from the
+nameless representation. The development has about 5{,}900 lines of Lean, with no dependencies
+and no unproven assertions. Its purpose is to support proofs that MUMPS programs preserve schemas.
+The last part of the report describes a first prototype: a semantics of schemas over database
+instances, a small fragment of MUMPS, functions and specifications written in MUMPS-like notation
+and parsed in Lean, and a proof that a function that adds a card meets its specification relative to the
+example schema.
+\end{abstract}
+
+\setcounter{tocdepth}{1}
+\tableofcontents
+\newpage
+
+\input{sections/introduction}
+\input{sections/language}
+\input{sections/representation}
+\input{sections/judgments}
+\input{sections/checker}
+\input{sections/correctness}
+\input{sections/embedding}
+\input{sections/printing}
+\input{sections/testing}
+\input{sections/comparison}
+\input{sections/mumps}
+\input{sections/conclusion}
+
+\begin{thebibliography}{99}
+\bibitem{schematypes}
+SchemaTypes, \emph{surface-language} branch.
+\url{https://github.com/kevinclancy/SchemaTypes/tree/surface-language}. The specification is
+\code{doc/surface-and-core.tex}; the F\# implementation is in \code{SchemaTypes/}.
+
+\bibitem{debruijn}
+N.~G. de~Bruijn. Lambda calculus notation with nameless dummies, a tool for automatic formula
+manipulation, with application to the Church--Rosser theorem. \emph{Indagationes Mathematicae},
+34(5):381--392, 1972.
+
+\bibitem{lean4}
+L.~de~Moura and S.~Ullrich. The Lean~4 theorem prover and programming language. In
+\emph{Automated Deduction -- CADE 28}, LNCS 12699, pages 625--635. Springer, 2021.
+
+\bibitem{macros}
+S.~Ullrich and L.~de~Moura. Beyond notations: Hygienic macro expansion for theorem proving
+languages. \emph{Logical Methods in Computer Science}, 18(2), 2022.
+
+\bibitem{locallynameless}
+A.~Charguéraud. The locally nameless representation. \emph{Journal of Automated Reasoning},
+49(3):363--408, 2012.
+
+\bibitem{autosubst}
+S.~Schäfer, T.~Tebbi, and G.~Smolka. Autosubst: Reasoning with de Bruijn terms and parallel
+substitutions. In \emph{Interactive Theorem Proving (ITP 2015)}, LNCS 9236, pages 359--374.
+Springer, 2015.
+
+\bibitem{mumps}
+ANSI/MDC X11.1-1995. \emph{Information Technology -- Programming Languages -- M}. American
+National Standards Institute, 1995.
+\end{thebibliography}
+
+\appendix
+\input{sections/appendix}
+
+\end{document}

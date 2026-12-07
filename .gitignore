@@ -1,0 +1,10 @@
+/.lake
+.DS_Store
+
+# LaTeX intermediates (the PDF itself is committed)
+/doc/*.aux
+/doc/*.fdb_latexmk
+/doc/*.fls
+/doc/*.log
+/doc/*.out
+/doc/*.toc

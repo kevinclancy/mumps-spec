@@ -1,0 +1,171 @@
+\section{Correctness of the checker}
+\label{sec:correctness}
+
+\code{Correctness.lean} proves that each checking function decides its judgment, and
+\code{Metatheory.lean} proves that the subsorting and subkinding relations are preorders. This
+section states the results and describes the proof techniques.
+
+\subsection{Statements}
+
+\Cref{tab:correctness} lists the correctness lemmas for the deciders and the checking functions.
+Each is a bi-implication between the success of a function and the corresponding judgment.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{ll}
+\toprule
+Lemma & Statement \\
+\midrule
+\code{StrSort.le\_iff} & $\code{c.le d} = \true \iff c \leq d$ \\
+\code{IdxSort.le\_iff} & $\code{q.le q'} = \true \iff q \leq q'$ \\
+\code{Kind.le\_iff} & $\code{κ.le κ'} = \true \iff \kappa \leq \kappa'$ \\
+\code{Ctx.entails\_iff} & $\code{Ω.entails φ} = \true \iff \Omega \proves \varphi$ \\
+\code{checkFormula\_ok\_iff} & $\code{checkFormula Ω φ} = \ok{()} \iff \Omega \vdash \varphi \isprop$ \\
+\code{checkHyps\_ok\_iff} & $\code{checkHyps Ω φs} = \ok{()} \iff \Omega \vdash \overline{\varphi} \ishyps$ \\
+\code{checkSort\_ok\_iff} & $\code{checkSort Ω q} = \ok{()} \iff \Omega \vdash q$ \\
+\code{checkCtx\_ok\_iff} & $\code{checkCtx Ω} = \ok{()} \iff \Omega \vdash$ \\
+\code{checkKind\_ok\_iff} & $\code{checkKind Ω κ} = \ok{()} \iff \Omega \vdash \kappa$ \\
+\code{discharge\_ok\_iff} & $\code{discharge Ω κ} = \ok{\kappa'} \iff \discharge{\Omega}{\kappa}{\kappa'}$ \\
+\code{kindOf\_ok\_iff} & $\code{kindOf Ω Γ τ} = \ok{\kappa} \iff \kinding{\Omega}{\Gamma}{\tau}{\kappa}$ \\
+\code{checkSchema\_ok\_iff} & $\code{checkSchema S} = \ok{\kappa} \iff
+  \Omega_S \vdash {} \wedge \kinding{\Omega_S}{\emptyctx}{\tau_S}{\kappa} \wedge \kappa \leq \proper$ \\
+\code{isSchema\_iff} & $\code{isSchema S} = \true \iff S \text{ is a schema}$ \\
+\bottomrule
+\end{tabular}
+\caption{Correctness lemmas}
+\label{tab:correctness}
+\end{table}
+
+\begin{theorem}[Soundness and completeness; \code{kindOf\_ok\_iff}]
+\label{thm:main}
+For all $\Omega$, $\Gamma$, $\tau$ and $\kappa$,
+\[
+  \code{kindOf}\ \Omega\ \Gamma\ \tau = \ok{\kappa} \iff \kinding{\Omega}{\Gamma}{\tau}{\kappa}.
+\]
+\end{theorem}
+
+The direction from left to right is soundness: every kind the checker returns is derivable. The
+direction from right to left is completeness: if $\tau$ has kind $\kappa$, the checker returns
+$\kappa$. In particular, the checker never fails on a well-kinded type, so every error message
+describes a type that has no kind. Since \code{kindOf} is a function, the theorem has two
+immediate corollaries.
+
+\begin{corollary}[Uniqueness of kinds; \code{HasKind.unique}]
+\label{thm:unique}
+If $\kinding{\Omega}{\Gamma}{\tau}{\kappa_1}$ and $\kinding{\Omega}{\Gamma}{\tau}{\kappa_2}$, then
+$\kappa_1 = \kappa_2$.
+\end{corollary}
+
+\begin{corollary}[Decidability]
+\code{WfFormula}, \code{WfSort}, \code{WfCtx}, \code{WfKind}, \code{HasKind}, \code{IsSchema} and the three
+subsorting and subkinding relations have \code{Decidable} instances, built from the checker with
+\code{decidable\_of\_iff}.
+\end{corollary}
+
+Uniqueness is syntactic. It includes the name hints of the kind, which are the hints of the binders
+in $\tau$ from which the kind was built.
+
+\subsection{Proof technique}
+
+\paragraph{Reasoning about \code{Except}.}
+The proofs never unfold the monad by hand. A small simp set turns a statement about a successful
+computation into a statement about the successes of its parts:
+\[
+\begin{array}{lcl}
+(x \mathbin{>\!\!>\!\!=} f) = \ok{b} & \iff & \exists a.\ x = \ok{a} \wedge f\,a = \ok{b}
+  \qquad (\code{Except.bind\_eq\_ok}) \\
+\code{pure}\ a = \ok{b} & \iff & a = b \\
+\code{throw}\ e = \ok{b} & \iff & \bot \\
+\code{ensure}\ b\ \mathit{msg} = \ok{()} & \iff & b = \true \\
+\code{within}\ \mathit{loc}\ x = \ok{a} & \iff & x = \ok{a}
+\end{array}
+\]
+Together with \code{exists\_unit} (to discharge $\exists u : \code{Unit}$) and the correctness
+lemmas of the sub-checks, \code{simp only} rewrites the left-hand side of each case of
+\cref{thm:main} into a conjunction of premises. That conjunction has the shape of the matching
+rule. Each direction is then a single \code{rintro} followed by the constructor, or a \code{cases}
+on the derivation followed by an anonymous-constructor term. For example, the dictionary case is:
+\begin{lean}
+  | .dict x c m gs τ, Ω, Γ, κ => by
+    simp only [kindOf, Except.bind_eq_ok, within_eq_ok, exists_unit, ensure_eq_ok,
+      Except.pure_eq_ok, checkHyps_ok_iff, Kind.le_iff, kindOf_ok_iff τ]
+    constructor
+    · rintro ⟨h₁, κ', h₂, h₃, rfl⟩; exact .dict h₁ h₂ h₃
+    · intro h; cases h with | dict h₁ h₂ h₃ => exact ⟨h₁, _, h₂, h₃, rfl⟩
+\end{lean}
+The error messages play no role in the proofs. \code{within\_eq\_ok} erases the location, and
+\code{ensure\_eq\_ok} erases the message.
+
+\paragraph{Case analysis on intermediate results.}
+For applications the checker matches on the kind of the operator. The proof introduces
+the existential witness for that kind, does \code{cases} on its constructor, and simplifies the
+remaining \code{match}. In the cases that do not fit, the \code{match} reduces to \code{throw}, and
+simp closes the goal. For \rulename{K-IndApp} the proof also does \code{cases} on the result of
+\code{e.sortIn Ω}, which the checker matches on too.
+
+\paragraph{Mutual structural recursion in proofs.}
+\Cref{thm:main} is proven by mutual structural recursion on $\tau$, together with a lemma
+\code{kindOf\_ok\_iff\_fields} for the fields of a record. The recursion follows the definition of
+\code{kindOf}: the recursive calls \code{kindOf\_ok\_iff τ} in a simp set are exactly the
+induction hypotheses. The two theorems are recursive functions over the same nested inductive type
+as the checker, and Lean checks their termination in the same way.
+
+\paragraph{Records.}
+The record case is the only one where the checker and the rule are structured differently. The
+checker produces a list of kinds through \code{kindOfFields}, and the rule quantifies over a
+function $k$ from fields to kinds. For soundness the proof takes
+\[
+  k(f) = \begin{cases} \kappa & \text{if } \code{kindOf Ω Γ f.2} = \ok{\kappa} \\
+  \proper & \text{otherwise} \end{cases}
+  \qquad (\code{fieldKind})
+\]
+and shows that \code{fs.map k} equals the list the checker computed. For completeness it maps
+$k$ over the fields to obtain that list.
+
+\paragraph{Subkinding.}
+\code{Kind.le\_ge\_iff} proves the correctness of \code{Kind.le} and \code{Kind.ge} together:
+\[
+  \forall \kappa_2.\ (\code{κ₁.le κ₂} = \true \iff \kappa_1 \leq \kappa_2) \wedge
+  (\code{κ₁.ge κ₂} = \true \iff \kappa_2 \leq \kappa_1),
+\]
+by induction on $\kappa_1$, generalizing $\kappa_2$. The mutual definition becomes a single
+induction, because both functions recurse on their first argument. When the head constructors of
+$\kappa_1$ and $\kappa_2$ differ, both sides are false. A local tactic macro, \code{kind\_le\_leaf},
+closes these cases.
+
+\subsection{Metatheory}
+
+\code{Metatheory.lean} proves that string subsorting, subsorting and subkinding are reflexive and
+transitive, and registers \code{Std.Refl} and \code{Trans} instances so that \code{calc} chains
+work for subkinding.
+
+\begin{lemma}[\code{Kind.Le.trans}]
+If $\kappa_1 \leq \kappa_2$ and $\kappa_2 \leq \kappa_3$, then $\kappa_1 \leq \kappa_3$.
+\end{lemma}
+
+The proof is by induction on the \emph{middle} kind $\kappa_2$, with $\kappa_1$ and $\kappa_3$
+universally quantified. Induction on the first derivation fails because of the contravariant
+premise of \rulename{SK-Arrow}. For arrows, the derivations give $\kappa_2' \leq \kappa_1'$ and
+$\kappa_3' \leq \kappa_2'$ for the domains, which must be composed in the order opposite to the
+induction hypothesis's. With induction on the middle kind, the hypothesis for the middle domain
+$\kappa_2'$ applies in either order.
+
+\paragraph{What is not proven yet.}
+The development has no weakening or substitution lemmas for kinding, and no regularity lemma
+(``if $\Omega \vdash$ and $\kinding{\Omega}{\Gamma}{\tau}{\kappa}$ then $\Omega \vdash \kappa$'').
+These are not needed to decide kinding, nor by the semantics of types, which uses closures
+instead of substitution (\cref{sec:mumps}). They will be needed for a semantics of kinds and for
+general lemmas about preservation, and \cref{sec:mumps-roadmap} lists them.
+
+\subsection{Trusted base}
+
+\code{\#print axioms} on any of the generated \code{isSchema} theorems reports
+\begin{leanout}
+'Examples.ECommerce.isSchema' depends on axioms: [propext, Classical.choice, Quot.sound]
+\end{leanout}
+These are Lean's standard axioms. They enter through library lemmas used by \code{simp}, not
+through the definitions of the judgments. The development does not use \code{native\_decide} or
+\code{Lean.ofReduceBool}, so the compiler is not trusted. To believe that a schema is well kinded,
+one must trust the Lean kernel and read the definitions in \code{Syntax.lean}, \code{Context.lean}
+and \code{Judgments.lean}. One need not read the checker, the correctness proofs, the elaborator,
+or the printer. \Cref{sec:trust-dsl} discusses what the elaborator is trusted for.

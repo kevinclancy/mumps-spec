@@ -1,0 +1,330 @@
+\section{Embedding the concrete syntax}
+\label{sec:embedding}
+
+Schema authors should not have to write de Bruijn indices. The directory \code{DSL/} extends
+Lean's parser with the concrete syntax of the F\# implementation and elaborates it to the abstract
+syntax. The extension uses Lean's syntax categories and elaborators~\cite{macros}, so schemas are
+parsed by Lean itself, errors appear in the editor at the right place, and the result is an
+ordinary Lean term.
+
+\subsection{Grammar}
+
+\Cref{fig:grammar} gives the grammar. In \code{DSL/Syntax.lean}, each nonterminal is a syntax
+category, declared with the command \code{declare\_syntax\_cat}, and each alternative is one
+\code{syntax} declaration. The grammar follows \code{Parser.fsy} of the F\# implementation, with these
+differences:
+\begin{itemize}
+\item comments are Lean comments, \code{-{}-} and \code{/- -/}, instead of \code{//};
+\item kinds may be parenthesized, so that higher-order kinds such as \code{(* -> *) -> *} can be
+  written;
+\item a kind may have an anonymous index parameter, \code{q -> κ}, mirroring the anonymous
+  abstraction \code{q => τ} of types. The printer uses this form for proof parameters,
+  \code{prf φ -> κ};
+\item a signature may have an empty string section and a nonempty proof section, as in
+  \code{Flag( | Ready())}. The F\# parser cannot express such a signature;
+\item a dictionary may be written \code{\{ [p :\ str] in PurchaseId(p) :\ τ \}}. The keyword
+  \code{in} makes a \emph{subset} dictionary: the keys present may be any of the strings that
+  satisfy the guards rather than all of them (\cref{sec:dict-modes}). The F\# implementation
+  expresses this with a \code{predicates} block placed just around the dictionary instead;
+\item the string sort \code{str+} admits the nonempty strings, and \code{str+} is also the type
+  $\refine{\_}{\strplus}{\true}$. The specification has only \code{str} and literals. The token
+  is \code{str} followed by \code{+} without whitespace, so \code{str+} is not a new keyword of Lean;
+\item a \code{predicates} block may only begin a schema, where it declares the predicates that the
+  schema is parameterized by (\cref{sec:schemas-elab}). It is not a type. In the F\#
+  implementation it is a type former that may occur anywhere a type may, and stands for nested
+  unions. There are no unions here.
+\end{itemize}
+
+\begin{figure}[tbp]
+\small
+\[
+\begin{array}{@{}r@{\ \ }c@{\ \ }l@{\qquad}l@{}}
+\mathit{schema} & ::= & \texttt{predicates}\ \mathit{preddef}^{*}\ \texttt{end}\ \mathit{ty}
+  \;\mid\; \mathit{ty} & \text{schema} \\[3pt]
+\mathit{ty} & ::= & \texttt{\{ [}\ \mathit{key}\texttt{,}^{+}\ \texttt{]}\ \mathit{formula}\texttt{,}^{*}\ \texttt{:}\ \mathit{ty}\ \texttt{\}} & \text{dictionary} \\
+ & \mid & \texttt{\{ [}\ \mathit{key}\texttt{,}^{+}\ \texttt{] in}\ \mathit{formula}\texttt{,}^{+}\ \texttt{:}\ \mathit{ty}\ \texttt{\}} & \text{dictionary over a subset} \\
+ & \mid & \texttt{\{}\ \mathit{field}\texttt{,}^{+}\ \texttt{\}} & \text{record} \\
+ & \mid & \texttt{\{}\ \mathit{ident}\ \texttt{:}\ \mathit{strsort}\ \texttt{|}\ \mathit{formula}\ \texttt{\}} & \text{refinement} \\
+ & \mid & \texttt{(}\ \mathit{ident}\ \texttt{:}\ \mathit{sort}\ \texttt{) =>}\ \mathit{ty} & \text{index or proof abstraction} \\
+ & \mid & \texttt{(}\ \mathit{ident}\ \texttt{::}\ \mathit{kind}\ \texttt{) =>}\ \mathit{ty} & \text{type abstraction} \\
+ & \mid & \mathit{sort}\ \texttt{=>}\ \mathit{ty} & \text{anonymous abstraction} \\
+ & \mid & \texttt{str} \;\mid\; \texttt{str+} \;\mid\; \mathit{string} & \text{string types} \\
+ & \mid & \mathit{ident} & \text{type variable} \\
+ & \mid & \mathit{typedef}^{*}\ \texttt{in}\ \mathit{ty} & \text{type definitions} \\
+ & \mid & \texttt{(}\ \mathit{ty}\ \mathit{arg}^{*}\ \texttt{)} & \text{parentheses, application} \\[3pt]
+\mathit{arg} & ::= & \mathit{atom} \;\mid\; \texttt{!}\,\mathit{ty} & \text{index or type argument} \\
+\mathit{typedef} & ::= & \texttt{type}\ \mathit{ident}\ \texttt{=}\ \mathit{ty} \\
+\mathit{preddef} & ::= & \mathit{ident}\ \mathit{sig} \\
+\mathit{field} & ::= & \mathit{ident}\ \texttt{:}\ \mathit{ty} \\
+\mathit{key} & ::= & \mathit{ident} \;\mid\; \mathit{ident}\ \texttt{:}\ \mathit{strsort} \\[3pt]
+\mathit{kind} & ::= & \texttt{*} \;\mid\; \texttt{**} \;\mid\; \texttt{(}\ \mathit{kind}\ \texttt{)}
+  \;\mid\; \mathit{kind}\ \texttt{->}\ \mathit{kind} \\
+ & \mid & \texttt{(}\ \mathit{ident}\ \texttt{:}\ \mathit{sort}\ \texttt{) ->}\ \mathit{kind}
+  \;\mid\; \mathit{sort}\ \texttt{->}\ \mathit{kind} \\[3pt]
+\mathit{sort} & ::= & \mathit{strsort} \;\mid\; \texttt{prf}\ \mathit{formula} \;\mid\; \texttt{pred}\ \mathit{sig} \\
+\mathit{sig} & ::= & \texttt{(}\ \mathit{formal}\texttt{,}^{*}\ \texttt{)}
+  \;\mid\; \texttt{(}\ \mathit{formal}\texttt{,}^{*}\ \texttt{|}\ \mathit{predapp}\texttt{,}^{+}\ \texttt{)} \\
+\mathit{formal} & ::= & \mathit{ident}\ \texttt{:}\ \mathit{strsort} \\
+\mathit{formula} & ::= & \texttt{true} \;\mid\; \mathit{predapp} \\
+\mathit{predapp} & ::= & \mathit{ident}\ \texttt{(}\ \mathit{atom}\texttt{,}^{*}\ \texttt{)} \\
+\mathit{atom} & ::= & \mathit{ident} \;\mid\; \mathit{string} \\
+\mathit{strsort} & ::= & \texttt{str} \;\mid\; \texttt{str+} \;\mid\; \mathit{string}
+\end{array}
+\]
+\caption{Concrete syntax. $x\texttt{,}^{*}$ and $x\texttt{,}^{+}$ are comma-separated lists, and
+\texttt{->} is right associative.}
+\label{fig:grammar}
+\end{figure}
+
+\subsection{Keywords that are not reserved}
+\label{sec:keywords}
+
+Adding \code{syntax "str" : st\_strsort} to Lean would normally add \code{str} to Lean's global
+token table. \code{str} would become a keyword everywhere, and ordinary Lean code that uses it as an
+identifier would break. The surface language has seven such words: \code{str}, \code{pred},
+\code{prf}, \code{true}, \code{predicates}, \code{type} and \code{schema}.
+
+All syntax categories of the DSL are declared with \code{(behavior := symbol)}. In a category with
+this behavior, Lean parses the \emph{first} atom of each production as a non-reserved symbol. It
+matches an identifier with the same spelling, and it is not added to the global token table. The
+grammar is arranged so that every identifier-like keyword is the first atom of a production of its
+category.
+\code{str} starts the \code{st\_strsort} production, \code{prf} and \code{pred} start
+\code{st\_sort} productions, \code{type} starts \code{st\_typedef}, and so on. The words
+\code{end} and \code{in} are not leading, but they are already Lean keywords. As a result, a file that imports the library can still declare
+\code{def str := 1}, \code{def pred := 2}, and so on. This was checked for all seven words.
+
+The kind \code{**} is parsed as two \code{*} tokens with no whitespace between them
+(\code{"*" noWs "*"}). A new \code{**} token would be global, because it is not identifier-like.
+
+\code{schema} is the keyword of a command, so it must be a real token. It is declared with
+\code{scoped syntax} in the namespace \code{SchemaTypes.Surface.DSL}, so it is a keyword only in
+files that \code{open} that namespace. Other files can still use \code{schema} as an identifier.
+
+\subsection{Scopes and name resolution}
+\label{sec:scopes}
+
+The elaborator (\code{DSL/Elab.lean}) is a family of functions in Lean's \code{CoreM} monad, one per
+syntax category, each taking a \emph{scope}:
+\begin{lean}
+inductive Binder where
+  | var (x : String)   -- an index variable, which occupies a de Bruijn slot
+  | prf (x : String)   -- a named proof parameter, which occupies no slot
+
+structure Scope where
+  idx : List Binder := []
+  tys : List String := []
+\end{lean}
+To resolve an index variable, the elaborator walks the binders from the innermost, counting only
+\code{var} binders. If the first binder with the right name is a \code{prf} binder, the program is
+trying to pass a proof explicitly, and the elaborator reports
+\begin{leanout}
+'x' names a proof. Proofs cannot be passed explicitly: proof parameters are discharged
+automatically when an index is applied
+\end{leanout}
+at the identifier. Type variables are resolved in a separate list. A common mistake gets its own
+message: writing an index variable where a type is expected, as in \code{\{ [k : str] : k \}}:
+\begin{leanout}
+'k' is an index variable, not a type. An index-to-type operator is applied to an index by
+writing (T k)
+\end{leanout}
+Other scope errors are unbound variables, duplicate formals in a signature, and duplicate field
+labels. All of them are reported with \code{throwErrorAt} on the offending identifier, so the editor
+underlines exactly that identifier.
+
+Anonymous binders, introduced by \code{q => τ}, \code{q -> κ} and the derived forms, get the name
+hint \code{"\_"}. No user can refer to them, because \code{\_} is not an identifier in Lean.
+
+\subsection{Derived forms}
+\label{sec:derived}
+
+The elaborator expands the derived forms of the specification, plus the proof-parameter forms of
+this representation. \Cref{fig:derived} gives the translation $\sem{-}$, omitting the scope and the
+cases that are a direct transliteration of \cref{fig:syntax}.
+
+\begin{figure}[tbp]
+\[
+\begin{array}{@{}l@{\ \ }c@{\ \ }l@{}}
+\sem{\texttt{\{ [}a_1 : c_1, \ldots, a_n : c_n\texttt{]}\ \overline{\varphi}\ \texttt{:}\ \tau\texttt{ \}}}
+  & = & \gdict{a_1}{c_1}{}{\cdots \gdict{a_n}{c_n}{\overline{\varphi}}{\sem{\tau}}}
+  \qquad (\overline{\varphi} \text{ nonempty}) \\[3pt]
+\sem{\texttt{\{ [}a_1 : c_1, \ldots, a_n : c_n\texttt{] in}\ \overline{\varphi}\ \texttt{:}\ \tau\texttt{ \}}}
+  & = & \sdict{a_1}{c_1}{}{\cdots \sdict{a_n}{c_n}{\overline{\varphi}}{\sem{\tau}}} \\[3pt]
+\sem{\texttt{\{ [}a_1 : c_1, \ldots, a_n : c_n\texttt{] :}\ \tau\texttt{ \}}}
+  & = & \text{the same, with } \overline{\varphi} \text{ empty} \\[3pt]
+\sem{\texttt{str}} = \refine{\_}{\str}{\true} & & \sem{\texttt{str+}} = \refine{\_}{\strplus}{\true} \\
+\sem{\texttt{"}s\texttt{"}} = \refine{\_}{\lit{s}}{\true} & & \\[3pt]
+\sem{\texttt{(}a\texttt{ : }q\texttt{) =>}\ \tau} & = & \iabs{a}{q}{\sem{\tau}} \qquad\qquad
+\sem{q\ \texttt{=>}\ \tau} \ = \ \iabs{\_}{q}{\sem{\tau}} \\
+\sem{\texttt{(}b\texttt{ : prf }\varphi\texttt{) =>}\ \tau} & = & \pabs{\varphi}{\sem{\tau}} \qquad\qquad
+\sem{\texttt{prf }\varphi\ \texttt{=>}\ \tau} \ = \ \pabs{\varphi}{\sem{\tau}} \\[3pt]
+\sem{\texttt{(}a\texttt{ : }q\texttt{) ->}\ \kappa} & = & \kall{a}{q}{\sem{\kappa}} \qquad\qquad
+\sem{q\ \texttt{->}\ \kappa} \ = \ \kall{\_}{q}{\sem{\kappa}} \\
+\sem{\texttt{(}b\texttt{ : prf }\varphi\texttt{) ->}\ \kappa} & = & \kimp{\varphi}{\sem{\kappa}} \qquad\qquad
+\sem{\texttt{prf }\varphi\ \texttt{->}\ \kappa} \ = \ \kimp{\varphi}{\sem{\kappa}} \\[3pt]
+\sem{\texttt{(}\tau\ r_1 \cdots r_n\texttt{)}} & = & (\cdots(\sem{\tau}\ \hat{r}_1) \cdots)\ \hat{r}_n
+  \qquad \text{where } \hat{e} = [e] \text{ and } \widehat{\texttt{!}\sigma} = \sem{\sigma} \\[3pt]
+\sem{\texttt{type}\ X_1 \texttt{ = } \tau_1 \cdots \texttt{type}\ X_n \texttt{ = } \tau_n\ \texttt{in}\ \sigma}
+  & = & \letin{X_1}{\sem{\tau_1}}{\cdots \letin{X_n}{\sem{\tau_n}}{\sem{\sigma}}}
+\end{array}
+\]
+\caption{Expansion of the derived forms. $\_$ is the anonymous name hint.
+$\gdict{a}{c}{\overline{\varphi}}{\tau}$ is a total dictionary and
+$\sdict{a}{c}{\overline{\varphi}}{\tau}$ a subset dictionary (\code{Ty.dict} with mode
+\code{total} or \code{subset}); an empty guard list is written as nothing. In
+$(b : \prf{\varphi})$ the name $b$ enters the scope as a proof binder, which occupies no index.}
+\label{fig:derived}
+\end{figure}
+
+Each type definition is in scope in the definitions after it and in the body. A key written without
+a sort has sort $\str$. Guards of a multi-key dictionary belong to the innermost dictionary, because
+they may mention every key. The outer dictionaries of the chain have no guards and take the mode of
+the innermost one. For a total dictionary this matters: \code{\{ [x, y] R(x, y) :\ τ \}} must cover
+every $x$ for which some $y$ satisfies $R(x, y)$, and a subset dictionary on the outside would let
+such an $x$ be missing. For a subset dictionary either mode would do on the outside, since the
+inner dictionary admits the empty instance.
+
+A dictionary written without guards is a subset dictionary with no guards, whose keys may be any
+strings of their sorts. A total dictionary without guards would have to cover \emph{every} string,
+which no finite instance can do when the values are populated. This is the specification's
+unguarded derived form, now expressed without an anonymous predicate.
+
+\paragraph{Why there are no unions.}
+\label{sec:dict-modes}
+Under the total reading of guards (\cref{sec:mumps-types}), the keys of
+$\gdict{p}{\str}{\mathit{PurchaseId}(p)}{\tau}$ are \emph{all} purchase identifiers whenever $\tau$
+is populated. An earlier version of this embedding expressed ``some of the purchase identifiers''
+as a union over an anonymous predicate,
+\[
+  \union{\bigl(\iabs{\_}{\pred{(p : \str)}}{\gdict{p}{\str}{\mathit{PurchaseId}(p), \_(p)}{\tau}}\bigr)},
+\]
+which chooses the set of keys existentially. That union was the only one the concrete syntax could
+produce, once \code{predicates} blocks were confined to the start of a schema
+(\cref{sec:schemas-elab}). The subset dictionary $\sdict{p}{\str}{\mathit{PurchaseId}(p)}{\tau}$
+says the same thing directly: an instance belongs to the union exactly when it belongs to the subset
+dictionary (take the anonymous predicate to be the set of keys present). Replacing the union removes
+the type former \code{Ty.union}, its kinding rule, and the only existential from the semantics of
+types. As a result, conformance to a schema is determined entirely by the interpretation of the
+schema's declared predicates, which is what schema preservation fixes from outside
+(\cref{sec:preservation}).
+
+Making the anonymous predicate a declared predicate of the schema instead would not work in
+general. Inside the operator \code{Customer}, it would need \code{cust} as an argument; an operator
+applied twice to the same index would force both applications to share one set of keys; and every
+routine that adds a key would have to update it, although nothing can refer to it.
+
+\subsection{Schemas}
+\label{sec:schemas-elab}
+
+A schema is not a type, and is not expanded into one. The elaborator translates
+\[
+  \texttt{predicates}\ P_1 S_1 \cdots P_n S_n\ \texttt{end}\ \tau
+\]
+to a value of the structure
+\begin{lean}
+structure Schema where
+  preds : List (String × PredSig)
+  body : Ty
+\end{lean}
+with \code{preds} $= [(P_1, S_1), \ldots, (P_n, S_n)]$ and \code{body} $= \sem{\tau}$. Each $P_i$ is
+in scope in the signatures after it and in the body, so $S_i$ is elaborated with $P_1, \ldots,
+P_{i-1}$ in scope, and $\tau$ with all of them. The names $P_1, \ldots, P_n$ must be distinct. A
+schema without a \code{predicates} block has \code{preds} $= []$. The predicates of a schema are
+its parameters. \code{S.ctx} is the sort context $\Omega_S = P_1 : \pred{S_1}, \ldots, P_n :
+\pred{S_n}$ that they form, and the body is checked in it (\cref{sec:schema-judgment}).
+
+\subsection{The \code{schema} command}
+\label{sec:schema-cmd}
+
+The command
+\begin{lean}
+/-- documentation -/
+schema N := S
+\end{lean}
+performs the following steps. The variant \code{schema (unobservable) N := S} skips the
+observability check of step~3 and the theorem \code{N.observable}.
+\begin{enumerate}
+\item Elaborate $S$ to a term \code{s : Schema}. Scope errors stop here.
+\item Run \code{checkSchema s}, compiled, to obtain the kind \code{κ} of the body. On failure,
+  report the error message on the syntax of $S$.
+\item Run \code{Obs.observableCheck s}, compiled. If some predicate is not observable
+  (\cref{sec:observability}), report which one and why on the syntax of $S$.
+\item Add the definition \code{N : Schema := s}, where \code{s} is embedded as a Lean expression
+  by a derived \code{ToExpr} instance. Attach the documentation comment, the declaration ranges, and
+  term information for the identifier \code{N}. With these, hovering over \code{N} shows the
+  documentation, and go-to-definition jumps to the schema.
+\item Add the theorems
+\begin{lean}
+theorem N.hasKind : HasKind N.ctx [] N.body κ := HasKind.of_check (Eq.refl true)
+theorem N.isSchema : IsSchema N :=
+  IsSchema.of_hasKind (Eq.refl true) N.hasKind (Eq.refl true)
+theorem N.observable : N.observable = true := Eq.refl true
+\end{lean}
+  where
+\begin{lean}
+theorem HasKind.of_check (h : hasKind Ω Γ τ κ = true) : HasKind Ω Γ τ κ
+theorem IsSchema.of_hasKind (hctx : (checkCtx S.ctx).isOk = true)
+    (h : HasKind S.ctx [] S.body κ) (hle : κ.le .star = true) : IsSchema S
+\end{lean}
+  and \code{hasKind Ω Γ τ κ} is \code{true} when \code{kindOf Ω Γ τ = .ok κ}.
+\end{enumerate}
+
+\subsection{Proof by kernel evaluation}
+\label{sec:kernel-eval}
+
+The proof term \code{Eq.refl true} has type \code{true = true}. The kernel accepts it as a proof of
+\code{hasKind N.ctx [] N.body κ = true} only if the two types are definitionally equal. To decide
+that, it unfolds \code{N}, then \code{Schema.ctx}, \code{hasKind}, \code{kindOf}, and every checking function and decider, until
+the left-hand side reduces to \code{true}. In effect, the kernel runs the verified checker on the
+schema. Its result is then turned into a derivation of \code{HasKind} by \code{hasKind\_iff}, which
+rests on \cref{thm:main}. The first premise of \code{IsSchema.of\_hasKind} makes the kernel run
+\code{checkCtx} on the predicate declarations in the same way.
+
+This is why every function in \code{Check.lean} is defined by structural recursion. Lean compiles
+structural recursion to the type's recursor, which the kernel reduces directly. Well-founded
+recursion compiles to \code{WellFounded.fix}, whose reduction must unfold accessibility proofs.
+Lean marks such definitions irreducible. The kernel evaluates them slowly, and gets stuck when an
+accessibility proof does not reduce to a constructor. The
+mutual \code{Kind.le}/\code{Kind.ge} (\cref{sec:checker}) and the mutual \code{kindOf}/\code{kindOfFields}
+over the nested type \code{Ty} exist for this reason.
+
+The cost is small. According to Lean's profiler, elaborating the e-commerce schema of
+\cref{fig:ecommerce} takes about 6.5\,ms on an Apple M1 Pro. Type-checking the generated
+declarations, including the kernel evaluation, takes about 33\,ms. Loading the library takes about
+0.8\,s. Each example file, including \code{Accept.lean} with its seventeen schemas, is processed within
+about 0.05\,s of an empty file that only imports the library.
+
+The checker runs twice: once compiled, during elaboration, to produce the kind and good error
+messages, and once in the kernel to produce the certificate. The compiled run is not trusted. If the
+elaborator computed a wrong kind, the kernel would reject \code{Eq.refl true}.
+
+\subsection{Other commands}
+
+\begin{description}[style=nextline]
+\item[\code{\#check\_schema S}]
+  checks that \code{S} is a schema and prints the kind of its body, or reports the error. It does
+  not check observability, so it can test the kind checker on schemas whose predicates are not
+  stored, such as several of the F\# tests.
+\item[\code{\#kind τ}]
+  prints the kind of a closed type that need not be a schema, such as an operator.
+\item[\code{st\% τ}]
+  is a term of type \code{Ty}, the elaboration of \code{τ}, without kind checking. It is useful
+  for tests and for building ill-kinded terms on purpose.
+\end{description}
+In addition, \code{toString} prints a \code{Schema}, a \code{Ty} or a \code{Kind} in the concrete
+syntax
+(\cref{sec:printing}).
+
+\subsection{What the elaborator is trusted for}
+\label{sec:trust-dsl}
+
+The theorems produced by \code{schema} are about the term \code{N}. That \code{N} is the schema the
+user meant, rather than some other well-kinded type, depends on the elaborator: on name resolution
+and on the expansion of the derived forms. The elaborator has no formal specification. Three things
+mitigate this. The translation of \cref{fig:derived} is small, and except for the \code{in} form it
+follows the specification. The
+term can be inspected, with \code{\#print N} for the raw term and \code{toString N} for the concrete
+syntax. The round-trip tests of \cref{sec:testing} check, for every example schema, that printing
+and re-elaborating gives back the same term. Later theorems about MUMPS programs will be stated
+about \code{N}, so this is the one place where a user must trust that what they wrote is what they
+got.

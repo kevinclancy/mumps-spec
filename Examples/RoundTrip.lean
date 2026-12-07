@@ -1,0 +1,119 @@
+import Examples.ECommerce
+import Examples.Accept
+
+/-!
+# Round trips through the pretty printer
+
+`#test_roundtrip c` prints the schema `c` in the concrete syntax, parses and elaborates the printed
+text, and checks that the result is the same term as `c`, up to name hints (the printer may rename
+shadowed binders).
+-/
+
+namespace Examples.RoundTrip
+
+open Lean Elab Command SchemaTypes.Surface SchemaTypes.Surface.DSL
+
+def eraseSig (S : PredSig) : PredSig := ⟨S.formals.map fun (_, c) => ("", c), S.reqs⟩
+
+def eraseSort : IdxSort → IdxSort
+  | .str c => .str c
+  | .pred S => .pred (eraseSig S)
+
+def eraseKind : Kind → Kind
+  | .star => .star
+  | .starPlus => .starPlus
+  | .arrow κ ρ => .arrow (eraseKind κ) (eraseKind ρ)
+  | .all _ q κ => .all "" (eraseSort q) (eraseKind κ)
+  | .imp φ κ => .imp φ (eraseKind κ)
+
+/-- Replace every name hint (but not record labels) by the empty string. -/
+partial def eraseTy : Ty → Ty
+  | .var X => .var X
+  | .dict _ c m gs τ => .dict "" c m gs (eraseTy τ)
+  | .record fs => .record (fs.map fun (l, τ) => (l, eraseTy τ))
+  | .refine _ c φ => .refine "" c φ
+  | .ilam _ q τ => .ilam "" (eraseSort q) (eraseTy τ)
+  | .plam φ τ => .plam φ (eraseTy τ)
+  | .tlam _ κ τ => .tlam "" (eraseKind κ) (eraseTy τ)
+  | .tapp τ σ => .tapp (eraseTy τ) (eraseTy σ)
+  | .iapp τ e => .iapp (eraseTy τ) e
+  | .tlet _ τ σ => .tlet "" (eraseTy τ) (eraseTy σ)
+
+def eraseSchema (S : Schema) : Schema :=
+  ⟨S.preds.map fun (_, Sg) => ("", eraseSig Sg), eraseTy S.body⟩
+
+elab "#test_roundtrip " c:ident : command => do
+  let declName ← liftCoreM <| realizeGlobalConstNoOverload c
+  let S ← liftTermElabM <| unsafe evalConst Schema declName
+  let printed := toString S
+  match Parser.runParserCategory (← getEnv) `st_schema printed with
+  | .error e => throwErrorAt c "the printed form does not parse: {e}\n{printed}"
+  | .ok stx =>
+    let S' ← liftCoreM <| elabSchema ⟨stx⟩
+    unless toExpr (eraseSchema S) == toExpr (eraseSchema S') do
+      throwErrorAt c "the printed form elaborates to a different term:\n{printed}"
+
+#test_roundtrip Examples.ECommerce
+#test_roundtrip Accept.captureAvoidance
+#test_roundtrip Accept.higherKinded
+#test_roundtrip Accept.indexAbstraction
+#test_roundtrip Accept.literalArgument
+#test_roundtrip Accept.multipleGuards
+#test_roundtrip Accept.nullaryPredicate
+#test_roundtrip Accept.predicateArgument
+#test_roundtrip Accept.typeApplication
+#test_roundtrip Accept.noDecisionProcedure
+#test_roundtrip Accept.unconstrainedKey
+#test_roundtrip Accept.predicateSubsort
+#test_roundtrip Accept.populatedSubkind
+#test_roundtrip Accept.subsetGuards
+#test_roundtrip Accept.nonemptyStrings
+#test_roundtrip Accept.regions
+#test_roundtrip Accept.permutedKeys
+#test_roundtrip Accept.secondCandidate
+
+/-- A dictionary whose key shadows the key of the enclosing dictionary. -/
+schema (unobservable) shadowing :=
+  predicates P(a : str) Q(a : str) end
+  { d : { [x : str] P(x) : { [x : str] Q(x) : { r : { y : str | P(x) } } } } }
+
+-- Shadowed binders are renamed when printed.
+/--
+info: predicates P(a : str) Q(a : str) end { d : { [x : str] P(x) : { [x' : str] Q(x') : { r : { y : str | P(x') } } } } }
+-/
+#guard_msgs in
+#eval IO.println (toString shadowing)
+
+#test_roundtrip shadowing
+
+/-- Total and subset dictionaries with several keys, and nested dictionaries of different modes.
+The keys of a chain share its mode, so a chain of subset dictionaries is printed with several keys
+(`d`), but a subset dictionary around a total one is not (`b`). -/
+schema (unobservable) modes :=
+  predicates P(a : str) R(a : str, b : str) end
+  { a : { [x, y] in R(x, y) : str },
+    b : { [x : str] : { [y : str] P(y) : str } },
+    c : { [x, y] R(x, y) : str },
+    d : { [x : str] : { [y : str] in P(y) : str } } }
+
+/--
+info: predicates P(a : str) R(a : str, b : str) end { a : { [x : str, y : str] in R(x, y) : str }, b : { [x : str] : { [y : str] P(y) : str } }, c : { [x : str, y : str] R(x, y) : str }, d : { [x : str, y : str] in P(y) : str } }
+-/
+#guard_msgs in
+#eval IO.println (toString modes)
+
+#test_roundtrip modes
+
+-- The outer dictionaries of a chain take the mode of the innermost one.
+example : (match modes.body with
+    | .record [(_, a), _, (_, c), _] =>
+      (a matches .dict _ _ .subset [] (.dict _ _ .subset [_] _)) &&
+      (c matches .dict _ _ .total [] (.dict _ _ .total [_] _))
+    | _ => false) = true := rfl
+
+-- A total dictionary without guards has no direct concrete syntax; it is printed with `true`.
+/-- info: { [x : str] true : str } -/
+#guard_msgs in
+#eval IO.println (toString (Ty.dict "x" .str .total [] (.refine "_" .str .true)))
+
+end Examples.RoundTrip

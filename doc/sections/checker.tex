@@ -1,0 +1,172 @@
+\section{The kind checker}
+\label{sec:checker}
+
+The executable checker is in \code{Check.lean}. It is a separate definition from the judgments, not
+a decision procedure extracted from them. Its central function
+\[
+  \code{kindOf} : \mathrm{Ctx} \to \mathrm{KCtx} \to \mathrm{Ty} \to \code{Except String Kind}
+\]
+synthesizes the kind of a type, or fails with a message that explains why the type has none. Each
+of the other judgments has a checking function of type \code{Except String Unit}:
+\code{checkFormula}, \code{checkHyps}, \code{checkSort} and \code{checkKind}. Proof discharge is the
+function \code{discharge : Ctx → Kind → Except String Kind}.
+
+\subsection{Deciders for the side conditions}
+
+Premises such as $\kappa \leq \proper$ and $\Omega \proves \varphi$ are propositions. The checker
+evaluates Boolean functions that compute them: \code{StrSort.le}, \code{IdxSort.le},
+\code{Kind.le} and \code{Ctx.entails}. Each comes with a theorem that it agrees with the
+proposition (\cref{sec:correctness}). Here a \emph{decider} means such a Boolean function, and
+nothing else.
+
+\paragraph{Subkinding and contravariance.}
+A direct definition of the subkinding decider would recurse on the swapped pair
+$(\kappa_2, \kappa_1)$ for the domains of arrows. This is not structural recursion on either
+argument, and Lean would have to use well-founded recursion, which the kernel evaluates poorly
+(\cref{sec:kernel-eval}). The checker therefore defines the decider and its converse together, each
+structurally recursive on its \emph{first} argument:
+\begin{lean}
+mutual
+def Kind.le : Kind → Kind → Bool                -- decides κ₁ ≤ κ₂
+  | .star, .star => true
+  | .starPlus, .starPlus => true
+  | .starPlus, .star => true
+  | .arrow κ₁ ρ₁, .arrow κ₂ ρ₂ => κ₁.ge κ₂ && ρ₁.le ρ₂
+  | .all _ q₁ κ₁, .all _ q₂ κ₂ => q₂.le q₁ && κ₁.le κ₂
+  | .imp φ₁ κ₁, .imp φ₂ κ₂ => decide (φ₁ = φ₂) && κ₁.le κ₂
+  | _, _ => false
+
+def Kind.ge : Kind → Kind → Bool                -- decides κ₂ ≤ κ₁
+  | .star, .star => true
+  | .starPlus, .starPlus => true
+  | .star, .starPlus => true
+  | .arrow κ₁ ρ₁, .arrow κ₂ ρ₂ => κ₁.le κ₂ && ρ₁.ge ρ₂
+  | .all _ q₁ κ₁, .all _ q₂ κ₂ => q₁.le q₂ && κ₁.ge κ₂
+  | .imp φ₁ κ₁, .imp φ₂ κ₂ => decide (φ₁ = φ₂) && κ₁.ge κ₂
+  | _, _ => false
+end
+\end{lean}
+The contravariant call \code{κ₁.ge κ₂} recurses on \code{κ₁}, a subterm of the first argument.
+
+\paragraph{Subsorting and entailment.}
+\code{StrSort.le} is a table: everything is below $\str$, $\strplus$ is below itself, and a literal
+is below itself and, if it is not empty, below $\strplus$.
+\code{IdxSort.le} on two predicate sorts checks the string sorts pointwise and contravariantly, with
+a generic \code{all₂} that also fails on lists of different lengths. It compares the proof sections
+as sets by checking inclusion both ways, using the decidable equality of \code{PredApp}. Entailment
+is \code{decide (Ω.Entails φ)}: a test for $\true$ followed by a membership test in $\hyps(\Omega)$.
+
+\subsection{The algorithm}
+
+\Cref{fig:algorithm} presents \code{kindOf} in mathematical notation. Each equation corresponds to
+one kinding rule, read bottom-up. A premise that synthesizes becomes a recursive call. A side
+condition becomes \code{ensure}, which fails with a message unless a Boolean holds:
+\begin{lean}
+@[inline] def ensure (b : Bool) (msg : String) : Except String Unit :=
+  if b then pure () else throw msg
+\end{lean}
+
+\begin{figure}[tbp]
+\[
+\begin{array}{@{}r@{\ }c@{\ }l@{}}
+K(\Omega; \Gamma; \db{X}) & = & \Gamma(X), \text{ or fail if undefined} \\[4pt]
+K(\Omega; \Gamma; \gdict{a}{c}{\overline{\varphi}}{\tau}) & = &
+  H(\Omega, a : c;\ \overline{\varphi});\ \
+  \kappa \leftarrow K(\Omega, a : c, \overline{\varphi};\ \Gamma\shiftop;\ \tau);\ \
+  \textsf{ensure}\ \kappa \leq \proper;\ \ \proper \\[4pt]
+K(\Omega; \Gamma; \{\ell_1 : \tau_1, \ldots, \ell_n : \tau_n\}) & = &
+  \textsf{ensure}\ n \geq 1;\ \ \textsf{ensure}\ \overline{\ell} \text{ distinct}; \\
+  & & \text{for } i = 1..n:\ \kappa_i \leftarrow K(\Omega; \Gamma; \tau_i);\ \textsf{ensure}\ \kappa_i \leq \proper; \\
+  & & \kjoin_i \kappa_i \\[4pt]
+K(\Omega; \Gamma; \refine{a}{c}{\varphi}) & = & F(\Omega, a : c;\ \varphi);\ \ \populated \\[4pt]
+K(\Omega; \Gamma; \iabs{a}{q}{\tau}) & = &
+  S(\Omega; q);\ \ \kappa \leftarrow K(\Omega, a : q;\ \Gamma\shiftop;\ \tau);\ \ \kall{a}{q}{\kappa} \\[4pt]
+K(\Omega; \Gamma; \pabs{\varphi}{\tau}) & = &
+  F(\Omega; \varphi);\ \ \kappa \leftarrow K(\Omega, \varphi;\ \Gamma;\ \tau);\ \ \kimp{\varphi}{\kappa} \\[4pt]
+K(\Omega; \Gamma; \tabs{X}{\kappa}{\tau}) & = &
+  W(\Omega; \kappa);\ \ \rho \leftarrow K(\Omega;\ \Gamma, X : \kappa;\ \tau);\ \ \kappa \to \rho \\[4pt]
+K(\Omega; \Gamma; \tau\;\sigma) & = & \kappa_\sigma \leftarrow K(\Omega; \Gamma; \sigma);\ \
+  \textsf{match}\ K(\Omega; \Gamma; \tau)\ \textsf{with}\ \kappa \to \rho \Rightarrow \\
+  & & \quad \textsf{ensure}\ \kappa_\sigma \leq \kappa;\ \ \rho \\[4pt]
+K(\Omega; \Gamma; \iapp{\tau}{e}) & = & \textsf{match}\ K(\Omega; \Gamma; \tau)\ \textsf{with}\
+  \kall{a}{q}{\kappa} \Rightarrow \\
+  & & \quad q' \leftarrow \Omega(e);\ \ \textsf{ensure}\ q' \leq q;\ \ D(\Omega; \kappa[e]) \\[4pt]
+K(\Omega; \Gamma; \letin{X}{\tau}{\sigma}) & = &
+  \kappa \leftarrow K(\Omega; \Gamma; \tau);\ \ K(\Omega;\ \Gamma, X : \kappa;\ \sigma) \\[10pt]
+D(\Omega; \kimp{\varphi}{\kappa}) & = & \textsf{ensure}\ \Omega \proves \varphi;\ \ D(\Omega; \kappa) \\[4pt]
+D(\Omega; \kappa) & = & \kappa \qquad \text{otherwise}
+\end{array}
+\]
+\caption{The kind checker (\code{kindOf} and \code{discharge}). $H$, $F$, $S$ and $W$ are the
+checking functions for hypothesis sequences, formulas, sorts and kinds. A \textsf{match} with no
+applicable case fails, and so does any failing \textsf{ensure} or recursive call.}
+\label{fig:algorithm}
+\end{figure}
+
+\paragraph{Formulas.}
+\code{checkFormula} looks up the head of a predicate application and requires a predicate sort. It
+then checks the arity, the sort of each argument (\code{checkArgs}), and the entailment of each
+instantiated requirement (\code{checkReqs}). The arity check is redundant, because
+\code{checkArgs} also fails on lists of different lengths. It is there to produce a clearer
+message.
+
+\paragraph{Records.}
+The fields of a record are processed by \code{kindOfFields}, which is mutually recursive with
+\code{kindOf}. Since \code{Ty} is a nested inductive type, the two functions are defined by
+\emph{mutual structural recursion} over \code{Ty} and \code{List (String × Ty)}, which recent
+versions of Lean support. It needs no termination proof, and the definitions reduce in the
+kernel.
+
+\subsection{Error messages}
+
+Two combinators turn the checker's failures into readable messages. \code{ensure} attaches a message
+to a failed side condition. \code{within} prefixes the message of a failed sub-check with a
+description of where it happened:
+\begin{lean}
+@[inline] def within (loc : String) (x : Except String α) : Except String α :=
+  x.mapError fun msg => s!"{loc}: {msg}"
+\end{lean}
+The checker wraps the checks of record fields, dictionaries, refinements, applications, type
+definitions and signatures in \code{within}, so a failure deep inside a schema yields a
+\emph{trail} from the outermost construct to the error. For example (from \code{Reject.lean}):
+\begin{lean}
+#check_schema
+  predicates P(a : str) Q(a : str) R(a : str | P(a)) end
+  in { d : { [x : str] P(x) : { [x : str] Q(x) : { r : { y : str | R(x) } } } } }
+\end{lean}
+\begin{leanout}
+error: in field d: in the dictionary over x: in the dictionary over x: in field r:
+in the refinement { y : str | R(x) }: R(x) requires a proof of P(x), which is not
+in the context (the context contains proofs of Q(x), P(x✝))
+\end{leanout}
+The inner \code{x} shadows the outer one. The proof of $P$ is about the outer \code{x}, while
+\code{R} is applied to the inner one. The message must print both, and it marks the shadowed
+variable with \code{✝}, which is Lean's convention for inaccessible names (\cref{sec:printing}).
+The hypothesis $\true$ is left out of the list of proofs.
+
+On success, \code{within loc x} reduces to \code{x} and \code{ensure true msg} reduces to
+\code{pure ()} without inspecting \code{loc} or \code{msg}. The kernel reduces terms lazily, so
+when it evaluates the checker on a well-kinded schema (\cref{sec:kernel-eval}) it never builds a
+message.
+
+\paragraph{Positions.}
+The checker works on abstract syntax, which has no source positions. The commands of
+\cref{sec:embedding} therefore report kind errors on the whole type. The trail says where inside
+the type the error is. Scope errors, such as an unbound variable, are detected by the elaborator
+and reported at the offending identifier.
+
+\subsection{Schemas}
+
+A schema is checked by
+\begin{lean}
+def checkSchema (S : Schema) : Except String Kind := do
+  checkCtx S.ctx
+  let κ ← kindOf S.ctx [] S.body
+  ensure (κ.le .star) s!"the schema has kind {S.ctx.ppKind κ}, which is not a subkind of *"
+  pure κ
+\end{lean}
+and \code{isSchema S} is \code{true} when \code{checkSchema S} succeeds. \code{checkCtx} decides
+$\Omega \vdash$ by checking each entry against the entries after it. It adds
+``\code{in the declaration of P}'' to the trail of a failure in the signature of \code{P}. The F\#
+kind checker does not check that the kind of a schema is a subkind of $\proper$. It accepts a type operator as a
+top-level type, which only its code generator rejects.

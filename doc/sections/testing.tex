@@ -1,0 +1,176 @@
+\section{Tests}
+\label{sec:testing}
+
+The tests are Lean files in \code{Examples/}, which form a library target of the Lake project.
+Running \code{lake build} elaborates them, and elaborating them runs the tests:
+\begin{itemize}
+\item a \code{schema} command fails to elaborate unless its schema is well kinded and observable,
+  and the kernel accepts the generated theorems;
+\item \code{\#guard\_msgs} fails unless the messages of the command that follows it are exactly the
+  ones in its documentation comment, so error messages, printed kinds, and printed schemas are pinned;
+\item \code{\#test\_roundtrip} fails unless printing and re-elaborating gives back the same term
+  (\cref{sec:printing}).
+\end{itemize}
+The current build completes with no errors and no warnings.
+
+\subsection{The e-commerce schema}
+
+\code{ECommerce.lean} contains the schema of \cref{fig:ecommerce}, with guards on the types of
+\code{ECommerce.hasKind}, \code{ECommerce.isSchema} and \code{ECommerce.observable}, on the axioms
+they depend on (\cref{sec:correctness}), on the locations of the five predicates
+(\cref{sec:observability}), and on the output of \code{toString ECommerce}. The printed schema is the
+source on one line, without comments. The only other difference is that
+\code{[x, y, z : str]} is printed as \code{[x : str, y : str, z : str]}.
+
+\subsection{Accepted schemas}
+
+\Cref{tab:accept} lists the schemas of \code{Accept.lean}. The first eight are the acceptance
+tests of the F\# implementation. The next two are rejection tests of the F\# implementation. Its
+code generator rejects them because no dictionary can serve as a decision procedure for some
+refinement, but they are well kinded, and code generation is out of scope here. The next two test
+subsumption in applications, the next one tests the \code{in} form of dictionaries, and the next
+one tests the sort \code{str+}. The last three test the search for locations
+(\cref{sec:obs-check}) and pin the locations it finds. The file also pins the printed kinds of three type operators.
+
+Seven of the F\# schemas are not observable, because they test the kind checker on schemas that
+store little or nothing: \code{captureAvoidance}, \code{multipleGuards}, \code{nullaryPredicate},
+\code{noDecisionProcedure}, \code{unconstrainedKey}, \code{predicateSubsort} and
+\code{subsetGuards}. They are written \code{schema (unobservable)}. In \code{predicateSubsort}, for
+example, the key sort \code{"a"} does not admit every value of the predicate's formal of sort
+\code{str}.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\toprule
+Schema & What it exercises \\
+\midrule
+\code{captureAvoidance} & applying \code{T} to \code{y} must not let \code{T}'s own bound \code{y} capture the argument \\
+\code{higherKinded} & a type operator whose parameter has kind \code{(x : str) -> (pf : prf Q(x)) -> *} \\
+\code{indexAbstraction} & an operator taking a string and a proof about it \\
+\code{literalArgument} & a string literal as a predicate argument, \code{P("gold", z)} \\
+\code{multipleGuards} & two guards that together supply the requirements of \code{R} \\
+\code{nullaryPredicate} & a predicate with no string arguments, \code{Flag()} \\
+\code{predicateArgument} & a predicate passed to an operator, \code{(Keyed Q)} \\
+\code{typeApplication} & type operators applied with \code{!} \\
+\midrule
+\code{noDecisionProcedure} & a refinement on a predicate that no dictionary is keyed by (F\#: rejected by the code generator) \\
+\code{unconstrainedKey} & the only dictionary keyed by \code{R} has a key that no proof constrains (F\#: rejected by the code generator) \\
+\midrule
+\code{predicateSubsort} & \rulename{Q-Pred} is contravariant: \code{pred (a : str)} is passed for \code{pred (x : "a")} \\
+\code{populatedSubkind} & \rulename{SK-Forget}: a type of kind \code{**} is passed for \code{*} \\
+\midrule
+\code{subsetGuards} & dictionaries written with \code{in}, with one and with two keys; the second listed guard needs the proof supplied by the first \\
+\midrule
+\code{nonemptyStrings} & \code{str+} as a key sort, as a formal, as a type, and below a nonempty literal, \code{\{ x :\ "A" | Code(x) \}} \\
+\midrule
+\code{regions} & a guard on the path justified by a requirement (compare \code{Reject.unjustifiedGuard}) \\
+\code{permutedKeys} & guard arguments in another order than the keys: \code{Owns(k, c)} at \code{\textasciicircum{}customers(c,"cards",k)} \\
+\code{secondCandidate} & the first candidate fails the check, and the search moves on to the second \\
+\bottomrule
+\end{tabularx}
+\caption{Accepted schemas (\code{Examples/Accept.lean})}
+\label{tab:accept}
+\end{table}
+
+The pinned kinds are:
+\begin{leanout}
+#kind (Q : pred (a : str)) => (x : str) => prf Q(x) => { s : { y : str | Q(y) } }
+      (Q : pred (a : str)) -> (x : str) -> prf Q(x) -> **
+#kind (F :: * -> *) => (F !str)
+      (* -> *) -> *
+#kind (P : pred (x : str)) => { [k : str] P(k) : str }
+      (P : pred (x : str)) -> *
+\end{leanout}
+In the second, \code{(F !str)} has kind \code{*} although \code{str} has kind \code{**}, because the
+kind of an application is the codomain of the operator's kind.
+
+\subsection{Rejected schemas}
+
+\Cref{tab:reject} lists the schemas of \code{Reject.lean} with their pinned messages. The first nine
+are the kind errors among the rejection tests of the F\# implementation. Of its other rejection
+tests, two are code-generation errors (accepted here, see above). The third is a parse error, a
+formal of sort \code{prf}, which is also a parse error here. The remaining cases test the
+additional checks of this development and its scope errors, the sort \code{str+}, and
+observability. Scope errors are reported at an
+identifier, and kind errors on the whole type. Long messages are abbreviated with ``\ldots''.
+
+\begin{table}[tbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}r>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+& Error & Pinned message \\
+\midrule
+1 & wrong arity & \code{in field d: in the dictionary over x: P takes 2 string argument(s), but is applied to 1 in P(x)} \\
+2 & proof missing at an application & \code{in field d: in the dictionary over k: in (T k): a proof of A(k) is required, but it is not in the context (the context contains no proofs)} \\
+3 & requirement missing in a guard & \code{in field cards: in the dictionary over c: in the dictionary over k: CardId(c, k) requires a proof of CustId(c), which is not in the context (the context contains no proofs)} \\
+4 & predicate argument of the wrong arity & \code{in field d: in (Keyed Q): Q has sort pred (a : str, b : str), which is not a subsort of pred (x : str)} \\
+5 & predicate argument with extra requirements & \code{\ldots{} Q has sort pred (a : str | A(a)), which is not a subsort of pred (x : str)} \\
+6 & predicate argument with fewer requirements & \code{\ldots{} Q has sort pred (a : str), which is not a subsort of pred (x : str | A(x))} \\
+7 & proof about a shadowed variable & \code{\ldots{} in the refinement \{ y : str | R(x) \}: R(x) requires a proof of P(x), which is not in the context (the context contains proofs of Q(x), P(x✝))} \\
+8 & string applied as a predicate & \code{\ldots{} in the dictionary over y: x is applied as a predicate in x(y), but it has sort str} \\
+9 & unbound predicate & \code{unbound index variable 'Q'} \quad (at \code{Q}) \\
+\midrule
+10 & literal sort mismatch & \code{in field d: in field r: in the refinement \{ y : str | P(y) \}: argument y of P(y) has sort str, which is not a subsort of "x"} \\
+11 & operator as a schema & \code{the schema has kind * -> *, which is not a subkind of *} \\
+12 & duplicate labels & \code{duplicate field label 'a'} \quad (at the second \code{a}) \\
+13 & explicit proof argument & \code{'x' names a proof. Proofs cannot be passed explicitly: \ldots} \quad (at \code{x}) \\
+14 & index variable used as a type & \code{'k' is an index variable, not a type. \ldots} \quad (at \code{k}) \\
+15 & requirement missing in a guard listed after \code{in} & \code{in field d: in the dictionary over c: in the dictionary over k: CardId(c, k) requires a proof of CustId(c), \ldots{} (the context contains no proofs)} \\
+16 & duplicate predicate & \code{duplicate predicate 'P'} \quad (at the second \code{P}) \\
+17 & ill-formed predicate declaration & \code{in the declaration of B: in the signature pred (b : str | A(b, b)): A takes 1 string argument(s), but is applied to 2 in A(b, b)} \\
+18 & \code{str} for \code{str+} & \code{in field d: in the dictionary over x: argument x of Code(x) has sort str, which is not a subsort of str+} \\
+19 & \texttt{""} for \code{str+} & \code{in field e: in the refinement \{ y : str | Code("") \}: argument "" of Code("") has sort "", which is not a subsort of str+} \\
+\midrule
+20 & values not populated & \code{CustId is not observable: the values of the dictionary at \textasciicircum{}customers(c) are not populated, so an entry may store nothing} \\
+21 & location depends on another key & \code{Tag is not observable: the dictionary at \textasciicircum{}items(i,"tags",t) is guarded by Tag, but its location also depends on i, which Tag does not determine} \\
+22 & subset dictionary as location & \code{Code \ldots{} the dictionary at \textasciicircum{}codes(c) is a subset dictionary (written with `in`), so it need not have an entry for every tuple of Code} \\
+23 & key sort narrower than the formal & \code{Code \ldots{} the key sort of the dictionary at \textasciicircum{}codes(c) does not admit every value of c} \\
+24 & guard not implied & \code{Store \ldots{} the guard Region(r) of the dictionary at \textasciicircum{}regions(r) does not follow from Store(r, s) and the requirements of Store} \\
+25 & literal guard argument & \code{Flag \ldots{} the dictionary at \textasciicircum{}flags(f) is guarded by Flag, but not with distinct keys as its arguments} \\
+26 & no dictionary & \code{Code is not observable: no dictionary is guarded by Code} \\
+\bottomrule
+\end{tabularx}
+\caption{Rejected schemas (\code{Examples/Reject.lean})}
+\label{tab:reject}
+\end{table}
+
+\subsection{Round trips}
+
+\code{RoundTrip.lean} runs \code{\#test\_roundtrip} on the e-commerce schema, on all seventeen
+accepted schemas, and on the shadowing example of \cref{sec:printing}. Together these cover every derived form except the anonymous index
+abstraction \code{q => τ} (the anonymous \emph{proof} abstraction \code{prf φ => τ} is covered), as
+well as operators of every kind, shadowing (in \code{captureAvoidance}), and literals. It also pins
+the printed form of the shadowing example, which shows the renaming of a shadowed binder.
+
+The schema \code{modes} tests the two modes of dictionaries. It has total and subset dictionaries
+with two keys, a subset dictionary around a total one (printed as two dictionaries, since the modes
+differ), and a subset dictionary around a subset one (printed as one dictionary with two keys).
+Its printed form is pinned and round-tripped, and a test checks that the outer dictionaries of a
+chain take the mode of the innermost one. A last test pins the printing of a hand-built total
+dictionary without guards, which gets the guard \code{true}.
+
+The last two are unobservable, since they test the printer, and are written
+\code{schema (unobservable)}.
+
+\subsection{MUMPS notation}
+
+\code{MUMPSNotation.lean} tests the commands \code{mumps\_func} and \code{mumps\_spec}
+(\cref{sec:mumps-notation}). It checks that parsing the printed form of \code{ADDCARD}, of its
+specification, and of a function and a specification that use every construct of the notation
+gives back the same term, and it pins the printed forms of the latter two. It also pins the
+messages of seven malformed functions (an unknown command, a missing indentation, \code{QUIT}
+inside an \code{IF} and before the last line, a number, \code{\$ORDER}, and an unterminated
+string) and of eleven malformed specifications: five syntax errors, a header that disagrees with
+the function in its name or its parameters, an unknown schema, a misspelled predicate, a variable
+that is not a parameter, and a reserved case name. \code{AddCard.lean} itself writes its function
+and specification in the notation, so every proof there is about parsed terms.
+
+\subsection{What is not tested}
+
+The tests exercise the elaborator, the checker and the printer on concrete examples. The checker
+needs no further tests, because \cref{thm:main} covers it. There are no randomized tests of the
+round-trip conjecture, and no tests of the \code{Decidable} instances beyond their use in the
+correctness lemmas.

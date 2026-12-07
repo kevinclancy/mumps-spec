@@ -1,0 +1,111 @@
+\section{Relation to the specification and the F\# implementation}
+\label{sec:comparison}
+
+\Cref{tab:deviations} collects the differences between the specification
+(\code{doc/surface-and-core.tex}), the F\# implementation, and this development. The F\# column is
+taken from the specification's own section on its correspondence with the implementation.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+Aspect & Specification & F\# implementation & This development \\
+\midrule
+Variables & names, variable convention & names; a binder is renamed when it would shadow a context variable &
+  de Bruijn indices with name hints \\
+Proof parameters & sort $\prf{\varphi}$; proof variables in $\Omega$ & as in the specification &
+  hypotheses; $\kimp{\varphi}{\kappa}$, $\pabs{\varphi}{\tau}$ \\
+Rules for proofs & \rulename{S-Prf}, \rulename{Q-Prf}, \rulename{E-Hyp} & as in the specification &
+  \rulename{KF-Imp}, \rulename{SK-Imp}, \rulename{K-PrfAbs}; entailment is membership \\
+Explicit proof arguments & allowed, $\iapp{\tau}{b}$ & allowed & rejected by the elaborator \\
+Freshness & \rulename{Ctx-Ext}, \rulename{S-Pred}, renaming in \rulename{Q-Pred} & renaming &
+  none needed; duplicate formals rejected by the elaborator \\
+Guard sequences & indexed premises & & judgment $\Omega \vdash \overline{\varphi} \ishyps$ \\
+Records & nonempty, distinct labels (syntactic invariants) & labels not checked &
+  premises of \rulename{K-Record}; duplicates also rejected by the elaborator \\
+\code{predicates} block & a type: nested unions over the predicates & as in the specification &
+  not a type: declares the parameters of a schema; only at the start of a schema \\
+Schemas & a closed type of kind $\leq \proper$ & kind not checked; code generation fails on
+  non-proper types & predicate declarations and a body of kind $\leq \proper$ in their scope
+  (\code{IsSchema}); checked by \code{schema} and \code{\#check\_schema} \\
+$\Omega \vdash$ & defined; not a premise of kinding & never checked & \code{WfCtx}; a premise of
+  \code{IsSchema}, not of kinding \\
+Empty string section with proofs & allowed & not expressible & allowed \\
+Comments & & \code{//} & \code{-{}-}, \code{/- -/} \\
+Kinds in the concrete syntax & & no parentheses & parentheses; anonymous parameters \code{q -> κ} \\
+Dictionaries over a subset of a guard & a \code{predicates} block around the dictionary & as in the specification & subset dictionaries \code{\{ [k] in $\overline{\varphi}$ :\ τ \}}, a mode of \code{Ty.dict} \\
+Unions & a type former & as in the specification & none \\
+String sorts & \code{str}, literals & as in the specification & also \code{str+} \\
+Empty keys & & & not allowed \\
+Decision procedures & needed for compilation & checked by the code generator & every predicate
+  observable (\cref{sec:observability}) \\
+Core language and translation & defined & implemented & not implemented \\
+Compilation to MiniMUMPS & defined & implemented (emits MUMPS) & excluded by design \\
+\bottomrule
+\end{tabularx}
+\caption{Differences between the specification, the F\# implementation, and this development}
+\label{tab:deviations}
+\end{table}
+
+\paragraph{Faithfulness of the judgments.}
+There is no formal proof that the Lean judgments agree with the paper's, since the paper is not
+formalized. The correspondence can be stated precisely, however. Let $\lfloor - \rfloor$ map a
+named surface term to this representation: it replaces variables by their de Bruijn indices,
+$\kall{b}{\prf{\varphi}}{\kappa}$ by $\kimp{\varphi}{\kappa}$, $\iabs{b}{\prf{\varphi}}{\tau}$ by
+$\pabs{\varphi}{\tau}$, and context entries $b : \prf{\varphi}$ by hypotheses $\varphi$. It is
+defined on terms in which no proof variable occurs as the argument of an index application.
+
+\begin{conjecture}[Agreement with the specification]
+For a well-formed named context $\Omega$ and kind context $\Gamma$, and a type $\tau$ in the domain
+of $\lfloor - \rfloor$ whose records satisfy the syntactic invariants,
+\[
+  \kinding{\Omega}{\Gamma}{\tau}{\kappa} \text{ in the specification}
+  \iff
+  \kinding{\lfloor \Omega \rfloor}{\lfloor \Gamma \rfloor}{\lfloor \tau \rfloor}{\lfloor \kappa \rfloor}
+  \text{ here.}
+\]
+\end{conjecture}
+
+The rules were written so that this holds rule by rule. Three points need care.
+\begin{itemize}
+\item \emph{Entailment.} $\hyps(\Omega)$ shifts each hypothesis past the index variables bound
+  after it. Like a named hypothesis, it can then be read anywhere in the context.
+\item \emph{Index application.} In the specification, \rulename{K-IndApp} can also apply an
+  operator of kind $\kall{b}{\prf{\varphi}}{\kappa}$ to a proof variable. Such applications are
+  outside the domain of $\lfloor - \rfloor$. This is the exclusion discussed in \cref{sec:hyps}.
+\item \emph{Discharge.} \rulename{D-Prf} strips a leading $\kall{b}{\prf{\varphi}}{}$ in the
+  specification and a leading $\kw{prf}\;\varphi \to$ here, with the same entailment premise.
+\end{itemize}
+Proving the conjecture would require formalizing the named presentation, which this project does
+not do. For schemas, the conjecture gives agreement through the observation of
+\cref{sec:schema-judgment}: a schema is accepted here exactly when the specification accepts the
+nested unions that it translates the \code{predicates} block into. Subset dictionaries correspond
+to the specification's dictionaries placed inside a \code{predicates} block with one anonymous
+predicate, and are kinded by the same premises.
+
+\paragraph{The earlier Lean formalization.}
+\Cref{tab:old} compares the main design decisions with those of the earlier formalization.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+& Earlier formalization & This development \\
+\midrule
+Scoping & intrinsic: syntax indexed by the numbers of predicate and string variables & extrinsic; unbound indices are checker errors \\
+Sort contexts & segments \code{PreSortContext n₀ n₁ m₀ m₁}: predicates and a \code{Finset} of proofs & one list of variable and hypothesis entries \\
+Context formation & stated relative to the context on the left & ordinary inductive predicate on one list \\
+Guard order & existentially quantified orderings of finite sets & the order written \\
+Index abstraction & binds a whole context segment & binds one variable (or adds one hypothesis) \\
+Judgments & in \code{Type} & in \code{Prop} \\
+Casts & many (\code{0 + n} vs.\ \code{n}) & none \\
+Index application & incomplete rule & \rulename{K-IndApp} with discharge \\
+Checker & none & verified, kernel-evaluable \\
+Dependencies & Mathlib & none \\
+\bottomrule
+\end{tabularx}
+\caption{Comparison with the earlier Lean formalization}
+\label{tab:old}
+\end{table}

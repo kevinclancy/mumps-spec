@@ -1,0 +1,175 @@
+\section{The surface language by example}
+\label{sec:language}
+
+\Cref{fig:ecommerce} shows the running example of the SchemaTypes repository, a schema for an
+e-commerce database, as it is written in a Lean file of this project. Apart from the comments and the first line,
+\code{schema ECommerce :=}, it differs from \code{ECommerce.st} in the F\# implementation in three
+places: the dictionary \code{purchases} is written with \code{in}, \code{Customer} has a field
+\code{name}, and the top-level record has a field \code{purchaseIds}. The first change is explained
+below, and the other two make every predicate observable (\cref{sec:observability}).
+
+\begin{figure}[tbp]
+\begin{lean}
+open SchemaTypes.Surface SchemaTypes.Surface.DSL
+
+/-- Items, customers, their purchases, and their cards. -/
+schema ECommerce :=
+  predicates
+    ItemId(item : str)
+    CustId(cust : str)
+    PurchaseId(purchase : str)
+    CardType(cardType : str)
+    CardId(cust : str, card : str | CustId(cust))
+  end
+
+  type Card = {
+    billingAddr : str,
+    cardType : { x : str | CardType(x) }
+  }
+
+  type Purchase = (cust : str) => prf CustId(cust) => {
+    itemId : { x : str | ItemId(x) },
+    cardId : { x : str | CardId(cust, x) }
+  }
+
+  type Customer = (cust : str) => prf CustId(cust) => {
+    name : str,
+    purchases : {
+      -- `in`: this customer's purchases are some of the purchase ids, not all of them
+      [p : str] in PurchaseId(p) : (Purchase cust)
+    },
+    card : {
+      [card : str] CardId(cust, card) : Card
+    }
+  }
+
+  in
+
+  {
+    items : { [x : str] ItemId(x) : { name : str, description : str } },
+    cardTypes : { [x : str] CardType(x) : "*" },
+    customers : { [x : str] CustId(x) : (Customer x) },
+    purchaseIds : { [p : str] PurchaseId(p) : "*" },
+    myAnonymousDict : { [x, y, z : str] : str }
+  }
+\end{lean}
+\caption{The e-commerce schema (\code{Examples/ECommerce.lean})}
+\label{fig:ecommerce}
+\end{figure}
+
+\paragraph{Predicates.}
+The \code{predicates} block introduces five predicate variables. Each has a \emph{signature}. The
+\emph{string section} of a signature lists the predicate's string formals and their sorts. The
+\emph{proof section}, after the bar, lists propositions that must hold wherever the predicate is
+applied. The signature of \code{CardId} says that $\mathit{CardId}(c, k)$ makes sense only when
+$\mathit{CustId}(c)$ is known to hold: a card identifier is always relative to a valid customer.
+The predicates are abstract, with no definitions. They are the parameters of the schema: the rest
+of the schema, its \emph{body}, is a type in their scope, and the schema describes a set of
+databases once the predicates are interpreted. A conforming database determines them, for instance
+by the keys of the dictionaries that they guard. The \code{predicates} block is not itself a type,
+and may only begin a schema.
+
+\paragraph{Types.}
+\code{Card} is a \emph{record} type with two fields. The type \code{str} admits any string, and the
+\emph{refinement} \code{\{ x : str | CardType(x) \}} admits the strings that satisfy
+\code{CardType}. \code{Purchase} and \code{Customer} are \emph{index-to-type operators}: each takes
+a string \code{cust}, then a proof that \code{CustId(cust)} holds, and returns a record. The proof
+parameter is written as an anonymous abstraction \code{prf CustId(cust) => \ldots}. It is needed in
+the body: the dictionary guard \code{CardId(cust, card)} is well formed only if a proof of
+\code{CustId(cust)} is available. Besides \code{str} and string literals, this development has a
+third string sort, \code{str+}, which admits the nonempty strings, the strings that can be MUMPS
+subscripts. The specification does not have it (\cref{sec:comparison}).
+
+The top-level record has five fields. The field \code{customers} is a \emph{dictionary} whose keys
+\code{x} are strings that satisfy the guard \code{CustId(x)}. The value at key \code{x} has type
+\code{(Customer x)}, the operator \code{Customer} applied to the index \code{x}. The guard supplies
+the proof that \code{Customer} asks for, so the application never mentions it. The field
+\code{cardTypes} is a dictionary whose values are the literal string \code{"*"}, the usual MUMPS
+idiom for an index that records only its keys. \code{purchaseIds} is such an index of the purchase
+identifiers. The field \code{myAnonymousDict} is a dictionary
+with three keys and no guard, so its keys may be any strings. The dictionary \code{purchases} in
+\code{Customer} is written with \code{in}, which makes it a \emph{subset} dictionary: its keys must
+satisfy \code{PurchaseId(p)}, but need not include every string that does. A customer's purchases
+are then some of the purchase identifiers, not all of them. A dictionary written without \code{in},
+such as \code{customers}, is \emph{total}: every string that satisfies its guards is covered
+(\cref{sec:mumps-types}). This form is an
+addition of this development (\cref{sec:embedding}); the schema of the F\# implementation writes
+the guard \code{PurchaseId(p)} alone.
+
+\paragraph{Physical layout.}
+A database instance is a finite partial map from lists of strings (locations) to strings. A
+location is extended by a dictionary key or by a record label. The F\# implementation stores each
+field of the top-level record in a global of that name, so an instance of the e-commerce schema
+might contain the nodes
+\begin{leanout}
+^cardTypes("VISA")="*"
+^purchaseIds("P3")="*"
+^items("I42","name")="Lamp"
+^items("I42","description")="Brass desk lamp"
+^customers("C17","name")="Ada Lovelace"
+^customers("C17","card","V9","billingAddr")="12 Elm St"
+^customers("C17","card","V9","cardType")="VISA"
+^customers("C17","purchases","P3","itemId")="I42"
+^customers("C17","purchases","P3","cardId")="V9"
+\end{leanout}
+The schema requires the stored string \code{"VISA"} to satisfy \code{CardType}, the purchase's
+\code{itemId} to satisfy \code{ItemId}, and its \code{cardId} to be a card \emph{of the same
+customer}, because \code{CardId} is applied to \code{cust}.
+
+\paragraph{Kinds.}
+\label{sec:kinds}
+Kinds classify types. A \emph{proper} type, of kind $\proper$, describes a set of instances.
+A \emph{populated} proper type, of kind $\populated$, describes instances that are guaranteed to
+hold data. Refinements are populated, because they denote a node that holds a string. A record is
+populated if one of its fields is. A dictionary is never populated, because it may be empty.
+Populated types matter because a MUMPS node exists only if it or a descendant holds a value. A
+dictionary entry whose value is populated therefore leaves a trace in the database, and an entry
+whose value may be empty might not.
+
+Operators have arrow kinds. Inside the scope of the predicates, \code{Customer} has kind
+\[
+  \kall{\mathit{cust}}{\str}{\ \kimp{\mathit{CustId}(\mathit{cust})}{\proper}}.
+\]
+The kind $\kimp{\varphi}{\kappa}$ classifies operators that need a proof of $\varphi$. Closed
+versions can be inspected with the \code{\#kind} command:
+\begin{lean}
+#kind (CustId : pred (cust : str)) => (cust : str) => prf CustId(cust) => { card : str }
+\end{lean}
+prints
+\begin{leanout}
+(CustId : pred (cust : str)) -> (cust : str) -> prf CustId(cust) -> **
+\end{leanout}
+
+\paragraph{Applying operators.}
+The application \code{(Customer x)} under the dictionary over \code{x} is checked as follows. The
+kind of \code{Customer} is instantiated with \code{x}, giving
+$\kimp{\mathit{CustId}(x)}{\proper}$. The leading proof parameter is then \emph{discharged}: the
+guard \code{CustId(x)} put a proof of $\mathit{CustId}(x)$ into the context, so the application
+has kind $\proper$. Without the guard, the application is rejected. In this example from the test
+suite, the dictionary over \code{k} has no guard \code{A(k)}:
+\begin{lean}
+#check_schema
+  predicates A(a : str) end
+  type T = (x : str) => prf A(x) => { r : { y : str | A(y) } }
+  in { d : { [k : str] : (T k) } }
+\end{lean}
+\begin{leanout}
+error: in field d: in the dictionary over k: in (T k): a proof of A(k) is required,
+but it is not in the context (the context contains no proofs)
+\end{leanout}
+The message says where the error is, and lists the proofs that the context does contain.
+
+\paragraph{The schema command.}
+When the schema of \cref{fig:ecommerce} is well kinded and observable, the \code{schema} command
+defines four constants:
+\begin{leanout}
+ECommerce            : Schema
+ECommerce.hasKind    : HasKind ECommerce.ctx [] ECommerce.body Kind.star
+ECommerce.isSchema   : IsSchema ECommerce
+ECommerce.observable : ECommerce.observable = true
+\end{leanout}
+\code{ECommerce} is the abstract syntax: the list of predicate declarations and the body. The
+first two theorems state that the body is well kinded in the context of the predicates, and that
+\code{ECommerce} is a schema. The third states that every predicate can be read off a conforming
+database at a fixed location (\cref{sec:observability}). The next sections describe the abstract syntax, the judgment \code{HasKind}, and how these
+theorems are proven.

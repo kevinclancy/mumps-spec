@@ -1,0 +1,47 @@
+\section{Conclusion}
+\label{sec:conclusion}
+
+The project embeds the SchemaTypes surface language in Lean in a form meant both for people and
+for proofs. Schema authors write the concrete syntax they already know. They get scope errors at
+the offending identifier and kind errors with a trail that locates the problem, and they can print
+any schema back in the same syntax. A well-kinded schema becomes a Lean constant together with
+kernel-checked theorems that it is well kinded and is a schema. Underneath, the representation
+avoids the difficulties of the earlier formalization. De Bruijn indices with name hints remove
+renaming and casts. Treating proofs as hypotheses makes contexts single lists and makes each binder
+bind exactly one variable. The declarative rules transcribe the specification constructor by
+constructor, and a structurally recursive checker is proven to decide them.
+
+\paragraph{Limitations.}
+\begin{itemize}
+\item Kind errors are reported on the whole type, with a textual trail, rather than at the precise
+  sub-term, because the abstract syntax carries no positions.
+\item Proofs cannot be passed explicitly. In consequence, a type whose kind begins with a proof
+  parameter can be passed around but not applied (\cref{sec:hyps}). A discharge former would remove
+  this restriction if it ever matters.
+\item There are no unions. A \code{predicates} block may only begin a schema, where it declares
+  the schema's parameters; the specification also allows it inside a type, as nested unions. The
+  one use of such a block that remains expressible, a dictionary over some of the strings that
+  satisfy its guards, is the subset dictionary written with \code{in}. A union that relates
+  several dictionaries inside a type, such as two sibling dictionaries forced to have the same
+  keys, cannot be written. A declared predicate with parameters, as in
+  \code{CardId(cust, card)}, covers the cases met so far.
+\item The \code{schema} command requires \code{open SchemaTypes.Surface.DSL}. This is the price of
+  not reserving \code{schema} as a keyword globally.
+\item The round trip between printer and elaborator is tested, not proven, and the elaborator has
+  no formal specification (\cref{sec:trust-dsl}).
+\item The metatheory is limited to the preorder properties of subsorting and subkinding. There are
+  no weakening, substitution or regularity lemmas yet, and no semantics of kinds.
+\item Observability is recognized only for predicates that one \code{\$DATA} at a location
+  determined by the tuple can test. A predicate represented only by a scan, or inside a stored
+  value, is rejected (\cref{sec:observability}).
+\item The MUMPS fragment has no loops. Functions and specifications are written in MUMPS
+  notation inside Lean files, but not yet read from \code{.m} routine files.
+\end{itemize}
+
+\paragraph{Next steps.}
+The last two limitations are the next steps toward the goal of the project. \Cref{sec:mumps}
+defines a semantics of schemas over database instances, fixes the reading of dictionary guards
+under which the e-commerce schema expresses referential integrity, and requires every predicate to
+be observable, so that the database determines the predicates. It introduces specifications of
+MUMPS functions as parameter sorts and lists of cases, and proves that a function that adds a card
+meets a two-case specification relative to that schema. It ends with a roadmap.

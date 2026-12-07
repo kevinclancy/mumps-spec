@@ -1,0 +1,11 @@
+name = "SchemaTypes"
+version = "0.1.0"
+defaultTargets = ["SchemaTypes", "Examples"]
+
+[[lean_lib]]
+name = "SchemaTypes"
+
+# Example schemas and the accept/reject test suite. Building them runs the tests.
+[[lean_lib]]
+name = "Examples"
+globs = ["Examples.+"]

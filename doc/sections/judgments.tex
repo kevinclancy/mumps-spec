@@ -1,0 +1,380 @@
+\section{Judgments}
+\label{sec:judgments}
+
+\Cref{tab:judgments} lists the judgments of the surface language and their Lean counterparts. All
+are inductive propositions in \code{Judgments.lean}, except entailment, which is a decidable
+proposition defined in \code{Context.lean} (\cref{fig:ctx}). Every rule is a constructor named after
+the rule of the specification. The documentation comment of each constructor gives the rule's name,
+for example \code{/-- `K-IndApp` -/} on \code{HasKind.iapp}.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{lll}
+\toprule
+Judgment & Meaning & Lean \\
+\midrule
+$c \leq d$ & string subsorting & \code{StrSort.Le} \\
+$\Omega \vdash e : q$ & atom sorting & \code{Atom.sortIn} (a function) \\
+$\Omega \proves \varphi$ & entailment & \code{Ctx.Entails} \\
+$\Omega \vdash \varphi \isprop$ & formula formation & \code{WfFormula} \\
+$\Omega \vdash \varphi_1, \ldots, \varphi_k \ishyps$ & a sequence of hypotheses & \code{WfHyps} \\
+$\Omega \vdash q$ & sort formation & \code{WfSort} \\
+$\Omega \vdash$ & sort context formation & \code{WfCtx} \\
+$q \leq q'$ & subsorting & \code{IdxSort.Le} \\
+$\Omega \vdash \kappa$ & kind formation & \code{WfKind} \\
+$\kappa \leq \kappa'$ & subkinding & \code{Kind.Le} \\
+$\discharge{\Omega}{\kappa}{\kappa'}$ & proof discharge & \code{Discharge} \\
+$\kinding{\Omega}{\Gamma}{\tau}{\kappa}$ & kinding & \code{HasKind} \\
+$S$ schema & $\Omega_S \vdash {} \wedge \exists \kappa.\ \kinding{\Omega_S}{\emptyctx}{\tau_S}{\kappa}
+  \wedge \kappa \leq \proper$ & \code{IsSchema} \\
+\bottomrule
+\end{tabular}
+\caption{Judgments}
+\label{tab:judgments}
+\end{table}
+
+The rules are syntax-directed: for each judgment, at most one rule applies to a given subject.
+Subsumption appears only as explicit premises (in \rulename{F-App}, \rulename{K-Dict},
+\rulename{K-Record}, \rulename{K-TyApp} and \rulename{K-IndApp}). This is what
+makes the checker of \cref{sec:checker} a straightforward recursive function.
+
+\subsection{Index level}
+
+\Cref{fig:index-rules} gives the rules for formulas, sorts and contexts. Compared with the paper,
+the premises that range over sequences of guards or requirements are expressed with an auxiliary
+judgment $\Omega \vdash \overline{\varphi} \ishyps$. It checks each formula under the hypotheses
+before it, in the order written. The two rules marked $^{+}$ are for the sort $\strplus$ of
+nonempty strings (written \code{str+}), which the specification does not have. With them, string
+subsorting is the order $\lit{s} \leq \strplus \leq \str$ for $s \neq \texttt{""}$, and
+$\lit{\texttt{""}} \leq \str$ only.
+
+\begin{figure}[tbp]
+\judgmentbox{c \leq d \qquad q \leq q'}{String subsorting and subsorting}
+\begin{mathpar}
+\inferrule*[right=\rulename{C-Str}]{ }{c \leq \str}
+\and
+\inferrule*[right=\rulename{C-Lit}]{ }{\lit{s} \leq \lit{s}}
+\and
+\inferrule*[right=\rulename{C-StrPlus}$^{+}$]{ }{\strplus \leq \strplus}
+\and
+\inferrule*[right=\rulename{C-LitPlus}$^{+}$]{s \neq \texttt{""}}{\lit{s} \leq \strplus}
+\and
+\inferrule*[right=\rulename{Q-Pred}]
+  {d_i \leq c_i \quad (1 \leq i \leq n) \\
+   \{\alpha_1, \ldots, \alpha_m\} = \{\alpha'_1, \ldots, \alpha'_{m'}\}}
+  {\pred{(a_1 : c_1, \ldots, a_n : c_n \mid \overline{\alpha})}
+   \leq \pred{(b_1 : d_1, \ldots, b_n : d_n \mid \overline{\alpha'})}}
+\end{mathpar}
+
+\judgmentbox{\Omega \vdash \varphi \isprop}{Formula formation}
+\begin{mathpar}
+\inferrule*[right=\rulename{F-True}]{ }{\Omega \vdash \true \isprop}
+\and
+\inferrule*[right=\rulename{F-App}]
+  {\Omega \vdash e_0 : \pred{(a_1 : c_1, \ldots, a_n : c_n \mid \alpha_1, \ldots, \alpha_m)} \\\\
+   \Omega \vdash e_i : d_i \quad d_i \leq c_i \quad (1 \leq i \leq n) \\\\
+   \Omega \proves \alpha_j[e_1, \ldots, e_n] \quad (1 \leq j \leq m)}
+  {\Omega \vdash e_0(e_1, \ldots, e_n) \isprop}
+\end{mathpar}
+
+\judgmentbox{\Omega \vdash \overline{\varphi} \ishyps}{Hypothesis sequences}
+\begin{mathpar}
+\inferrule*[right=\rulename{H-Nil}]{ }{\Omega \vdash \cdot \ishyps}
+\and
+\inferrule*[right=\rulename{H-Cons}]
+  {\Omega \vdash \varphi \isprop \\ \Omega, \varphi \vdash \overline{\varphi} \ishyps}
+  {\Omega \vdash \varphi, \overline{\varphi} \ishyps}
+\end{mathpar}
+
+\judgmentbox{\Omega \vdash q}{Sort formation}
+\begin{mathpar}
+\inferrule*[right=\rulename{S-Str}]{ }{\Omega \vdash c}
+\and
+\inferrule*[right=\rulename{S-Pred}]
+  {\Omega, \overline{a : c} \vdash \alpha_1, \ldots, \alpha_m \ishyps}
+  {\Omega \vdash \pred{(a_1 : c_1, \ldots, a_n : c_n \mid \alpha_1, \ldots, \alpha_m)}}
+\end{mathpar}
+
+\judgmentbox{\Omega \vdash}{Sort context formation}
+\begin{mathpar}
+\inferrule*[right=\rulename{Ctx-Empty}]{ }{\emptyctx \vdash}
+\and
+\inferrule*[right=\rulename{Ctx-Ext}]{\Omega \vdash \\ \Omega \vdash q}{\Omega, a : q \vdash}
+\and
+\inferrule*[right=\rulename{Ctx-Hyp}]{\Omega \vdash \\ \Omega \vdash \varphi \isprop}{\Omega, \varphi \vdash}
+\end{mathpar}
+\caption{Index-level rules. In \rulename{F-App} the sorts $d_i$ are string sorts, and
+$[e_1, \ldots, e_n]$ instantiates the formals of the signature (\cref{sec:subst}). In
+\rulename{S-Pred}, $\Omega, \overline{a : c}$ binds the formals with $a_1$ innermost.}
+\label{fig:index-rules}
+\end{figure}
+
+\paragraph{Formulas.}
+In \rulename{F-App}, the head must have a predicate sort. Each argument must have a \emph{string}
+sort that is a subsort of the formal's sort. Each requirement, instantiated with the arguments,
+must be entailed. Because $\Omega(i)$ is already shifted to be valid in all of $\Omega$, the
+requirements of the signature it returns can be instantiated directly. The Lean constructor reads
+almost exactly like the rule:
+\begin{lean}
+  | app : α.head.sortIn Ω = some (.pred S) →
+      Forall₂ (fun e c => ∃ d, e.sortIn Ω = some (.str d) ∧ d ≤ c) α.args S.sorts →
+      (∀ r ∈ S.reqs, Ω.Entails (.app (r.inst α.args))) →
+      WfFormula Ω (.app α)
+\end{lean}
+\code{Forall₂ R as bs} is the pointwise lifting of a relation to two lists of the same length, so
+the second premise also fixes the arity.
+
+\paragraph{Sorts and subsorting.}
+In \rulename{S-Pred}, each requirement is checked under the string formals and the requirements
+before it, so a requirement may depend on earlier requirements of the same signature. The paper
+also requires the formals to be distinct. With de Bruijn indices distinctness is not needed for
+soundness, and the elaborator enforces it for the names a user writes (\cref{sec:scopes}).
+Rule \rulename{Q-Pred} is contravariant in the string sorts: a predicate on all strings may be
+passed where a predicate on the literal \code{"a"} is expected (test \code{predicateSubsort} in
+\cref{sec:testing}). The two proof sections must be equal as sets. Because both signatures bind the
+same number of formals, at the same indices, their requirements can be compared directly. The paper
+must first rename the formals of one signature to those of the other. Subsorting does not compare
+name hints. Subsorting also includes string subsorting, on string sorts (the constructor
+\code{IdxSort.Le.str}). The paper leaves this inclusion implicit, and \cref{fig:index-rules} omits
+it. Rule \rulename{Q-Prf} has no counterpart here because there are no proof sorts.
+
+\paragraph{Contexts.}
+$\Omega \vdash$ is an ordinary inductive predicate on one list. Each entry is checked against the
+part of the context to its left, which is the tail of the Lean list. There is no freshness
+condition, because there are no names. As in the paper (and the F\# implementation), no kinding
+rule has $\Omega \vdash$ as a premise. Starting from the empty context, a derivation extends the
+context only with sorts and formulas that it has just checked. \code{WfCtx} is defined for the
+metatheory: the regularity lemmas of \cref{sec:mumps-roadmap} will need it.
+
+\subsection{Kinds}
+
+\Cref{fig:kind-rules} gives kind formation, subkinding and proof discharge. Rules
+\rulename{KF-Imp} and \rulename{SK-Imp} are the counterparts of \rulename{KF-All} and
+\rulename{SK-All} for proof parameters.
+
+\begin{figure}[tbp]
+\judgmentbox{\Omega \vdash \kappa}{Kind formation}
+\begin{mathpar}
+\inferrule*[right=\rulename{KF-Proper}]{ }{\Omega \vdash \proper}
+\and
+\inferrule*[right=\rulename{KF-Populated}]{ }{\Omega \vdash \populated}
+\and
+\inferrule*[right=\rulename{KF-Arrow}]{\Omega \vdash \kappa \\ \Omega \vdash \rho}{\Omega \vdash \kappa \to \rho}
+\and
+\inferrule*[right=\rulename{KF-All}]{\Omega \vdash q \\ \Omega, a : q \vdash \kappa}{\Omega \vdash \kall{a}{q}{\kappa}}
+\and
+\inferrule*[right=\rulename{KF-Imp}]{\Omega \vdash \varphi \isprop \\ \Omega, \varphi \vdash \kappa}{\Omega \vdash \kimp{\varphi}{\kappa}}
+\end{mathpar}
+
+\judgmentbox{\kappa \leq \kappa'}{Subkinding}
+\begin{mathpar}
+\inferrule*[right=\rulename{SK-Proper}]{ }{\proper \leq \proper}
+\and
+\inferrule*[right=\rulename{SK-Populated}]{ }{\populated \leq \populated}
+\and
+\inferrule*[right=\rulename{SK-Forget}]{ }{\populated \leq \proper}
+\and
+\inferrule*[right=\rulename{SK-Arrow}]{\kappa_2 \leq \kappa_1 \\ \rho_1 \leq \rho_2}{\kappa_1 \to \rho_1 \leq \kappa_2 \to \rho_2}
+\and
+\inferrule*[right=\rulename{SK-All}]{q_2 \leq q_1 \\ \kappa_1 \leq \kappa_2}{\kall{a}{q_1}{\kappa_1} \leq \kall{b}{q_2}{\kappa_2}}
+\and
+\inferrule*[right=\rulename{SK-Imp}]{\kappa_1 \leq \kappa_2}{\kimp{\varphi}{\kappa_1} \leq \kimp{\varphi}{\kappa_2}}
+\end{mathpar}
+
+\judgmentbox{\discharge{\Omega}{\kappa}{\kappa'}}{Proof discharge}
+\begin{mathpar}
+\inferrule*[right=\rulename{D-Prf}]
+  {\Omega \proves \varphi \\ \discharge{\Omega}{\kappa}{\kappa'}}
+  {\discharge{\Omega}{\kimp{\varphi}{\kappa}}{\kappa'}}
+\and
+\inferrule*[right=\rulename{D-Done}]
+  {\kappa \text{ is not of the form } \kimp{\varphi}{\rho}}
+  {\discharge{\Omega}{\kappa}{\kappa}}
+\end{mathpar}
+\caption{Kind-level rules}
+\label{fig:kind-rules}
+\end{figure}
+
+Subkinding needs no context. Kinds are compared under the same binders, and in \rulename{SK-All}
+the bodies $\kappa_1$ and $\kappa_2$ are both under one binder, so their indices line up. The hints
+$a$ and $b$ may differ. \rulename{SK-Imp} requires the two formulas to be identical, which is what
+\rulename{SK-All} with \rulename{Q-Prf} amounts to in the paper.
+
+Proof discharge strips the leading proof parameters of a kind, provided the context entails each
+of them. If the context does not entail a leading proof parameter, no rule applies. In the paper,
+\rulename{D-Prf} need not substitute because the bound proof variable cannot occur in the rest of the
+kind. Here there is nothing to substitute because nothing was bound. Side condition
+\rulename{D-Done} is the Boolean \code{κ.isImp = false} in Lean.
+
+\subsection{Kinding}
+
+\Cref{fig:kinding-rules} gives the kinding rules.
+
+\begin{figure}[tbp]
+\judgmentbox{\kinding{\Omega}{\Gamma}{\tau}{\kappa}}{Kinding}
+\begin{mathpar}
+\inferrule*[right=\rulename{K-Var}]{\Gamma(X) = \kappa}{\kinding{\Omega}{\Gamma}{\db{X}}{\kappa}}
+\and
+\inferrule*[right=\rulename{K-Dict}]
+  {\Omega, a : c \vdash \varphi_1, \ldots, \varphi_k \ishyps \\\\
+   \kinding{\Omega, a : c, \varphi_1, \ldots, \varphi_k}{\Gamma\shiftop}{\tau}{\kappa} \\ \kappa \leq \proper}
+  {\kinding{\Omega}{\Gamma}{\gdict{a}{c}{\varphi_1, \ldots, \varphi_k}{\tau}}{\proper} \\\\
+   \kinding{\Omega}{\Gamma}{\sdict{a}{c}{\varphi_1, \ldots, \varphi_k}{\tau}}{\proper}}
+\and
+\inferrule*[right=\rulename{K-Record}]
+  {n \geq 1 \\ \ell_1, \ldots, \ell_n \text{ distinct} \\\\
+   \kinding{\Omega}{\Gamma}{\tau_i}{\kappa_i} \quad \kappa_i \leq \proper \quad (1 \leq i \leq n)}
+  {\kinding{\Omega}{\Gamma}{\{\ell_1 : \tau_1, \ldots, \ell_n : \tau_n\}}{\kjoin_i \kappa_i}}
+\and
+\inferrule*[right=\rulename{K-Refine}]
+  {\Omega, a : c \vdash \varphi \isprop}
+  {\kinding{\Omega}{\Gamma}{\refine{a}{c}{\varphi}}{\populated}}
+\and
+\inferrule*[right=\rulename{K-IndAbs}]
+  {\Omega \vdash q \\ \kinding{\Omega, a : q}{\Gamma\shiftop}{\tau}{\kappa}}
+  {\kinding{\Omega}{\Gamma}{\iabs{a}{q}{\tau}}{\kall{a}{q}{\kappa}}}
+\and
+\inferrule*[right=\rulename{K-PrfAbs}]
+  {\Omega \vdash \varphi \isprop \\ \kinding{\Omega, \varphi}{\Gamma}{\tau}{\kappa}}
+  {\kinding{\Omega}{\Gamma}{\pabs{\varphi}{\tau}}{\kimp{\varphi}{\kappa}}}
+\and
+\inferrule*[right=\rulename{K-TyAbs}]
+  {\Omega \vdash \kappa \\ \kinding{\Omega}{\Gamma, X : \kappa}{\tau}{\rho}}
+  {\kinding{\Omega}{\Gamma}{\tabs{X}{\kappa}{\tau}}{\kappa \to \rho}}
+\and
+\inferrule*[right=\rulename{K-TyApp}]
+  {\kinding{\Omega}{\Gamma}{\tau}{\kappa \to \rho} \\
+   \kinding{\Omega}{\Gamma}{\sigma}{\kappa'} \\ \kappa' \leq \kappa}
+  {\kinding{\Omega}{\Gamma}{\tau\;\sigma}{\rho}}
+\and
+\inferrule*[right=\rulename{K-IndApp}]
+  {\kinding{\Omega}{\Gamma}{\tau}{\kall{a}{q}{\kappa}} \\
+   \Omega \vdash e : q' \\ q' \leq q \\
+   \discharge{\Omega}{\kappa[e]}{\kappa'}}
+  {\kinding{\Omega}{\Gamma}{\iapp{\tau}{e}}{\kappa'}}
+\and
+\inferrule*[right=\rulename{K-Let}]
+  {\kinding{\Omega}{\Gamma}{\tau}{\kappa} \\ \kinding{\Omega}{\Gamma, X : \kappa}{\sigma}{\rho}}
+  {\kinding{\Omega}{\Gamma}{\letin{X}{\tau}{\sigma}}{\rho}}
+\end{mathpar}
+\caption{Kinding. In \rulename{K-Record}, $\kjoin_i \kappa_i$ is $\populated$ if some $\kappa_i$ is
+$\populated$, and $\proper$ otherwise (\code{Kind.join}).}
+\label{fig:kinding-rules}
+\end{figure}
+
+\paragraph{Shifting the kind context.}
+The kinds in $\Gamma$ may mention index variables. For example, the kind of \code{Customer}
+mentions \code{CustId}. When a rule binds an index variable it shifts $\Gamma$, as in
+\rulename{K-Dict} and \rulename{K-IndAbs}. A hypothesis binds nothing, so \rulename{K-PrfAbs} does
+not shift. In \rulename{K-Dict}, $\Gamma$ is shifted exactly once, however many guards the
+dictionary has.
+
+\paragraph{Dictionaries, records and refinements.}
+A dictionary has kind $\proper$ even when its values are populated, because it may have no entries.
+This holds for a total dictionary too: no string need satisfy its guards. \rulename{K-Dict} does not
+look at the mode, so it covers total and subset dictionaries alike. Its guards are checked in
+order, and its value type is checked under all of them. In a subset dictionary the guards still
+supply their proofs to the value type, since every key present satisfies them.
+\rulename{K-Record} adds two premises that the paper states as syntactic invariants: a record has
+at least one field, and its labels are distinct. A refinement is always populated.
+
+\paragraph{Applications.}
+Rule \rulename{K-IndApp} applies an operator to one atom, instantiates the result kind with it, and
+discharges the proof parameters that follow. An operator of kind
+$\kall{a}{\str}{\kall{b}{\str}{\kimp{P(a, b)}{\proper}}}$ is applied to two atoms in two steps.
+Only the second step discharges, because only after the second argument does the kind begin with a
+proof parameter. Type application compares the argument's kind with the domain using subkinding,
+so a type of kind $\populated$ can be passed where $\proper$ is expected
+(test \code{populatedSubkind}).
+
+\subsection{Schemas}
+\label{sec:schema-judgment}
+
+A schema $S$ is not a type. It consists of the predicates declared by its \code{predicates} block,
+$P_1 : \pred{S_1}, \ldots, P_n : \pred{S_n}$, and a body $\tau_S$ (\cref{sec:schemas-elab}). The
+declarations form a sort context $\Omega_S$, and $S$ is a schema when $\Omega_S$ is well formed and
+the body is a proper type in it:
+\begin{lean}
+def IsSchema (S : Schema) : Prop :=
+  WfCtx S.ctx ∧ ∃ κ, HasKind S.ctx [] S.body κ ∧ κ ≤ .star
+\end{lean}
+The body may mention the predicates, but no type variables. No rule binds the predicates: they are
+the parameters of the schema, and the body is open in them.
+
+The specification instead translates a \code{predicates} block into nested unions,
+\[
+  \union{(\iabs{P_1}{\pred{S_1}}{\cdots \union{(\iabs{P_n}{\pred{S_n}}{\tau_S})}})},
+\]
+and asks that the result be a closed type of a subkind of $\proper$. The specification's rule for
+unions, together with \rulename{K-IndAbs}, then checks the signatures and extends the context with
+the predicates in the same order as $\Omega_S \vdash$ does, so the two definitions accept the same
+schemas. They differ in meaning. A union quantifies its predicate existentially inside the type.
+This embedding has no unions at all (\cref{sec:dict-modes}). A parameter is interpreted from
+outside, which is what a statement that a program preserves a schema needs (\cref{sec:mumps}).
+
+\subsection{A worked example}
+\label{sec:worked}
+
+Consider the field \code{customers} of \cref{fig:ecommerce}. Let $\Omega_P$ be the context
+$\Omega_{\mathit{ECommerce}}$ that binds the five predicates, and let
+\[
+  \kappa_C = \kall{c}{\str}{\ \kimp{\mathit{CustId}(c)}{\proper}}
+\]
+be the kind of \code{Customer}, which \rulename{K-Let} put into $\Gamma$. The dictionary
+$\gdict{x}{\str}{\mathit{CustId}(x)}{\iapp{\mathit{Customer}}{x}}$ is checked by \rulename{K-Dict}.
+Its guard is a proposition in $\Omega_P, x : \str$, by \rulename{F-App}. Its value type is checked
+in $\Omega = \Omega_P, x : \str, \mathit{CustId}(x)$:
+\[
+\inferrule*[right=\rulename{K-IndApp}]
+  {\inferrule*[right=\rulename{K-Var}]{(\Gamma\shiftop)(\mathit{Customer}) = \kappa_C\shiftop}
+     {\kinding{\Omega}{\Gamma\shiftop}{\mathit{Customer}}{\kappa_C\shiftop}} \\
+   \Omega \vdash x : \str \\ \str \leq \str \\
+   \inferrule*[right=\rulename{D-Prf}]
+     {\Omega \proves \mathit{CustId}(x) \\
+      \inferrule*[right=\rulename{D-Done}]{ }{\discharge{\Omega}{\proper}{\proper}}}
+     {\discharge{\Omega}{\kimp{\mathit{CustId}(x)}{\proper}}{\proper}}}
+  {\kinding{\Omega}{\Gamma\shiftop}{\iapp{\mathit{Customer}}{x}}{\proper}}
+\]
+In de Bruijn form, suppose \code{CustId} is $\db{3}$ in $\Omega_P$. Then
+$\kappa_C = \kall{c}{\str}{\kimp{\db{4}(\db{0})}{\proper}}$, because \code{CustId} is one binder
+further out under $c$. Shifting $\Gamma$ past the key $x$ gives
+$\kappa_C\shiftop = \kall{c}{\str}{\kimp{\db{5}(\db{0})}{\proper}}$. Instantiating its body with
+$x = \db{0}$ by $[\db{0}]$ sends $\db{0}$ to $\db{0}$ and $\db{5}$ to $\db{4}$, giving
+$\kimp{\db{4}(\db{0})}{\proper}$. The guard was checked in $\Omega_P, x : \str$, where
+\code{CustId} is $\db{4}$ and $x$ is $\db{0}$, so the hypothesis is literally $\db{4}(\db{0})$ and
+syntactic entailment succeeds. The shifts and the instantiation cancel out, as they must.
+
+\subsection{Encoding the rules in Lean}
+
+Most rules are transcribed directly into constructors. Lean's automatic binding of implicit
+arguments lets the metavariables of a rule ($\Omega$, $\Gamma$, $\tau$, $\kappa$, \ldots) stay
+implicit, so a constructor reads like the rule:
+\begin{lean}
+  /-- `K-Dict`: each guard is checked under the guards before it, and the value type under all of
+  them. -/
+  | dict : WfHyps (.var x (.str c) :: Ω) gs →
+      HasKind (Ctx.assume (.var x (.str c) :: Ω) gs) Γ.shift τ κ → κ ≤ .star →
+      HasKind Ω Γ (.dict x c m gs τ) .star
+\end{lean}
+Two rules needed more thought.
+
+\paragraph{Records.}
+The premise ``$\kinding{\Omega}{\Gamma}{\tau_i}{\kappa_i}$ for each $i$'' relates a list of fields to
+a list of kinds. Writing it as \code{Forall₂ (fun f κ => HasKind Ω Γ f.2 κ) fs κs} would make
+\code{HasKind} occur nested inside an application of another inductive type, to an argument that
+is a $\lambda$-abstraction, which Lean's nested inductive types do not support. Instead the
+constructor quantifies over a function $k$ that assigns a kind to each field:
+\begin{lean}
+  | record {k : String × Ty → Kind} :
+      fs ≠ [] → (fs.map Prod.fst).Nodup →
+      (∀ f ∈ fs, HasKind Ω Γ f.2 (k f)) → (∀ f ∈ fs, k f ≤ .star) →
+      HasKind Ω Γ (.record fs) (Kind.join (fs.map k))
+\end{lean}
+The recursive occurrence is under a $\forall$, which is strictly positive. The function $k$ is
+only constrained on the fields of the record. Kinds are unique (\cref{thm:unique}), so $k$ is
+determined there, and the conclusion only uses $k$ on the fields.
+
+\paragraph{Discharge.}
+The side condition of \rulename{D-Done} is a negative statement about the shape of a kind. It is
+expressed with a Boolean function \code{Kind.isImp}, so it is decidable by evaluation and
+\code{cases} on it is easy.

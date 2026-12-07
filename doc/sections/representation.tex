@@ -1,0 +1,330 @@
+\section{Representing syntax and contexts}
+\label{sec:representation}
+
+The specification presents the surface language with named variables, the usual variable
+convention, and proof variables of sort $\prf{\varphi}$. Formalizing it requires choosing how to
+represent binding. This section explains the choices of this development and the problems they
+avoid.
+
+\subsection{The earlier formalization}
+\label{sec:old}
+
+The earlier formalization in the SchemaTypes repository uses intrinsically scoped syntax. Every
+category is indexed by the number of variables in scope, and predicate and string variables are
+counted separately. A sort context is a \emph{segment} with four indices:
+\begin{lean}
+structure PreSortContext (n₀ : Nat) (n₁ : Nat) (m₀ : Nat) (m₁ : Nat) where
+  pred_context : PrePredicateContext n₀ n₁
+  proofs : Finset (PrePredApp (n₀ + n₁) (m₀ + m₁))
+\end{lean}
+Here $n_0$ and $m_0$ count the predicates and strings to the left of the segment, and $n_1$ and
+$m_1$ those in it. This design has several costs.
+\begin{itemize}
+\item \emph{Casts.} Index arithmetic does not reduce, so definitions need casts between, for
+  example, \code{PrePredApp (0 + n) (0 + m)} and \code{PrePredApp n m}. Several constructors of the
+  well-formedness judgments take a proof of such a type equality as an argument.
+\item \emph{Judgments relative to another context.} Context well-formedness is stated for
+  \code{PreSortContext 0 n 0 m}, and the abstraction rule binds a whole segment
+  \code{Ω\_args : PreSortContext n n' m m'} and checks \code{Ω.append Ω\_args}. Well-formedness of
+  a context is thus parameterized by the context to its left.
+\item \emph{Orderings.} Proofs and guards are finite sets, but each guard may depend on the guards
+  before it. The rules therefore quantify over an \code{ordering : List \ldots} with
+  \code{ordering.toFinset = guards}. A checker would have to find such an ordering.
+\item \emph{Proof-relevant judgments.} The judgments live in \code{Type}, which makes their
+  inhabitants data and complicates reasoning about them.
+\end{itemize}
+The index-application rule of that development has no premises about the argument's sort or
+about proofs. The development does not include a checker.
+
+The representation below removes the indices from the syntax, which removes the casts. It makes a
+context a flat list in which each entry is checked against the entries after it, so no judgment is
+relative to a second context. It keeps guards in the order written, so no rule needs an ordering.
+
+\subsection{Abstract syntax}
+
+\Cref{fig:syntax} gives the abstract syntax, with the Lean constructor that represents each form.
+It follows the specification, with two changes. Variables are de Bruijn indices
+(\cref{sec:debruijn}), and there are no proof sorts: the paper's $\prf{\varphi}$ binders become the
+non-binding formers $\kimp{\varphi}{\kappa}$ and $\pabs{\varphi}{\tau}$ (\cref{sec:hyps}).
+
+\begin{figure}[tbp]
+\small
+\[
+\begin{array}{llcll}
+\text{atom} & e & ::= & \db{i} \;\mid\; s & \code{Atom.var i}, \code{Atom.lit s} \\[3pt]
+\text{predicate application} & \alpha & ::= & e_0(e_1, \ldots, e_n)
+  & \code{PredApp}\ \langle\code{head}, \code{args}\rangle \\[3pt]
+\text{formula} & \varphi, \psi & ::= & \true \;\mid\; \alpha & \code{Formula} \\[3pt]
+\text{string sort} & c, d & ::= & \str \;\mid\; \strplus \;\mid\; \lit{s} & \code{StrSort} \\[3pt]
+\text{signature} & S & ::= & (a_1 : c_1, \ldots, a_n : c_n \mid \alpha_1, \ldots, \alpha_m)
+  & \code{PredSig}\ \langle\code{formals}, \code{reqs}\rangle \\[3pt]
+\text{sort} & q & ::= & c \;\mid\; \pred{S} & \code{IdxSort} \\[3pt]
+\text{kind} & \kappa, \rho & ::= & \proper \;\mid\; \populated \;\mid\; \kappa \to \rho
+  & \code{star}, \code{starPlus}, \code{arrow} \\
+  & & \mid & \kall{a}{q}{\kappa} & \code{all a q κ} \\
+  & & \mid & \kimp{\varphi}{\kappa} & \code{imp φ κ} \\[3pt]
+\text{type} & \tau, \sigma & ::= & \db{X} & \code{var X} \\
+  & & \mid & \gdict{a}{c}{\varphi_1, \ldots, \varphi_k}{\tau} & \code{dict a c .total [φ₁,…,φₖ] τ} \\
+  & & \mid & \sdict{a}{c}{\varphi_1, \ldots, \varphi_k}{\tau} & \code{dict a c .subset [φ₁,…,φₖ] τ} \\
+  & & \mid & \{\ell_1 : \tau_1, \ldots, \ell_n : \tau_n\} & \code{record} \\
+  & & \mid & \refine{a}{c}{\varphi} & \code{refine a c φ} \\
+  & & \mid & \iabs{a}{q}{\tau} & \code{ilam a q τ} \\
+  & & \mid & \pabs{\varphi}{\tau} & \code{plam φ τ} \\
+  & & \mid & \tabs{X}{\kappa}{\tau} & \code{tlam X κ τ} \\
+  & & \mid & \tau\;\sigma & \code{tapp τ σ} \\
+  & & \mid & \iapp{\tau}{e} & \code{iapp τ e} \\
+  & & \mid & \letin{X}{\tau}{\sigma} & \code{tlet X τ σ} \\[3pt]
+\text{schema} & S & ::= & (P_1 : \pred{S_1}, \ldots, P_n : \pred{S_n};\ \tau)
+  & \code{Schema}\ \langle\code{preds}, \code{body}\rangle \\[3pt]
+\text{context entry} & & ::= & a : q \;\mid\; \varphi & \code{Entry.var a q}, \code{Entry.hyp φ} \\
+\text{sort context} & \Omega & ::= & \emptyctx \;\mid\; \Omega, a : q \;\mid\; \Omega, \varphi
+  & \code{Ctx := List Entry} \\
+\text{kind context} & \Gamma & ::= & \emptyctx \;\mid\; \Gamma, X : \kappa
+  & \code{KCtx := List (String × Kind)}
+\end{array}
+\]
+\caption{Abstract syntax. Binders carry name hints ($a$, $X$, and the formals $a_i$). Occurrences
+of variables are de Bruijn indices $\db{i}$.}
+\label{fig:syntax}
+\end{figure}
+
+Two details deserve comment.
+\begin{itemize}
+\item The head of a predicate application is an \emph{atom}, not a variable. Substituting an atom
+  for a variable is then a total operation on every category, including the head position. A
+  string literal in head position is ill formed, and formula formation rejects it.
+\item \code{Ty} is a \emph{nested} inductive type, because a record holds a
+  \code{List (String × Ty)}. Lean supports structural recursion over such types, which the checker
+  relies on (\cref{sec:checker}).
+\end{itemize}
+All syntactic categories except \code{Ty} and \code{Schema} derive \code{DecidableEq}. No part of the development
+compares types for equality.
+
+\subsection{Variables: de Bruijn indices with name hints}
+\label{sec:debruijn}
+
+An index variable is represented by its de Bruijn index~\cite{debruijn}: $\db{0}$ refers to the
+innermost enclosing index binder, $\db{1}$ to the next one, and so on. Type variables are de Bruijn
+indices into the kind context, in a separate namespace. Every binder stores the name that the
+author wrote, as a \emph{name hint}. This is the convention of Lean's own \code{Expr}. For example,
+\begin{lean}
+#eval st% (P : pred (a : str)) => { [x : str] P(x) : { y : str | P(y) } }
+\end{lean}
+prints
+\begin{leanout}
+Ty.ilam "P" (IdxSort.pred { formals := [("a", StrSort.str)], reqs := [] })
+  (Ty.dict "x" StrSort.str DictMode.total [Formula.app { head := Atom.var 1, args := [Atom.var 0] }]
+    (Ty.refine "y" StrSort.str (Formula.app { head := Atom.var 2, args := [Atom.var 0] })))
+\end{leanout}
+Inside the dictionary, $P$ is $\db{1}$ and $x$ is $\db{0}$. Inside the refinement, $P$ is
+$\db{2}$ and $y$ is $\db{0}$.
+
+\paragraph{No judgment looks at a name hint.}
+Formulas, which are the only things that rules compare for equality, contain no names at all.
+Subkinding ignores the hints of the two binders it compares (rule \rulename{SK-All} relates
+$\kall{a}{q_1}{\kappa_1}$ to $\kall{b}{q_2}{\kappa_2}$), and subsorting ignores the names of
+formals. Name hints matter only to the printer (\cref{sec:printing}).
+
+\paragraph{Why not names, or locally nameless?}
+With names, the rules need the variable convention or explicit renaming. The paper's rule
+\rulename{Q-Pred} first renames two signatures to have the same formals, and \rulename{Ctx-Ext} has
+a freshness condition. The F\# implementation renames a binder when it is about to shadow a
+variable of the context. A locally nameless representation~\cite{locallynameless} would avoid
+capture, but its rules open binders with fresh names, which brings back freshness side conditions
+or cofinite quantification. In this development the checker never needs to invent a name, and the
+substitutions it performs are few and simple: instantiating a kind with an atom, and instantiating
+a signature's proof section with arguments. Pure de Bruijn indices handle both directly.
+
+\paragraph{Why not intrinsic scoping?}
+Indexing syntax by the size of its scope, as in \code{Ty n}, rules out ill-scoped terms by
+construction. The price is the casts seen in \cref{sec:old}, and harder evaluation in the kernel
+(\cref{sec:kernel-eval}). In the extrinsic representation an unbound index is just an error that
+the checker reports. A well-kinded term is well scoped, because lookup must succeed for every
+variable the checker meets.
+
+\subsection{Proofs are hypotheses, not variables}
+\label{sec:hyps}
+
+In the specification, a proof parameter $b : \prf{\varphi}$ is an ordinary index variable.
+Dictionary guards bind such variables with fresh names, and rule \rulename{E-Hyp} looks for a
+variable of sort $\prf{\alpha}$ in the context. Proofs are irrelevant, however. A formula mentions
+only strings and predicates, so no formula, sort or kind ever mentions a proof variable. The only
+place a proof variable can appear is as the argument of an index application $\iapp{\tau}{b}$.
+
+This development therefore does not give proofs de Bruijn indices. A proof parameter is
+represented by a \emph{non-binding} former:
+\[
+\begin{array}{lcl}
+\text{paper} & & \text{here} \\
+\hline
+\kall{b}{\prf{\varphi}}{\kappa} & \quad\mapsto\quad & \kimp{\varphi}{\kappa} \quad (\code{Kind.imp φ κ}) \\
+\iabs{b}{\prf{\varphi}}{\tau} & \quad\mapsto\quad & \pabs{\varphi}{\tau} \quad (\code{Ty.plam φ τ}) \\
+\Omega,\ b : \prf{\varphi} & \quad\mapsto\quad & \Omega,\ \varphi \quad (\code{Entry.hyp φ :: Ω})
+\end{array}
+\]
+When the checker goes under one of these formers it adds $\varphi$ to the context as a
+\emph{hypothesis}, which does not occupy a de Bruijn slot. This has the following consequences.
+\begin{itemize}
+\item The guards of a dictionary and its value type are in the scope of exactly one binder, the
+  key. Without this change the $j$-th guard would be under $j$ binders, and the value type under
+  $k + 1$.
+\item The proof section of a signature $(a_1 : c_1, \ldots, a_n : c_n \mid \overline{\alpha})$ is
+  in the scope of exactly the $n$ string formals, so instantiating it with $n$ arguments is a single
+  simultaneous substitution.
+\item Adding a hypothesis never requires shifting anything. In particular, rule
+  \rulename{K-PrfAbs} (the counterpart of \rulename{K-IndAbs} for proof parameters) does not shift
+  the kind context, while \rulename{K-IndAbs} does.
+\item Entailment is membership: $\Omega \proves \varphi$ holds when $\varphi$ is $\true$ or is among
+  the hypotheses of $\Omega$.
+\item Subsorting on proof sorts (\rulename{Q-Prf}: $\prf{\varphi} \leq \prf{\varphi}$) becomes
+  rule \rulename{SK-Imp}, which relates $\kimp{\varphi}{\kappa_1}$ and $\kimp{\varphi}{\kappa_2}$
+  when $\kappa_1 \leq \kappa_2$.
+\end{itemize}
+
+\paragraph{What is excluded.}
+Because a proof has no index, it cannot be passed explicitly. The elaborator rejects an
+application $(\tau\ b)$ in which $b$ names a proof parameter (\cref{sec:scopes}). Explicit proof
+arguments are almost never needed, because rule \rulename{K-IndApp} discharges proof parameters
+automatically after each index argument. There is one exception. A type whose kind \emph{begins}
+with a proof parameter, such as
+\[
+  T = \pabs{A(\texttt{"k"})}{\str}\ :\ \kimp{A(\texttt{"k"})}{\populated},
+\]
+can be passed to an operator, but never applied, because discharge only happens after an index
+application. In the paper such a $T$ can be applied to a proof variable $b : \prf{A(\texttt{"k"})}$.
+Such a variable exists only under an abstraction $\iabs{b}{\prf{A(\texttt{"k"})}}{\ldots}$, where
+$A(\texttt{"k"})$ is already a hypothesis, so a schema author can usually remove $T$'s proof
+parameter instead. If this ever matters, the fix is a postfix discharge former
+$\tau\,[\bullet]$ with rule
+\[
+\inferrule*[right=\rulename{K-PrfApp}]
+  {\kinding{\Omega}{\Gamma}{\tau}{\kimp{\varphi}{\kappa}} \\ \Omega \proves \varphi}
+  {\kinding{\Omega}{\Gamma}{\tau\,[\bullet]}{\kappa}}
+\]
+and an elaborator that translates $(\tau\ b)$, with $b$ a proof name, to $\tau\,[\bullet]$.
+
+The specification's unions are excluded altogether. The concrete syntax has no union, and since a
+\code{predicates} block may only begin a schema, the only union the derived forms could still
+produce was the one for a dictionary written with \code{in} or without guards. That is now a subset
+dictionary (\cref{sec:dict-modes}), which denotes the same instances.
+
+\subsection{Substitution}
+\label{sec:subst}
+
+A substitution is a function $\sigma : \mathbb{N} \to \mathrm{Atom}$, applied to an atom by
+$\db{i}\,\sigma = \sigma(i)$ and $s\,\sigma = s$, and lifted to the other categories in
+\cref{fig:subst}. Three operations build substitutions:
+\[
+\begin{array}{lcl@{\qquad}l}
+\shiftop^{k} & = & i \mapsto \db{(i + k)} & \code{Subst.shift k} \\[2pt]
+[e] & = & 0 \mapsto e,\ \ i + 1 \mapsto \db{i} & \code{Subst.single e} \\[2pt]
+[e_1, \ldots, e_n] & = & i \mapsto e_{i+1} \text{ if } i < n,\ \ i \mapsto \db{(i - n)} \text{ otherwise}
+  & \code{Subst.ofList}
+\end{array}
+\]
+and one operation pushes a substitution under $n$ binders:
+\[
+(\liftop{n}\sigma)(i) =
+\begin{cases}
+  \db{i} & i < n \\
+  \db{(j + n)} & i \geq n,\ \sigma(i - n) = \db{j} \\
+  s & i \geq n,\ \sigma(i - n) = s
+\end{cases}
+\qquad (\code{Subst.liftN n σ})
+\]
+We write $x\shiftop$ for $x\,\shiftop^1$ (\code{Formula.shift}, \code{IdxSort.shift},
+\code{Kind.shift}), $\kappa[e]$ for $\kappa\,[e]$ (\code{Kind.inst}), and $\alpha[\overline{e}]$ for
+$\alpha\,[e_1, \ldots, e_n]$ (\code{PredApp.inst}).
+
+\begin{figure}[tbp]
+\[
+\begin{array}{lcl}
+e_0(e_1, \ldots, e_n)\,\sigma & = & (e_0\sigma)(e_1\sigma, \ldots, e_n\sigma) \\
+\true\,\sigma & = & \true \\
+(a_1 : c_1, \ldots, a_n : c_n \mid \alpha_1, \ldots, \alpha_m)\,\sigma & = &
+  (a_1 : c_1, \ldots, a_n : c_n \mid \alpha_1 (\liftop{n}\sigma), \ldots, \alpha_m (\liftop{n}\sigma)) \\
+c\,\sigma & = & c \\
+(\pred{S})\,\sigma & = & \pred{(S\sigma)} \\[3pt]
+\proper\,\sigma = \proper & & \populated\,\sigma = \populated \\
+(\kappa \to \rho)\,\sigma & = & \kappa\sigma \to \rho\sigma \\
+(\kall{a}{q}{\kappa})\,\sigma & = & \kall{a}{q\sigma}{\kappa(\liftop{1}\sigma)} \\
+(\kimp{\varphi}{\kappa})\,\sigma & = & \kimp{\varphi\sigma}{\kappa\sigma}
+\end{array}
+\]
+\caption{Substitution (\code{Syntax.lean}). Proof parameters bind nothing, so $\kimp{\varphi}{\kappa}$
+does not lift $\sigma$.}
+\label{fig:subst}
+\end{figure}
+
+The formals of a signature are numbered so that the \emph{first} formal is the innermost variable:
+in $(a_1 : c_1, \ldots, a_n : c_n \mid \overline{\alpha})$, the requirement $\alpha_j$ refers to
+$a_1$ as $\db{0}$ and to $a_n$ as $\db{(n-1)}$. With this numbering,
+$\alpha[e_1, \ldots, e_n]$ sends $a_i$ to $e_i$, and $[\overline{e}]$ is just indexing into the
+list of arguments. For example, the signature of \code{CardId} in \cref{fig:ecommerce} is
+\[
+  (\mathit{cust} : \str,\ \mathit{card} : \str \mid \db{2}(\db{0}))
+\]
+where $\db{2}$ is \code{CustId}, two binders out because of the two formals.
+
+Substitution is defined on atoms, formulas, signatures, sorts and kinds, but not on types. Kinding
+never substitutes into a type, because the kind of an application is computed from the kind of the
+operator (\rulename{K-IndApp} instantiates a kind, not a type). Substitution on types will be needed
+for evaluation (\cref{sec:mumps}).
+
+\subsection{Contexts}
+\label{sec:contexts}
+
+A sort context is a list of entries, stored innermost first, so that extending a context is
+consing an entry. We write contexts left to right, outermost first, as the paper does: $\Omega, a :
+q$ is \code{Entry.var a q :: Ω}. Each entry is in the scope of the entries before it (to its left).
+A kind context is a list of type variables with their kinds. The kinds are in the scope of the
+current sort context, so a kind context must be shifted when an index variable is bound. We write
+$\Gamma\shiftop$ for \code{KCtx.shift Γ}, which shifts every kind.
+
+\Cref{fig:ctx} defines the operations on contexts. Lookup returns a sort that is valid in the whole
+context, so it shifts the sort past every \code{var} entry it passes over, including the entry that
+binds it. Hypotheses occupy no slot, so lookup skips them without decrementing the index. The
+hypotheses of a context are likewise shifted past the variables bound after them.
+
+\begin{figure}[tbp]
+\small
+\[
+\begin{array}{@{}l@{\qquad}l@{}}
+\begin{array}{lcl}
+(\Omega, \varphi)(i) & = & \Omega(i) \\
+(\Omega, a : q)(0) & = & q\shiftop \\
+(\Omega, a : q)(i + 1) & = & \Omega(i)\shiftop \\
+\emptyctx(i) & & \text{undefined}
+\end{array}
+&
+\begin{array}{lcl}
+\hyps(\emptyctx) & = & \cdot \\
+\hyps(\Omega, \varphi) & = & \varphi,\ \hyps(\Omega) \\
+\hyps(\Omega, a : q) & = & \hyps(\Omega)\shiftop
+\end{array}
+\end{array}
+\]
+\[
+\begin{array}{lcl@{\qquad}l}
+\Omega \proves \varphi & \iff & \varphi = \true \ \vee\ \varphi \in \hyps(\Omega)
+  & \text{(\rulename{E-True}, \rulename{E-Hyp}; \code{Ctx.Entails})} \\[2pt]
+\Omega, \overline{a : c} & = & \Omega, a_n : c_n, \ldots, a_1 : c_1
+  & \text{(\code{Ctx.bindStrs}; $a_1$ is $\db{0}$)} \\[2pt]
+\Omega, \varphi_1, \ldots, \varphi_k & = & ((\Omega, \varphi_1), \ldots), \varphi_k
+  & \text{(\code{Ctx.assume})} \\[2pt]
+\Omega \vdash \db{i} : q & \iff & \Omega(i) = q
+  & \text{(\rulename{A-Var}; \code{Atom.sortIn})} \\[2pt]
+\Omega \vdash s : \lit{s} & & & \text{(\rulename{A-Lit})} \\[2pt]
+\Gamma(X) & = & \kappa \text{ if the $X$-th entry (from the right) is } Y : \kappa
+  & \text{(\code{KCtx.lookup})}
+\end{array}
+\]
+\caption{Operations on contexts (\code{Context.lean})}
+\label{fig:ctx}
+\end{figure}
+
+Atom sorting is a partial function, $\code{Atom.sortIn} : \mathrm{Ctx} \to \mathrm{Atom} \to
+\code{Option IdxSort}$, rather than a relation: an atom has at most one sort, and subsumption
+appears only as explicit premises. Entailment is a proposition with a \code{Decidable} instance.
+Propositions are compared syntactically, as in the paper. Because formulas contain no names,
+syntactic equality is exactly $\alpha$-equivalence.
