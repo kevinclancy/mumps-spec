@@ -10,33 +10,34 @@
 \toprule
 File & Lines & Contents \\
 \midrule
-\code{SchemaTypes.lean} & 18 & root module; imports everything below \\
+\code{SchemaTypes.lean} & 19 & root module; imports everything below \\
 \code{SchemaTypes/Util.lean} & 38 & \code{Forall₂}, \code{all₂} and their correspondence \\
-\code{SchemaTypes/Surface/Syntax.lean} & 243 & abstract syntax, schemas, substitution \\
-\code{SchemaTypes/Surface/Context.lean} & 86 & sort and kind contexts, lookup, entailment \\
-\code{SchemaTypes/Surface/Judgments.lean} & 174 & the rules, as inductive propositions \\
-\code{SchemaTypes/Surface/Pretty.lean} & 199 & printing in the concrete syntax \\
-\code{SchemaTypes/Surface/Check.lean} & 281 & the kind checker \\
-\code{SchemaTypes/Surface/Correctness.lean} & 500 & the checker decides the judgments \\
+\code{SchemaTypes/Surface/Syntax.lean} & 262 & abstract syntax, schemas, substitution \\
+\code{SchemaTypes/Surface/Context.lean} & 92 & predicate, sort and kind contexts, lookup, entailment \\
+\code{SchemaTypes/Surface/Judgments.lean} & 190 & the rules, as inductive propositions \\
+\code{SchemaTypes/Surface/Pretty.lean} & 206 & printing in the concrete syntax \\
+\code{SchemaTypes/Surface/Check.lean} & 300 & the kind checker \\
+\code{SchemaTypes/Surface/Correctness.lean} & 521 & the checker decides the judgments \\
 \code{SchemaTypes/Surface/Metatheory.lean} & 74 & subsorting and subkinding are preorders \\
 \code{SchemaTypes/Surface/DSL/Syntax.lean} & 132 & concrete syntax (syntax categories) \\
-\code{SchemaTypes/Surface/DSL/Elab.lean} & 361 & elaboration; \code{schema}, \code{\#kind}, \code{\#check\_schema}, \code{st\%} \\
+\code{SchemaTypes/Surface/DSL/Elab.lean} & 393 & elaboration; \code{schema}, \code{\#kind}, \code{\#check\_schema}, \code{st\%} \\
 \code{SchemaTypes/Semantics/Instance.lean} & 182 & database instances, \code{SET}, \code{KILL} \\
-\code{SchemaTypes/Semantics/Types.lean} & 350 & semantics of types and schemas \\
-\code{SchemaTypes/Semantics/Observable.lean} & 944 & observability and its soundness \\
+\code{SchemaTypes/Semantics/Types.lean} & 416 & semantics of types and schemas \\
+\code{SchemaTypes/Semantics/Normal.lean} & 757 & normal forms, the normalizer and its correctness \\
+\code{SchemaTypes/Semantics/Observable.lean} & 582 & observability on normal forms, and its soundness \\
 \code{SchemaTypes/MUMPS/Basic.lean} & 162 & a MUMPS fragment and its semantics \\
-\code{SchemaTypes/MUMPS/Spec.lean} & 256 & functions and their specifications \\
+\code{SchemaTypes/MUMPS/Spec.lean} & 257 & functions and their specifications \\
 \code{SchemaTypes/MUMPS/Print.lean} & 108 & printing functions and specifications \\
 \code{SchemaTypes/MUMPS/Parse.lean} & 405 & parsing functions and specifications \\
 \code{SchemaTypes/MUMPS/Elab.lean} & 146 & \code{mumps\_func}, \code{mumps\_spec} \\
-\code{Examples/ECommerce.lean} & 105 & the e-commerce schema \\
-\code{Examples/Accept.lean} & 218 & accepted schemas \\
-\code{Examples/Reject.lean} & 264 & rejected schemas with pinned messages \\
-\code{Examples/RoundTrip.lean} & 119 & printer round-trip tests \\
-\code{Examples/AddCard.lean} & 327 & \code{ADDCARD} meets its specification \\
+\code{Examples/ECommerce.lean} & 146 & the e-commerce schema \\
+\code{Examples/Accept.lean} & 243 & accepted schemas \\
+\code{Examples/Reject.lean} & 310 & rejected schemas with pinned messages \\
+\code{Examples/RoundTrip.lean} & 120 & printer round-trip tests \\
+\code{Examples/AddCard.lean} & 330 & \code{ADDCARD} meets its specification \\
 \code{Examples/MUMPSNotation.lean} & 219 & MUMPS notation: round trips, errors \\
 \midrule
-Total & 5{,}911 & \\
+Total & 6{,}610 & \\
 \bottomrule
 \end{tabular}
 \caption{Modules of the development}
@@ -50,38 +51,40 @@ uses LuaLaTeX.
 \subsection{Kinding (\code{Judgments.lean})}
 
 \begin{lean}
-/-- `Ω | Γ ⊢ τ : κ`: kinding. -/
-inductive HasKind : Ctx → KCtx → Ty → Kind → Prop
+/-- `Δ; Ω | Γ ⊢ τ : κ`: kinding. -/
+inductive HasKind (Δ : PCtx) : Ctx → KCtx → Ty → Kind → Prop
   /-- `K-Var` -/
-  | var : Γ.lookup X = some κ → HasKind Ω Γ (.var X) κ
+  | var : Γ.lookup X = some κ → HasKind Δ Ω Γ (.var X) κ
   /-- `K-Dict`: each guard is checked under the guards before it, and the value type under all of
   them. Total and subset dictionaries are kinded alike: neither is populated, because no string
   need satisfy the guards. -/
-  | dict : WfHyps (.var x (.str c) :: Ω) gs →
-      HasKind (Ctx.assume (.var x (.str c) :: Ω) gs) Γ.shift τ κ → κ ≤ .star →
-      HasKind Ω Γ (.dict x c m gs τ) .star
+  | dict : WfHyps Δ (.var x (.str c) :: Ω) gs →
+      HasKind Δ (Ctx.assume (.var x (.str c) :: Ω) gs) Γ.shift τ κ → κ ≤ .star →
+      HasKind Δ Ω Γ (.dict x c m gs τ) .star
   /-- `K-Record`: `k f` is the kind of field `f`. -/
   | record {k : String × Ty → Kind} :
       fs ≠ [] → (fs.map Prod.fst).Nodup →
-      (∀ f ∈ fs, HasKind Ω Γ f.2 (k f)) → (∀ f ∈ fs, k f ≤ .star) →
-      HasKind Ω Γ (.record fs) (Kind.join (fs.map k))
+      (∀ f ∈ fs, HasKind Δ Ω Γ f.2 (k f)) → (∀ f ∈ fs, k f ≤ .star) →
+      HasKind Δ Ω Γ (.record fs) (Kind.join (fs.map k))
   /-- `K-Refine` -/
-  | refine : WfFormula (.var x (.str c) :: Ω) φ → HasKind Ω Γ (.refine x c φ) .starPlus
+  | refine : WfFormula Δ (.var x (.str c) :: Ω) φ → HasKind Δ Ω Γ (.refine x c φ) .starPlus
   /-- `K-IndAbs` -/
-  | ilam : WfSort Ω q → HasKind (.var x q :: Ω) Γ.shift τ κ →
-      HasKind Ω Γ (.ilam x q τ) (.all x q κ)
+  | ilam : WfSort Δ Ω q → HasKind Δ (.var x q :: Ω) Γ.shift τ κ →
+      HasKind Δ Ω Γ (.ilam x q τ) (.all x q κ)
   /-- `K-PrfAbs` (`K-IndAbs` for a proof parameter) -/
-  | plam : WfFormula Ω φ → HasKind (.hyp φ :: Ω) Γ τ κ → HasKind Ω Γ (.plam φ τ) (.imp φ κ)
+  | plam : WfFormula Δ Ω φ → HasKind Δ (.hyp φ :: Ω) Γ τ κ →
+      HasKind Δ Ω Γ (.plam φ τ) (.imp φ κ)
   /-- `K-TyAbs` -/
-  | tlam : WfKind Ω κ → HasKind Ω ((X, κ) :: Γ) τ ρ → HasKind Ω Γ (.tlam X κ τ) (.arrow κ ρ)
+  | tlam : WfKind Δ Ω κ → HasKind Δ Ω ((X, κ) :: Γ) τ ρ →
+      HasKind Δ Ω Γ (.tlam X κ τ) (.arrow κ ρ)
   /-- `K-TyApp` -/
-  | tapp : HasKind Ω Γ τ (.arrow κ ρ) → HasKind Ω Γ σ κ' → κ' ≤ κ →
-      HasKind Ω Γ (.tapp τ σ) ρ
+  | tapp : HasKind Δ Ω Γ τ (.arrow κ ρ) → HasKind Δ Ω Γ σ κ' → κ' ≤ κ →
+      HasKind Δ Ω Γ (.tapp τ σ) ρ
   /-- `K-IndApp`: apply to one atom, then discharge the proof parameters that follow. -/
-  | iapp : HasKind Ω Γ τ (.all x q κ) → e.sortIn Ω = some q' → q' ≤ q →
-      Discharge Ω (κ.inst e) κ' → HasKind Ω Γ (.iapp τ e) κ'
+  | iapp : HasKind Δ Ω Γ τ (.all x q κ) → e.sortIn Δ Ω = some q' → q' ≤ q →
+      Discharge Ω (κ.inst e) κ' → HasKind Δ Ω Γ (.iapp τ e) κ'
   /-- `K-Let` -/
-  | tlet : HasKind Ω Γ τ κ → HasKind Ω ((X, κ) :: Γ) σ ρ → HasKind Ω Γ (.tlet X τ σ) ρ
+  | tlet : HasKind Δ Ω Γ τ κ → HasKind Δ Ω ((X, κ) :: Γ) σ ρ → HasKind Δ Ω Γ (.tlet X τ σ) ρ
 \end{lean}
 
 \subsection{The kind checker (\code{Check.lean})}
@@ -89,76 +92,77 @@ inductive HasKind : Ctx → KCtx → Ty → Kind → Prop
 \begin{lean}
 mutual
 
-/-- Synthesizes the kind of a type: `kindOf Ω Γ τ = .ok κ` exactly when `Ω | Γ ⊢ τ : κ`. -/
-def kindOf (Ω : Ctx) (Γ : KCtx) : Ty → Except String Kind
+/-- Synthesizes the kind of a type: `kindOf Δ Ω Γ τ = .ok κ` exactly when
+`Δ; Ω | Γ ⊢ τ : κ`. -/
+def kindOf (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) : Ty → Except String Kind
   | .var X =>
     match Γ.lookup X with
     | some κ => pure κ
     | none => throw s!"unbound type variable #{X}"
   | .dict x c _ gs τ => do
     let Ω' : Ctx := Entry.var x (.str c) :: Ω
-    let loc := s!"in the dictionary over {Pretty.ppAtom Ω'.displayNames (.var 0)}"
-    within loc (checkHyps Ω' gs)
-    let κ ← within loc (kindOf (Ctx.assume Ω' gs) Γ.shift τ)
-    ensure (κ.le .star) s!"{loc}: the value type has kind {(Ctx.assume Ω' gs).ppKind κ}, which \
+    let loc := s!"in the dictionary over {Ω'.ppAtom Δ (.var 0)}"
+    within loc (checkHyps Δ Ω' gs)
+    let κ ← within loc (kindOf Δ (Ctx.assume Ω' gs) Γ.shift τ)
+    ensure (κ.le .star) s!"{loc}: the value type has kind {(Ctx.assume Ω' gs).ppKind Δ κ}, which \
       is not a subkind of *"
     pure .star
   | .record fs => do
     ensure (!fs.isEmpty) "a record must have at least one field"
     ensure (decide (fs.map Prod.fst).Nodup) s!"the labels of the record \
-      {Ω.ppTy Γ (.record fs)} are not distinct"
-    let κs ← kindOfFields Ω Γ fs
+      {Ω.ppTy Δ Γ (.record fs)} are not distinct"
+    let κs ← kindOfFields Δ Ω Γ fs
     pure (Kind.join κs)
   | .refine x c φ => do
-    within s!"in the refinement {Ω.ppTy Γ (.refine x c φ)}" <|
-      checkFormula (.var x (.str c) :: Ω) φ
+    within s!"in the refinement {Ω.ppTy Δ Γ (.refine x c φ)}" <|
+      checkFormula Δ (.var x (.str c) :: Ω) φ
     pure .starPlus
   | .ilam x q τ => do
-    checkSort Ω q
-    let κ ← kindOf (.var x q :: Ω) Γ.shift τ
+    checkSort Δ Ω q
+    let κ ← kindOf Δ (.var x q :: Ω) Γ.shift τ
     pure (.all x q κ)
   | .plam φ τ => do
-    checkFormula Ω φ
-    let κ ← kindOf (.hyp φ :: Ω) Γ τ
+    checkFormula Δ Ω φ
+    let κ ← kindOf Δ (.hyp φ :: Ω) Γ τ
     pure (.imp φ κ)
   | .tlam X κ τ => do
-    checkKind Ω κ
-    let ρ ← kindOf Ω ((X, κ) :: Γ) τ
+    checkKind Δ Ω κ
+    let ρ ← kindOf Δ Ω ((X, κ) :: Γ) τ
     pure (.arrow κ ρ)
   | .tapp τ σ => do
-    let κτ ← kindOf Ω Γ τ
-    let κσ ← kindOf Ω Γ σ
+    let κτ ← kindOf Δ Ω Γ τ
+    let κσ ← kindOf Δ Ω Γ σ
     match κτ with
     | .arrow κ ρ =>
-      ensure (κσ.le κ) s!"in {Ω.ppTy Γ (.tapp τ σ)}: the argument has kind {Ω.ppKind κσ}, \
-        which is not a subkind of {Ω.ppKind κ}"
+      ensure (κσ.le κ) s!"in {Ω.ppTy Δ Γ (.tapp τ σ)}: the argument has kind {Ω.ppKind Δ κσ}, \
+        which is not a subkind of {Ω.ppKind Δ κ}"
       pure ρ
-    | _ => throw s!"in {Ω.ppTy Γ (.tapp τ σ)}: {Ω.ppTy Γ τ} has kind {Ω.ppKind κτ}, so it \
+    | _ => throw s!"in {Ω.ppTy Δ Γ (.tapp τ σ)}: {Ω.ppTy Δ Γ τ} has kind {Ω.ppKind Δ κτ}, so it \
         cannot be applied to a type"
   | .iapp τ e => do
-    let κτ ← kindOf Ω Γ τ
+    let κτ ← kindOf Δ Ω Γ τ
     match κτ with
     | .all _ q κ =>
-      let q' ← match e.sortIn Ω with
+      let q' ← match e.sortIn Δ Ω with
         | some q' => pure q'
-        | none => throw s!"unbound index variable {Ω.ppAtom e}"
-      ensure (q'.le q) s!"in {Ω.ppTy Γ (.iapp τ e)}: {Ω.ppAtom e} has sort \
-        {Ω.ppIdxSort q'}, which is not a subsort of {Ω.ppIdxSort q}"
-      within s!"in {Ω.ppTy Γ (.iapp τ e)}" (discharge Ω (κ.inst e))
-    | _ => throw s!"in {Ω.ppTy Γ (.iapp τ e)}: {Ω.ppTy Γ τ} has kind {Ω.ppKind κτ}, so it \
+        | none => throw s!"unbound index variable {Ω.ppAtom Δ e}"
+      ensure (q'.le q) s!"in {Ω.ppTy Δ Γ (.iapp τ e)}: {Ω.ppAtom Δ e} has sort \
+        {Ω.ppIdxSort Δ q'}, which is not a subsort of {Ω.ppIdxSort Δ q}"
+      within s!"in {Ω.ppTy Δ Γ (.iapp τ e)}" (discharge Δ Ω (κ.inst e))
+    | _ => throw s!"in {Ω.ppTy Δ Γ (.iapp τ e)}: {Ω.ppTy Δ Γ τ} has kind {Ω.ppKind Δ κτ}, so it \
         cannot be applied to an index"
   | .tlet X τ σ => do
-    let κ ← within s!"in the definition of type {X}" (kindOf Ω Γ τ)
-    kindOf Ω ((X, κ) :: Γ) σ
+    let κ ← within s!"in the definition of type {X}" (kindOf Δ Ω Γ τ)
+    kindOf Δ Ω ((X, κ) :: Γ) σ
 
 /-- The kinds of the fields of a record, each of which must be a subkind of `*`. -/
-def kindOfFields (Ω : Ctx) (Γ : KCtx) : List (String × Ty) → Except String (List Kind)
+def kindOfFields (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) : List (String × Ty) → Except String (List Kind)
   | [] => pure []
   | (l, τ) :: fs => do
-    let κ ← within s!"in field {l}" (kindOf Ω Γ τ)
-    ensure (κ.le .star) s!"in field {l}: the field's type has kind {Ω.ppKind κ}, which is not \
+    let κ ← within s!"in field {l}" (kindOf Δ Ω Γ τ)
+    ensure (κ.le .star) s!"in field {l}: the field's type has kind {Ω.ppKind Δ κ}, which is not \
       a subkind of *"
-    let κs ← kindOfFields Ω Γ fs
+    let κs ← kindOfFields Δ Ω Γ fs
     pure (κ :: κs)
 
 end

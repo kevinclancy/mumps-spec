@@ -46,12 +46,13 @@ of the schema: a schema denotes a set of database instances once they are interp
 is not a type, and it may only appear at the start of a schema.
 
 The `schema` command resolves names, expands the derived forms, and runs the checker. If the
-predicate declarations are well formed, the body is well kinded in their scope, and every
-predicate is observable (see below), it defines
+predicate declarations are well formed, the body is well kinded in their scope, the body has a
+normal form (see below), and every predicate is observable (see below), it defines
 
 * `ECommerce : Schema`, the abstract syntax, with fields `preds` and `body`;
-* `ECommerce.hasKind : HasKind ECommerce.ctx [] ECommerce.body κ`;
+* `ECommerce.hasKind : HasKind ECommerce.preds [] [] ECommerce.body κ`;
 * `ECommerce.isSchema : IsSchema ECommerce`;
+* `ECommerce.normalForm : NTy` and `ECommerce.normalize_eq : ECommerce.normalize = some ECommerce.normalForm`;
 * `ECommerce.observable : ECommerce.observable = true`.
 
 The kernel checks the theorems by evaluating the verified checkers, so they do not depend on the
@@ -74,6 +75,16 @@ an entry may store nothing
 ```
 
 `schema (unobservable) N := …` skips the check. `#check_schema` never performs it.
+
+### Normal forms
+
+The body of a schema evaluates to a first-order tree of dictionaries, records and refinements, its
+*normal form* (`NTy`, in `SchemaTypes/Semantics/Normal.lean`). Type definitions, operators and
+predicate parameters are gone, and each guard is a declared predicate applied to dictionary keys.
+`Schema.conforms_iff` states that a database conforms to a schema exactly when it belongs to its
+normal form, so proofs can unfold the normal form instead of the schema. The observability check
+runs on the normal form, and its messages name the type definition in which a dictionary was
+written. `ECommerce.showNormalForm` prints the normal form in the concrete syntax.
 
 Other commands:
 
@@ -113,7 +124,7 @@ of CustId(c), which is not in the context (the context contains no proofs)
 | Module | Contents |
 |---|---|
 | `SchemaTypes/Surface/Syntax.lean` | abstract syntax, substitution |
-| `SchemaTypes/Surface/Context.lean` | sort and kind contexts, lookup, entailment |
+| `SchemaTypes/Surface/Context.lean` | predicate, sort and kind contexts, lookup, entailment |
 | `SchemaTypes/Surface/Judgments.lean` | the declarative rules, as inductive propositions |
 | `SchemaTypes/Surface/Check.lean` | the executable kind checker |
 | `SchemaTypes/Surface/Correctness.lean` | the checker decides the judgments |
@@ -122,6 +133,7 @@ of CustId(c), which is not in the context (the context contains no proofs)
 | `SchemaTypes/Surface/DSL/` | concrete syntax and elaboration |
 | `SchemaTypes/Semantics/Instance.lean` | database instances, `SET`, `KILL` |
 | `SchemaTypes/Semantics/Types.lean` | semantics of types and schemas over instances |
+| `SchemaTypes/Semantics/Normal.lean` | normal forms of schemas, the normalizer, and its correctness (`Schema.conforms_iff`) |
 | `SchemaTypes/Semantics/Observable.lean` | the observability check, its soundness (`Schema.observe`), and its error messages |
 | `SchemaTypes/MUMPS/Basic.lean` | a MUMPS fragment and its semantics |
 | `SchemaTypes/MUMPS/Spec.lean` | functions, specifications (parameter sorts, and cases with `REQUIRES`/`ADDS`/`REMOVES`/`PRESERVES`/`ENSURES`), what it means to meet one |

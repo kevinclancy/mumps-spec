@@ -7,7 +7,7 @@ We prove that each function of `SchemaTypes.Surface.Check` decides the correspon
 `SchemaTypes.Surface.Judgments`. The main result is
 
 ```
-theorem kindOf_ok_iff : kindOf Ω Γ τ = .ok κ ↔ HasKind Ω Γ τ κ
+theorem kindOf_ok_iff : kindOf Δ Ω Γ τ = .ok κ ↔ HasKind Δ Ω Γ τ κ
 ```
 
 which says that the checker is sound (every kind it returns is derivable) and complete (it
@@ -139,21 +139,22 @@ instance : DecidableRel (α := Kind) (· ≤ ·) := fun _ _ => decidable_of_iff 
 theorem Ctx.entails_iff {Ω : Ctx} {φ : Formula} : Ω.entails φ = true ↔ Ω.Entails φ := by
   simp [Ctx.entails]
 
-theorem checkArgs_ok_iff {Ω : Ctx} {α : PredApp} : ∀ {es : List Atom} {cs : List StrSort},
-    checkArgs Ω α es cs = .ok () ↔
-      Forall₂ (fun e c => ∃ d, e.sortIn Ω = some (.str d) ∧ d ≤ c) es cs
+theorem checkArgs_ok_iff {Δ : PCtx} {Ω : Ctx} {α : PredApp} :
+    ∀ {es : List Atom} {cs : List StrSort},
+    checkArgs Δ Ω α es cs = .ok () ↔
+      Forall₂ (fun e c => ∃ d, e.sortIn Δ Ω = some (.str d) ∧ d ≤ c) es cs
   | [], [] => by simp only [checkArgs, Except.pure_eq_ok, true_iff]; exact .nil
   | [], _ :: _ => by simp only [checkArgs]; simp only [Except.throw_ne_ok, false_iff]; nofun
   | _ :: _, [] => by simp only [checkArgs]; simp only [Except.throw_ne_ok, false_iff]; nofun
   | e :: es, c :: cs => by
-    have arg_str {d} (h' : Forall₂ (fun e c => ∃ d, e.sortIn Ω = some (.str d) ∧ d ≤ c)
-        (e :: es) (c :: cs)) (h : e.sortIn Ω = some (.str d)) :
-        d ≤ c ∧ Forall₂ (fun e c => ∃ d, e.sortIn Ω = some (.str d) ∧ d ≤ c) es cs := by
+    have arg_str {d} (h' : Forall₂ (fun e c => ∃ d, e.sortIn Δ Ω = some (.str d) ∧ d ≤ c)
+        (e :: es) (c :: cs)) (h : e.sortIn Δ Ω = some (.str d)) :
+        d ≤ c ∧ Forall₂ (fun e c => ∃ d, e.sortIn Δ Ω = some (.str d) ∧ d ≤ c) es cs := by
       cases h' with
       | cons h₁ h₂ =>
         obtain ⟨d', hd', hle⟩ := h₁
         rw [h] at hd'; cases hd'; exact ⟨hle, h₂⟩
-    cases h : e.sortIn Ω with
+    cases h : e.sortIn Δ Ω with
     | none =>
       simp only [checkArgs, h, Except.bind_eq_ok, Except.throw_ne_ok, false_and, exists_false,
         false_iff]
@@ -171,17 +172,18 @@ theorem checkArgs_ok_iff {Ω : Ctx} {α : PredApp} : ∀ {es : List Atom} {cs : 
           false_iff]
         intro h'; cases h' with | cons h₁ _ => obtain ⟨_, hd, -⟩ := h₁; simp [h] at hd
 
-theorem checkReqs_ok_iff {Ω : Ctx} {α : PredApp} : ∀ {rs : List PredApp},
-    checkReqs Ω α rs = .ok () ↔ ∀ r ∈ rs, Ω.Entails (.app (r.inst α.args))
+theorem checkReqs_ok_iff {Δ : PCtx} {Ω : Ctx} {α : PredApp} : ∀ {rs : List PredApp},
+    checkReqs Δ Ω α rs = .ok () ↔ ∀ r ∈ rs, Ω.Entails (.app (r.inst α.args))
   | [] => by simp [checkReqs]
   | r :: rs => by
     simp only [checkReqs, Except.bind_eq_ok, exists_unit, ensure_eq_ok, Ctx.entails_iff,
       checkReqs_ok_iff, List.mem_cons, forall_eq_or_imp]
 
-theorem checkFormula_ok_iff {Ω : Ctx} : ∀ {φ : Formula}, checkFormula Ω φ = .ok () ↔ WfFormula Ω φ
+theorem checkFormula_ok_iff {Δ : PCtx} {Ω : Ctx} :
+    ∀ {φ : Formula}, checkFormula Δ Ω φ = .ok () ↔ WfFormula Δ Ω φ
   | .true => by simp only [checkFormula, Except.pure_eq_ok, true_iff]; exact .true
   | .app α => by
-    cases h : α.head.sortIn Ω with
+    cases h : α.head.sortIn Δ Ω with
     | some q =>
       cases q with
       | pred S =>
@@ -204,7 +206,8 @@ theorem checkFormula_ok_iff {Ω : Ctx} : ∀ {φ : Formula}, checkFormula Ω φ 
         false_iff]
       intro h'; cases h' with | app hS _ _ => simp [h] at hS
 
-theorem checkHyps_ok_iff : ∀ {Ω : Ctx} {φs : List Formula}, checkHyps Ω φs = .ok () ↔ WfHyps Ω φs
+theorem checkHyps_ok_iff {Δ : PCtx} :
+    ∀ {Ω : Ctx} {φs : List Formula}, checkHyps Δ Ω φs = .ok () ↔ WfHyps Δ Ω φs
   | _, [] => by simp only [checkHyps, Except.pure_eq_ok, true_iff]; exact .nil
   | _, φ :: φs => by
     simp only [checkHyps, Except.bind_eq_ok, exists_unit, checkFormula_ok_iff, checkHyps_ok_iff]
@@ -212,7 +215,8 @@ theorem checkHyps_ok_iff : ∀ {Ω : Ctx} {φs : List Formula}, checkHyps Ω φs
     · rintro ⟨h₁, h₂⟩; exact .cons h₁ h₂
     · intro h; cases h with | cons h₁ h₂ => exact ⟨h₁, h₂⟩
 
-theorem checkSort_ok_iff {Ω : Ctx} : ∀ {q : IdxSort}, checkSort Ω q = .ok () ↔ WfSort Ω q
+theorem checkSort_ok_iff {Δ : PCtx} {Ω : Ctx} :
+    ∀ {q : IdxSort}, checkSort Δ Ω q = .ok () ↔ WfSort Δ Ω q
   | .str _ => by simp only [checkSort, Except.pure_eq_ok, true_iff]; exact .str
   | .pred S => by
     simp only [checkSort, within_eq_ok, checkHyps_ok_iff]
@@ -220,7 +224,7 @@ theorem checkSort_ok_iff {Ω : Ctx} : ∀ {q : IdxSort}, checkSort Ω q = .ok ()
     · exact .pred
     · intro h; cases h; assumption
 
-theorem checkCtx_ok_iff : ∀ {Ω : Ctx}, checkCtx Ω = .ok () ↔ WfCtx Ω
+theorem checkCtx_ok_iff {Δ : PCtx} : ∀ {Ω : Ctx}, checkCtx Δ Ω = .ok () ↔ WfCtx Δ Ω
   | [] => by simp only [checkCtx, Except.pure_eq_ok, true_iff]; exact .nil
   | .var _ _ :: _ => by
     simp only [checkCtx, Except.bind_eq_ok, exists_unit, within_eq_ok, checkCtx_ok_iff,
@@ -234,7 +238,8 @@ theorem checkCtx_ok_iff : ∀ {Ω : Ctx}, checkCtx Ω = .ok () ↔ WfCtx Ω
     · rintro ⟨h₁, h₂⟩; exact .hyp h₁ h₂
     · intro h; cases h with | hyp h₁ h₂ => exact ⟨h₁, h₂⟩
 
-theorem checkKind_ok_iff : ∀ {Ω : Ctx} {κ : Kind}, checkKind Ω κ = .ok () ↔ WfKind Ω κ
+theorem checkKind_ok_iff {Δ : PCtx} :
+    ∀ {Ω : Ctx} {κ : Kind}, checkKind Δ Ω κ = .ok () ↔ WfKind Δ Ω κ
   | _, .star => by simp only [checkKind, Except.pure_eq_ok, true_iff]; exact .star
   | _, .starPlus => by simp only [checkKind, Except.pure_eq_ok, true_iff]; exact .starPlus
   | _, .arrow κ ρ => by
@@ -253,7 +258,8 @@ theorem checkKind_ok_iff : ∀ {Ω : Ctx} {κ : Kind}, checkKind Ω κ = .ok () 
     · rintro ⟨h₁, h₂⟩; exact .imp h₁ h₂
     · intro h; cases h with | imp h₁ h₂ => exact ⟨h₁, h₂⟩
 
-theorem discharge_ok_iff {Ω : Ctx} : ∀ {κ κ' : Kind}, discharge Ω κ = .ok κ' ↔ Discharge Ω κ κ'
+theorem discharge_ok_iff {Δ : PCtx} {Ω : Ctx} :
+    ∀ {κ κ' : Kind}, discharge Δ Ω κ = .ok κ' ↔ Discharge Ω κ κ'
   | .imp φ κ, κ' => by
     simp only [discharge, Except.bind_eq_ok, exists_unit, ensure_eq_ok, Ctx.entails_iff,
       discharge_ok_iff]
@@ -271,9 +277,10 @@ theorem discharge_ok_iff {Ω : Ctx} : ∀ {κ κ' : Kind}, discharge Ω κ = .ok
 
 /-! ## Kinding -/
 
-theorem kindOfFields_ok_iff {Ω : Ctx} {Γ : KCtx} : ∀ {fs : List (String × Ty)} {κs : List Kind},
-    kindOfFields Ω Γ fs = .ok κs ↔
-      Forall₂ (fun f κ => kindOf Ω Γ f.2 = .ok κ ∧ κ ≤ .star) fs κs
+theorem kindOfFields_ok_iff {Δ : PCtx} {Ω : Ctx} {Γ : KCtx} :
+    ∀ {fs : List (String × Ty)} {κs : List Kind},
+    kindOfFields Δ Ω Γ fs = .ok κs ↔
+      Forall₂ (fun f κ => kindOf Δ Ω Γ f.2 = .ok κ ∧ κ ≤ .star) fs κs
   | [], κs => by
     simp only [kindOfFields, Except.pure_eq_ok]
     constructor
@@ -288,19 +295,19 @@ theorem kindOfFields_ok_iff {Ω : Ctx} {Γ : KCtx} : ∀ {fs : List (String × T
 
 /-- The kind that the checker computes for a field (or `*` if there is none). Used to build the
 function `k` in rule `K-Record`. -/
-private def fieldKind (Ω : Ctx) (Γ : KCtx) (f : String × Ty) : Kind :=
-  match kindOf Ω Γ f.2 with
+private def fieldKind (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) (f : String × Ty) : Kind :=
+  match kindOf Δ Ω Γ f.2 with
   | .ok κ => κ
   | .error _ => .star
 
-private theorem forall₂_fieldKind {Ω : Ctx} {Γ : KCtx} {P : Kind → Prop} :
+private theorem forall₂_fieldKind {Δ : PCtx} {Ω : Ctx} {Γ : KCtx} {P : Kind → Prop} :
     ∀ {fs : List (String × Ty)} {κs : List Kind},
-    Forall₂ (fun f κ => kindOf Ω Γ f.2 = .ok κ ∧ P κ) fs κs →
-      fs.map (fieldKind Ω Γ) = κs ∧
-      ∀ f ∈ fs, kindOf Ω Γ f.2 = .ok (fieldKind Ω Γ f) ∧ P (fieldKind Ω Γ f)
+    Forall₂ (fun f κ => kindOf Δ Ω Γ f.2 = .ok κ ∧ P κ) fs κs →
+      fs.map (fieldKind Δ Ω Γ) = κs ∧
+      ∀ f ∈ fs, kindOf Δ Ω Γ f.2 = .ok (fieldKind Δ Ω Γ f) ∧ P (fieldKind Δ Ω Γ f)
   | [], [], .nil => ⟨rfl, nofun⟩
   | f :: fs, κ :: κs, .cons ⟨h₁, h₂⟩ h₃ => by
-    have hf : fieldKind Ω Γ f = κ := by simp [fieldKind, h₁]
+    have hf : fieldKind Δ Ω Γ f = κ := by simp [fieldKind, h₁]
     obtain ⟨ih₁, ih₂⟩ := forall₂_fieldKind h₃
     refine ⟨by simp [hf, ih₁], ?_⟩
     intro g hg
@@ -316,8 +323,8 @@ private theorem forall₂_map_of_forall {R : α → β → Prop} {g : α → β}
 mutual
 
 /-- **Soundness and completeness of the kind checker.** -/
-theorem kindOf_ok_iff : ∀ (τ : Ty) (Ω : Ctx) (Γ : KCtx) (κ : Kind),
-    kindOf Ω Γ τ = .ok κ ↔ HasKind Ω Γ τ κ
+theorem kindOf_ok_iff {Δ : PCtx} : ∀ (τ : Ty) (Ω : Ctx) (Γ : KCtx) (κ : Kind),
+    kindOf Δ Ω Γ τ = .ok κ ↔ HasKind Δ Ω Γ τ κ
   | .var X, Ω, Γ, κ => by
     cases h : Γ.lookup X with
     | none =>
@@ -394,7 +401,7 @@ theorem kindOf_ok_iff : ∀ (τ : Ty) (Ω : Ctx) (Γ : KCtx) (κ : Kind),
     · rintro ⟨κτ, h₁, h₂⟩
       cases κτ with
       | all x q κ' =>
-        cases he : e.sortIn Ω with
+        cases he : e.sortIn Δ Ω with
         | none => simp [he] at h₂
         | some q' =>
           simp only [he, Except.bind_eq_ok, Except.pure_eq_ok, exists_eq_left', exists_unit,
@@ -413,8 +420,8 @@ theorem kindOf_ok_iff : ∀ (τ : Ty) (Ω : Ctx) (Γ : KCtx) (κ : Kind),
     · intro h; cases h with | tlet h₁ h₂ => exact ⟨_, h₁, h₂⟩
 
 /-- `kindOf_ok_iff` for the types of the fields of a record. -/
-theorem kindOf_ok_iff_fields : ∀ (fs : List (String × Ty)) (Ω : Ctx) (Γ : KCtx),
-    ∀ f ∈ fs, ∀ κ, kindOf Ω Γ f.2 = .ok κ ↔ HasKind Ω Γ f.2 κ
+theorem kindOf_ok_iff_fields {Δ : PCtx} : ∀ (fs : List (String × Ty)) (Ω : Ctx) (Γ : KCtx),
+    ∀ f ∈ fs, ∀ κ, kindOf Δ Ω Γ f.2 = .ok κ ↔ HasKind Δ Ω Γ f.2 κ
   | [], _, _, _, hf, _ => nomatch hf
   | (_, τ) :: fs, Ω, Γ, f, hf, κ => by
     rcases List.mem_cons.mp hf with rfl | hf
@@ -424,16 +431,27 @@ theorem kindOf_ok_iff_fields : ∀ (fs : List (String × Ty)) (Ω : Ctx) (Γ : K
 end
 
 /-- Kinds are unique. -/
-theorem HasKind.unique {Ω : Ctx} {Γ : KCtx} {τ : Ty} {κ₁ κ₂ : Kind}
-    (h₁ : HasKind Ω Γ τ κ₁) (h₂ : HasKind Ω Γ τ κ₂) : κ₁ = κ₂ := by
+theorem HasKind.unique {Δ : PCtx} {Ω : Ctx} {Γ : KCtx} {τ : Ty} {κ₁ κ₂ : Kind}
+    (h₁ : HasKind Δ Ω Γ τ κ₁) (h₂ : HasKind Δ Ω Γ τ κ₂) : κ₁ = κ₂ := by
   rw [← kindOf_ok_iff] at h₁ h₂
   rw [h₁] at h₂
   cases h₂; rfl
 
+theorem checkDecls_ok_iff : ∀ {Δ ds : PCtx}, checkDecls Δ ds = .ok () ↔ WfDecls Δ ds
+  | _, [] => by simp only [checkDecls, Except.pure_eq_ok, true_iff]; exact .nil
+  | _, (_, _) :: _ => by
+    simp only [checkDecls, Except.bind_eq_ok, exists_unit, within_eq_ok, checkSort_ok_iff,
+      checkDecls_ok_iff]
+    constructor
+    · rintro ⟨h₁, h₂⟩; exact .cons h₁ h₂
+    · intro h; cases h with | cons h₁ h₂ => exact ⟨h₁, h₂⟩
+
+theorem checkPCtx_ok_iff {Δ : PCtx} : checkPCtx Δ = .ok () ↔ WfPCtx Δ := checkDecls_ok_iff
+
 theorem checkSchema_ok_iff {S : Schema} {κ : Kind} :
-    checkSchema S = .ok κ ↔ WfCtx S.ctx ∧ HasKind S.ctx [] S.body κ ∧ κ ≤ .star := by
+    checkSchema S = .ok κ ↔ WfPCtx S.preds ∧ HasKind S.preds [] [] S.body κ ∧ κ ≤ .star := by
   simp only [checkSchema, Except.bind_eq_ok, exists_unit, ensure_eq_ok, Kind.le_iff,
-    Except.pure_eq_ok, checkCtx_ok_iff, kindOf_ok_iff]
+    Except.pure_eq_ok, checkPCtx_ok_iff, kindOf_ok_iff]
   constructor
   · rintro ⟨h₀, κ', h₁, h₂, rfl⟩; exact ⟨h₀, h₁, h₂⟩
   · rintro ⟨h₀, h₁, h₂⟩; exact ⟨h₀, κ, h₁, h₂, rfl⟩
@@ -455,31 +473,34 @@ theorem isSchema_iff {S : Schema} : isSchema S = true ↔ IsSchema S := by
 private theorem isOk_unit_iff {x : Except String Unit} : x.isOk = true ↔ x = .ok () := by
   cases x <;> simp [Except.isOk, Except.toBool]
 
-instance (Ω : Ctx) (φ : Formula) : Decidable (WfFormula Ω φ) :=
+instance (Δ : PCtx) (Ω : Ctx) (φ : Formula) : Decidable (WfFormula Δ Ω φ) :=
   decidable_of_iff _ (isOk_unit_iff.trans checkFormula_ok_iff)
 
-instance (Ω : Ctx) (q : IdxSort) : Decidable (WfSort Ω q) :=
+instance (Δ : PCtx) (Ω : Ctx) (q : IdxSort) : Decidable (WfSort Δ Ω q) :=
   decidable_of_iff _ (isOk_unit_iff.trans checkSort_ok_iff)
 
-instance (Ω : Ctx) (κ : Kind) : Decidable (WfKind Ω κ) :=
+instance (Δ : PCtx) (Ω : Ctx) (κ : Kind) : Decidable (WfKind Δ Ω κ) :=
   decidable_of_iff _ (isOk_unit_iff.trans checkKind_ok_iff)
 
-/-- Decides `Ω | Γ ⊢ τ : κ`. -/
-def hasKind (Ω : Ctx) (Γ : KCtx) (τ : Ty) (κ : Kind) : Bool :=
-  match kindOf Ω Γ τ with
+/-- Decides `Δ; Ω | Γ ⊢ τ : κ`. -/
+def hasKind (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) (τ : Ty) (κ : Kind) : Bool :=
+  match kindOf Δ Ω Γ τ with
   | .ok κ' => decide (κ' = κ)
   | .error _ => false
 
-theorem hasKind_iff {Ω : Ctx} {Γ : KCtx} {τ : Ty} {κ : Kind} :
-    hasKind Ω Γ τ κ = true ↔ HasKind Ω Γ τ κ := by
+theorem hasKind_iff {Δ : PCtx} {Ω : Ctx} {Γ : KCtx} {τ : Ty} {κ : Kind} :
+    hasKind Δ Ω Γ τ κ = true ↔ HasKind Δ Ω Γ τ κ := by
   rw [← kindOf_ok_iff, hasKind]
-  cases kindOf Ω Γ τ <;> simp
+  cases kindOf Δ Ω Γ τ <;> simp
 
-instance (Ω : Ctx) (Γ : KCtx) (τ : Ty) (κ : Kind) : Decidable (HasKind Ω Γ τ κ) :=
+instance (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) (τ : Ty) (κ : Kind) : Decidable (HasKind Δ Ω Γ τ κ) :=
   decidable_of_iff _ hasKind_iff
 
-instance (Ω : Ctx) : Decidable (WfCtx Ω) :=
+instance (Δ : PCtx) (Ω : Ctx) : Decidable (WfCtx Δ Ω) :=
   decidable_of_iff _ (isOk_unit_iff.trans checkCtx_ok_iff)
+
+instance (Δ : PCtx) : Decidable (WfPCtx Δ) :=
+  decidable_of_iff _ (isOk_unit_iff.trans checkPCtx_ok_iff)
 
 instance (S : Schema) : Decidable (IsSchema S) := decidable_of_iff _ isSchema_iff
 
@@ -489,12 +510,12 @@ The `schema` command of `SchemaTypes.Surface.DSL` proves that a schema is well k
 these lemmas to `Eq.refl true`. The kernel then evaluates the checker to confirm the hypothesis.
 -/
 
-theorem HasKind.of_check {Ω : Ctx} {Γ : KCtx} {τ : Ty} {κ : Kind}
-    (h : hasKind Ω Γ τ κ = true) : HasKind Ω Γ τ κ :=
+theorem HasKind.of_check {Δ : PCtx} {Ω : Ctx} {Γ : KCtx} {τ : Ty} {κ : Kind}
+    (h : hasKind Δ Ω Γ τ κ = true) : HasKind Δ Ω Γ τ κ :=
   hasKind_iff.mp h
 
-theorem IsSchema.of_hasKind {S : Schema} {κ : Kind} (hctx : (checkCtx S.ctx).isOk = true)
-    (h : HasKind S.ctx [] S.body κ) (hle : κ.le .star = true) : IsSchema S :=
-  ⟨checkCtx_ok_iff.mp (isOk_unit_iff.mp hctx), κ, h, Kind.le_iff.mp hle⟩
+theorem IsSchema.of_hasKind {S : Schema} {κ : Kind} (hctx : (checkPCtx S.preds).isOk = true)
+    (h : HasKind S.preds [] [] S.body κ) (hle : κ.le .star = true) : IsSchema S :=
+  ⟨checkPCtx_ok_iff.mp (isOk_unit_iff.mp hctx), κ, h, Kind.le_iff.mp hle⟩
 
 end SchemaTypes.Surface

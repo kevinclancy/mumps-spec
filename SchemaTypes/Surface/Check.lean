@@ -4,8 +4,8 @@ import SchemaTypes.Surface.Pretty
 /-!
 # The kind checker
 
-An executable kind checker for the surface language. `kindOf Ω Γ τ` synthesizes the kind of `τ`,
-or fails with a message explaining why `τ` has no kind.
+An executable kind checker for the surface language. `kindOf Δ Ω Γ τ` synthesizes the kind of
+`τ`, or fails with a message explaining why `τ` has no kind.
 
 The judgments of `SchemaTypes.Surface.Judgments` are propositions. Wherever a rule has a premise
 such as `κ ≤ *` or `Ω ⊩ φ`, the checker evaluates a function that computes the answer (for example
@@ -78,21 +78,28 @@ def Ctx.displayNames (Ω : Ctx) : List String := Pretty.displayNames Ω.names
 /-- Names for printing the type variables of `Γ`. -/
 def KCtx.displayNames (Γ : KCtx) : List String := Pretty.displayNames (Γ.map Prod.fst)
 
-def Ctx.ppAtom (Ω : Ctx) (e : Atom) : String := Pretty.ppAtom Ω.displayNames e
-def Ctx.ppPredApp (Ω : Ctx) (α : PredApp) : String := Pretty.ppPredApp Ω.displayNames α
-def Ctx.ppFormula (Ω : Ctx) (φ : Formula) : String := Pretty.ppFormula Ω.displayNames φ
-def Ctx.ppIdxSort (Ω : Ctx) (q : IdxSort) : String := Pretty.ppIdxSort Ω.displayNames q
-def Ctx.ppKind (Ω : Ctx) (κ : Kind) : String := Pretty.ppKind Ω.displayNames κ
-def Ctx.ppTy (Ω : Ctx) (Γ : KCtx) (τ : Ty) : String := Pretty.ppTy Ω.displayNames Γ.displayNames τ
+/-- Printing in the predicate context `Δ` and the sort context `Ω`. -/
+def Ctx.ppAtom (Ω : Ctx) (Δ : PCtx) (e : Atom) : String :=
+  Pretty.ppAtom Δ.names Ω.displayNames e
+def Ctx.ppPredApp (Ω : Ctx) (Δ : PCtx) (α : PredApp) : String :=
+  Pretty.ppPredApp Δ.names Ω.displayNames α
+def Ctx.ppFormula (Ω : Ctx) (Δ : PCtx) (φ : Formula) : String :=
+  Pretty.ppFormula Δ.names Ω.displayNames φ
+def Ctx.ppIdxSort (Ω : Ctx) (Δ : PCtx) (q : IdxSort) : String :=
+  Pretty.ppIdxSort Δ.names Ω.displayNames q
+def Ctx.ppKind (Ω : Ctx) (Δ : PCtx) (κ : Kind) : String :=
+  Pretty.ppKind Δ.names Ω.displayNames κ
+def Ctx.ppTy (Ω : Ctx) (Δ : PCtx) (Γ : KCtx) (τ : Ty) : String :=
+  Pretty.ppTy Δ.names Ω.displayNames Γ.displayNames τ
 
 /-- The hypotheses of `Ω`, for error messages. Omits `true`. -/
-def Ctx.ppHyps (Ω : Ctx) : String :=
+def Ctx.ppHyps (Ω : Ctx) (Δ : PCtx) : String :=
   let visible : Formula → Bool
     | .true => false
     | .app _ => true
   match Ω.hyps.filter visible with
   | [] => "the context contains no proofs"
-  | hs => s!"the context contains proofs of {", ".intercalate (hs.map Ω.ppFormula)}"
+  | hs => s!"the context contains proofs of {", ".intercalate (hs.map (Ω.ppFormula Δ))}"
 
 /-! ## Index level -/
 
@@ -101,175 +108,187 @@ def Ctx.entails (Ω : Ctx) (φ : Formula) : Bool := decide (Ω.Entails φ)
 
 /-- Check the arguments of the predicate application `α` against the string sorts of the formals.
 -/
-def checkArgs (Ω : Ctx) (α : PredApp) : List Atom → List StrSort → Except String Unit
+def checkArgs (Δ : PCtx) (Ω : Ctx) (α : PredApp) : List Atom → List StrSort → Except String Unit
   | [], [] => pure ()
   | e :: es, c :: cs => do
-    match e.sortIn Ω with
+    match e.sortIn Δ Ω with
     | some (.str d) =>
-      ensure (d.le c) s!"argument {Ω.ppAtom e} of {Ω.ppPredApp α} has sort {ppStrSort d}, \
+      ensure (d.le c) s!"argument {Ω.ppAtom Δ e} of {Ω.ppPredApp Δ α} has sort {ppStrSort d}, \
         which is not a subsort of {ppStrSort c}"
     | some q =>
-      throw s!"argument {Ω.ppAtom e} of {Ω.ppPredApp α} has sort {Ω.ppIdxSort q}, \
+      throw s!"argument {Ω.ppAtom Δ e} of {Ω.ppPredApp Δ α} has sort {Ω.ppIdxSort Δ q}, \
         but a string is expected"
-    | none => throw s!"unbound index variable {Ω.ppAtom e} in {Ω.ppPredApp α}"
-    checkArgs Ω α es cs
-  | _, _ => throw s!"{Ω.ppPredApp α} is applied to the wrong number of arguments"
+    | none => throw s!"unbound index variable {Ω.ppAtom Δ e} in {Ω.ppPredApp Δ α}"
+    checkArgs Δ Ω α es cs
+  | _, _ => throw s!"{Ω.ppPredApp Δ α} is applied to the wrong number of arguments"
 
 /-- Check that `Ω` entails each requirement of a signature, instantiated with the arguments of `α`.
 -/
-def checkReqs (Ω : Ctx) (α : PredApp) : List PredApp → Except String Unit
+def checkReqs (Δ : PCtx) (Ω : Ctx) (α : PredApp) : List PredApp → Except String Unit
   | [] => pure ()
   | r :: rs => do
     let r' := r.inst α.args
-    ensure (Ω.entails (.app r')) s!"{Ω.ppPredApp α} requires a proof of {Ω.ppPredApp r'}, \
-      which is not in the context ({Ω.ppHyps})"
-    checkReqs Ω α rs
+    ensure (Ω.entails (.app r')) s!"{Ω.ppPredApp Δ α} requires a proof of {Ω.ppPredApp Δ r'}, \
+      which is not in the context ({Ω.ppHyps Δ})"
+    checkReqs Δ Ω α rs
 
-/-- Decides `Ω ⊢ φ prop`. -/
-def checkFormula (Ω : Ctx) : Formula → Except String Unit
+/-- Decides `Δ; Ω ⊢ φ prop`. -/
+def checkFormula (Δ : PCtx) (Ω : Ctx) : Formula → Except String Unit
   | .true => pure ()
   | .app α => do
-    let S ← match α.head.sortIn Ω with
+    let S ← match α.head.sortIn Δ Ω with
       | some (.pred S) => pure S
       | some q =>
-        throw s!"{Ω.ppAtom α.head} is applied as a predicate in {Ω.ppPredApp α}, \
-          but it has sort {Ω.ppIdxSort q}"
-      | none => throw s!"unbound index variable {Ω.ppAtom α.head} in {Ω.ppPredApp α}"
-    ensure (α.args.length == S.arity) s!"{Ω.ppAtom α.head} takes {S.arity} string \
-      argument(s), but is applied to {α.args.length} in {Ω.ppPredApp α}"
-    checkArgs Ω α α.args S.sorts
-    checkReqs Ω α S.reqs
+        throw s!"{Ω.ppAtom Δ α.head} is applied as a predicate in {Ω.ppPredApp Δ α}, \
+          but it has sort {Ω.ppIdxSort Δ q}"
+      | none => throw s!"unbound index variable {Ω.ppAtom Δ α.head} in {Ω.ppPredApp Δ α}"
+    ensure (α.args.length == S.arity) s!"{Ω.ppAtom Δ α.head} takes {S.arity} string \
+      argument(s), but is applied to {α.args.length} in {Ω.ppPredApp Δ α}"
+    checkArgs Δ Ω α α.args S.sorts
+    checkReqs Δ Ω α S.reqs
 
-/-- Decides `Ω ⊢ φ₁, …, φₖ hyps`. -/
-def checkHyps (Ω : Ctx) : List Formula → Except String Unit
+/-- Decides `Δ; Ω ⊢ φ₁, …, φₖ hyps`. -/
+def checkHyps (Δ : PCtx) (Ω : Ctx) : List Formula → Except String Unit
   | [] => pure ()
   | φ :: φs => do
-    checkFormula Ω φ
-    checkHyps (.hyp φ :: Ω) φs
+    checkFormula Δ Ω φ
+    checkHyps Δ (.hyp φ :: Ω) φs
 
-/-- Decides `Ω ⊢ q`. -/
-def checkSort (Ω : Ctx) : IdxSort → Except String Unit
+/-- Decides `Δ; Ω ⊢ q`. -/
+def checkSort (Δ : PCtx) (Ω : Ctx) : IdxSort → Except String Unit
   | .str _ => pure ()
-  | .pred S => within s!"in the signature {Ω.ppIdxSort (.pred S)}" <|
-    checkHyps (Ω.bindStrs S.formals) (S.reqs.map .app)
+  | .pred S => within s!"in the signature {Ω.ppIdxSort Δ (.pred S)}" <|
+    checkHyps Δ (Ω.bindStrs S.formals) (S.reqs.map .app)
 
-/-- Decides `Ω ⊢`. Each entry is checked against the entries after it. -/
-def checkCtx : Ctx → Except String Unit
+/-- Decides `Δ ⊢ Ω`. Each entry is checked against the entries after it. -/
+def checkCtx (Δ : PCtx) : Ctx → Except String Unit
   | [] => pure ()
   | .var x q :: Ω => do
-    checkCtx Ω
-    within s!"in the declaration of {x}" (checkSort Ω q)
+    checkCtx Δ Ω
+    within s!"in the declaration of {x}" (checkSort Δ Ω q)
   | .hyp φ :: Ω => do
-    checkCtx Ω
-    checkFormula Ω φ
+    checkCtx Δ Ω
+    checkFormula Δ Ω φ
 
 /-! ## Kind level -/
 
-/-- Decides `Ω ⊢ κ`. -/
-def checkKind (Ω : Ctx) : Kind → Except String Unit
+/-- Decides `Δ; Ω ⊢ κ`. -/
+def checkKind (Δ : PCtx) (Ω : Ctx) : Kind → Except String Unit
   | .star => pure ()
   | .starPlus => pure ()
   | .arrow κ ρ => do
-    checkKind Ω κ
-    checkKind Ω ρ
+    checkKind Δ Ω κ
+    checkKind Δ Ω ρ
   | .all x q κ => do
-    checkSort Ω q
-    checkKind (.var x q :: Ω) κ
+    checkSort Δ Ω q
+    checkKind Δ (.var x q :: Ω) κ
   | .imp φ κ => do
-    checkFormula Ω φ
-    checkKind (.hyp φ :: Ω) κ
+    checkFormula Δ Ω φ
+    checkKind Δ (.hyp φ :: Ω) κ
 
 /-- Computes `κ'` such that `Ω ⊢ κ ⇝ κ'`. -/
-def discharge (Ω : Ctx) : Kind → Except String Kind
+def discharge (Δ : PCtx) (Ω : Ctx) : Kind → Except String Kind
   | .imp φ κ => do
-    ensure (Ω.entails φ) s!"a proof of {Ω.ppFormula φ} is required, but it is not in the \
-      context ({Ω.ppHyps})"
-    discharge Ω κ
+    ensure (Ω.entails φ) s!"a proof of {Ω.ppFormula Δ φ} is required, but it is not in the \
+      context ({Ω.ppHyps Δ})"
+    discharge Δ Ω κ
   | κ => pure κ
 
 /-! ## Kinding -/
 
 mutual
 
-/-- Synthesizes the kind of a type: `kindOf Ω Γ τ = .ok κ` exactly when `Ω | Γ ⊢ τ : κ`. -/
-def kindOf (Ω : Ctx) (Γ : KCtx) : Ty → Except String Kind
+/-- Synthesizes the kind of a type: `kindOf Δ Ω Γ τ = .ok κ` exactly when
+`Δ; Ω | Γ ⊢ τ : κ`. -/
+def kindOf (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) : Ty → Except String Kind
   | .var X =>
     match Γ.lookup X with
     | some κ => pure κ
     | none => throw s!"unbound type variable #{X}"
   | .dict x c _ gs τ => do
     let Ω' : Ctx := Entry.var x (.str c) :: Ω
-    let loc := s!"in the dictionary over {Pretty.ppAtom Ω'.displayNames (.var 0)}"
-    within loc (checkHyps Ω' gs)
-    let κ ← within loc (kindOf (Ctx.assume Ω' gs) Γ.shift τ)
-    ensure (κ.le .star) s!"{loc}: the value type has kind {(Ctx.assume Ω' gs).ppKind κ}, which \
+    let loc := s!"in the dictionary over {Ω'.ppAtom Δ (.var 0)}"
+    within loc (checkHyps Δ Ω' gs)
+    let κ ← within loc (kindOf Δ (Ctx.assume Ω' gs) Γ.shift τ)
+    ensure (κ.le .star) s!"{loc}: the value type has kind {(Ctx.assume Ω' gs).ppKind Δ κ}, which \
       is not a subkind of *"
     pure .star
   | .record fs => do
     ensure (!fs.isEmpty) "a record must have at least one field"
     ensure (decide (fs.map Prod.fst).Nodup) s!"the labels of the record \
-      {Ω.ppTy Γ (.record fs)} are not distinct"
-    let κs ← kindOfFields Ω Γ fs
+      {Ω.ppTy Δ Γ (.record fs)} are not distinct"
+    let κs ← kindOfFields Δ Ω Γ fs
     pure (Kind.join κs)
   | .refine x c φ => do
-    within s!"in the refinement {Ω.ppTy Γ (.refine x c φ)}" <|
-      checkFormula (.var x (.str c) :: Ω) φ
+    within s!"in the refinement {Ω.ppTy Δ Γ (.refine x c φ)}" <|
+      checkFormula Δ (.var x (.str c) :: Ω) φ
     pure .starPlus
   | .ilam x q τ => do
-    checkSort Ω q
-    let κ ← kindOf (.var x q :: Ω) Γ.shift τ
+    checkSort Δ Ω q
+    let κ ← kindOf Δ (.var x q :: Ω) Γ.shift τ
     pure (.all x q κ)
   | .plam φ τ => do
-    checkFormula Ω φ
-    let κ ← kindOf (.hyp φ :: Ω) Γ τ
+    checkFormula Δ Ω φ
+    let κ ← kindOf Δ (.hyp φ :: Ω) Γ τ
     pure (.imp φ κ)
   | .tlam X κ τ => do
-    checkKind Ω κ
-    let ρ ← kindOf Ω ((X, κ) :: Γ) τ
+    checkKind Δ Ω κ
+    let ρ ← kindOf Δ Ω ((X, κ) :: Γ) τ
     pure (.arrow κ ρ)
   | .tapp τ σ => do
-    let κτ ← kindOf Ω Γ τ
-    let κσ ← kindOf Ω Γ σ
+    let κτ ← kindOf Δ Ω Γ τ
+    let κσ ← kindOf Δ Ω Γ σ
     match κτ with
     | .arrow κ ρ =>
-      ensure (κσ.le κ) s!"in {Ω.ppTy Γ (.tapp τ σ)}: the argument has kind {Ω.ppKind κσ}, \
-        which is not a subkind of {Ω.ppKind κ}"
+      ensure (κσ.le κ) s!"in {Ω.ppTy Δ Γ (.tapp τ σ)}: the argument has kind {Ω.ppKind Δ κσ}, \
+        which is not a subkind of {Ω.ppKind Δ κ}"
       pure ρ
-    | _ => throw s!"in {Ω.ppTy Γ (.tapp τ σ)}: {Ω.ppTy Γ τ} has kind {Ω.ppKind κτ}, so it \
+    | _ => throw s!"in {Ω.ppTy Δ Γ (.tapp τ σ)}: {Ω.ppTy Δ Γ τ} has kind {Ω.ppKind Δ κτ}, so it \
         cannot be applied to a type"
   | .iapp τ e => do
-    let κτ ← kindOf Ω Γ τ
+    let κτ ← kindOf Δ Ω Γ τ
     match κτ with
     | .all _ q κ =>
-      let q' ← match e.sortIn Ω with
+      let q' ← match e.sortIn Δ Ω with
         | some q' => pure q'
-        | none => throw s!"unbound index variable {Ω.ppAtom e}"
-      ensure (q'.le q) s!"in {Ω.ppTy Γ (.iapp τ e)}: {Ω.ppAtom e} has sort \
-        {Ω.ppIdxSort q'}, which is not a subsort of {Ω.ppIdxSort q}"
-      within s!"in {Ω.ppTy Γ (.iapp τ e)}" (discharge Ω (κ.inst e))
-    | _ => throw s!"in {Ω.ppTy Γ (.iapp τ e)}: {Ω.ppTy Γ τ} has kind {Ω.ppKind κτ}, so it \
+        | none => throw s!"unbound index variable {Ω.ppAtom Δ e}"
+      ensure (q'.le q) s!"in {Ω.ppTy Δ Γ (.iapp τ e)}: {Ω.ppAtom Δ e} has sort \
+        {Ω.ppIdxSort Δ q'}, which is not a subsort of {Ω.ppIdxSort Δ q}"
+      within s!"in {Ω.ppTy Δ Γ (.iapp τ e)}" (discharge Δ Ω (κ.inst e))
+    | _ => throw s!"in {Ω.ppTy Δ Γ (.iapp τ e)}: {Ω.ppTy Δ Γ τ} has kind {Ω.ppKind Δ κτ}, so it \
         cannot be applied to an index"
   | .tlet X τ σ => do
-    let κ ← within s!"in the definition of type {X}" (kindOf Ω Γ τ)
-    kindOf Ω ((X, κ) :: Γ) σ
+    let κ ← within s!"in the definition of type {X}" (kindOf Δ Ω Γ τ)
+    kindOf Δ Ω ((X, κ) :: Γ) σ
 
 /-- The kinds of the fields of a record, each of which must be a subkind of `*`. -/
-def kindOfFields (Ω : Ctx) (Γ : KCtx) : List (String × Ty) → Except String (List Kind)
+def kindOfFields (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) : List (String × Ty) → Except String (List Kind)
   | [] => pure []
   | (l, τ) :: fs => do
-    let κ ← within s!"in field {l}" (kindOf Ω Γ τ)
-    ensure (κ.le .star) s!"in field {l}: the field's type has kind {Ω.ppKind κ}, which is not \
+    let κ ← within s!"in field {l}" (kindOf Δ Ω Γ τ)
+    ensure (κ.le .star) s!"in field {l}: the field's type has kind {Ω.ppKind Δ κ}, which is not \
       a subkind of *"
-    let κs ← kindOfFields Ω Γ fs
+    let κs ← kindOfFields Δ Ω Γ fs
     pure (κ :: κs)
 
 end
 
+/-- Decides `Δ ⊢ ds decls`. -/
+def checkDecls (Δ : PCtx) : PCtx → Except String Unit
+  | [] => pure ()
+  | (P, S) :: ds => do
+    within s!"in the declaration of {P}" (checkSort Δ [] (.pred S))
+    checkDecls (Δ ++ [(P, S)]) ds
+
+/-- Decides `⊢ Δ`. -/
+def checkPCtx (Δ : PCtx) : Except String Unit := checkDecls [] Δ
+
 /-- Checks that `S` is a schema, returning the kind of its body. -/
 def checkSchema (S : Schema) : Except String Kind := do
-  checkCtx S.ctx
-  let κ ← kindOf S.ctx [] S.body
-  ensure (κ.le .star) s!"the schema has kind {S.ctx.ppKind κ}, which is not a subkind of *"
+  checkPCtx S.preds
+  let κ ← kindOf S.preds [] [] S.body
+  ensure (κ.le .star) s!"the schema has kind {Ctx.ppKind [] S.preds κ}, which is not a \
+    subkind of *"
   pure κ
 
 /-- Whether `S` is a schema. -/

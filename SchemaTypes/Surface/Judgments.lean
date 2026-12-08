@@ -18,6 +18,9 @@ checker of `SchemaTypes.Surface.Check` decides each of them.
   rule `Q-Prf` is subsumed by `SK-Imp`, which requires the two formulas to be identical.
 * Variables are de Bruijn indices, so `S-Pred` and `Ctx-Ext` have no freshness side conditions,
   and `Q-Pred` and `SK-All` need not rename binders.
+* The declared predicates of a schema form a separate context `Δ` (`PCtx`), which every judgment
+  takes as a parameter: `Δ; Ω ⊢ φ prop`, `Δ; Ω | Γ ⊢ τ : κ`, and so on. An atom refers to a
+  declared predicate with `Atom.glob` (rule `A-Glob`). `WfPCtx` checks the declarations.
 * `K-Record` additionally requires the record to be nonempty and its labels to be distinct; the
   paper states both as syntactic invariants.
 -/
@@ -50,56 +53,56 @@ inductive IdxSort.Le : IdxSort → IdxSort → Prop
 
 instance : LE IdxSort := ⟨IdxSort.Le⟩
 
-/-- `Ω ⊢ φ prop`: formula formation. -/
-inductive WfFormula : Ctx → Formula → Prop
+/-- `Δ; Ω ⊢ φ prop`: formula formation. -/
+inductive WfFormula (Δ : PCtx) : Ctx → Formula → Prop
   /-- `F-True` -/
-  | true : WfFormula Ω .true
+  | true : WfFormula Δ Ω .true
   /-- `F-App`: the head is a predicate variable; the arguments are strings of the right sorts;
   and the context entails each requirement of the signature, instantiated with the arguments. -/
-  | app : α.head.sortIn Ω = some (.pred S) →
-      Forall₂ (fun e c => ∃ d, e.sortIn Ω = some (.str d) ∧ d ≤ c) α.args S.sorts →
+  | app : α.head.sortIn Δ Ω = some (.pred S) →
+      Forall₂ (fun e c => ∃ d, e.sortIn Δ Ω = some (.str d) ∧ d ≤ c) α.args S.sorts →
       (∀ r ∈ S.reqs, Ω.Entails (.app (r.inst α.args))) →
-      WfFormula Ω (.app α)
+      WfFormula Δ Ω (.app α)
 
-/-- `Ω ⊢ φ₁, …, φₖ hyps`: each formula is a proposition under the assumption that the formulas
+/-- `Δ; Ω ⊢ φ₁, …, φₖ hyps`: each formula is a proposition under the assumption that the formulas
 before it hold. Used for the guards of a dictionary and the proof section of a signature. -/
-inductive WfHyps : Ctx → List Formula → Prop
-  | nil : WfHyps Ω []
-  | cons : WfFormula Ω φ → WfHyps (.hyp φ :: Ω) φs → WfHyps Ω (φ :: φs)
+inductive WfHyps (Δ : PCtx) : Ctx → List Formula → Prop
+  | nil : WfHyps Δ Ω []
+  | cons : WfFormula Δ Ω φ → WfHyps Δ (.hyp φ :: Ω) φs → WfHyps Δ Ω (φ :: φs)
 
-/-- `Ω ⊢ q`: sort formation. -/
-inductive WfSort : Ctx → IdxSort → Prop
+/-- `Δ; Ω ⊢ q`: sort formation. -/
+inductive WfSort (Δ : PCtx) : Ctx → IdxSort → Prop
   /-- `S-Str` -/
-  | str : WfSort Ω (.str c)
+  | str : WfSort Δ Ω (.str c)
   /-- `S-Pred`: each requirement is a proposition under the string formals and the requirements
   before it. -/
-  | pred : WfHyps (Ω.bindStrs S.formals) (S.reqs.map .app) → WfSort Ω (.pred S)
+  | pred : WfHyps Δ (Ω.bindStrs S.formals) (S.reqs.map .app) → WfSort Δ Ω (.pred S)
 
-/-- `Ω ⊢`: sort context formation. Unlike the original Lean formalization, this is not
+/-- `Δ ⊢ Ω`: sort context formation. Unlike the original Lean formalization, this is not
 parameterized by a second context: a context is a single list, and each entry is checked against
 the entries after it. -/
-inductive WfCtx : Ctx → Prop
+inductive WfCtx (Δ : PCtx) : Ctx → Prop
   /-- `Ctx-Empty` -/
-  | nil : WfCtx []
+  | nil : WfCtx Δ []
   /-- `Ctx-Ext` -/
-  | var : WfCtx Ω → WfSort Ω q → WfCtx (.var x q :: Ω)
+  | var : WfCtx Δ Ω → WfSort Δ Ω q → WfCtx Δ (.var x q :: Ω)
   /-- `Ctx-Ext`, for a hypothesis -/
-  | hyp : WfCtx Ω → WfFormula Ω φ → WfCtx (.hyp φ :: Ω)
+  | hyp : WfCtx Δ Ω → WfFormula Δ Ω φ → WfCtx Δ (.hyp φ :: Ω)
 
 /-! ## Kinds -/
 
-/-- `Ω ⊢ κ`: kind formation. -/
-inductive WfKind : Ctx → Kind → Prop
+/-- `Δ; Ω ⊢ κ`: kind formation. -/
+inductive WfKind (Δ : PCtx) : Ctx → Kind → Prop
   /-- `KF-Proper` -/
-  | star : WfKind Ω .star
+  | star : WfKind Δ Ω .star
   /-- `KF-Populated` -/
-  | starPlus : WfKind Ω .starPlus
+  | starPlus : WfKind Δ Ω .starPlus
   /-- `KF-Arrow` -/
-  | arrow : WfKind Ω κ → WfKind Ω ρ → WfKind Ω (.arrow κ ρ)
+  | arrow : WfKind Δ Ω κ → WfKind Δ Ω ρ → WfKind Δ Ω (.arrow κ ρ)
   /-- `KF-All` -/
-  | all : WfSort Ω q → WfKind (.var x q :: Ω) κ → WfKind Ω (.all x q κ)
+  | all : WfSort Δ Ω q → WfKind Δ (.var x q :: Ω) κ → WfKind Δ Ω (.all x q κ)
   /-- `KF-Imp` (`KF-All` for a proof parameter) -/
-  | imp : WfFormula Ω φ → WfKind (.hyp φ :: Ω) κ → WfKind Ω (.imp φ κ)
+  | imp : WfFormula Δ Ω φ → WfKind Δ (.hyp φ :: Ω) κ → WfKind Δ Ω (.imp φ κ)
 
 /-- `κ ≤ κ'`: subkinding. -/
 inductive Kind.Le : Kind → Kind → Prop
@@ -132,43 +135,56 @@ inductive Discharge : Ctx → Kind → Kind → Prop
 
 /-! ## Kinding -/
 
-/-- `Ω | Γ ⊢ τ : κ`: kinding. -/
-inductive HasKind : Ctx → KCtx → Ty → Kind → Prop
+/-- `Δ; Ω | Γ ⊢ τ : κ`: kinding. -/
+inductive HasKind (Δ : PCtx) : Ctx → KCtx → Ty → Kind → Prop
   /-- `K-Var` -/
-  | var : Γ.lookup X = some κ → HasKind Ω Γ (.var X) κ
+  | var : Γ.lookup X = some κ → HasKind Δ Ω Γ (.var X) κ
   /-- `K-Dict`: each guard is checked under the guards before it, and the value type under all of
   them. Total and subset dictionaries are kinded alike: neither is populated, because no string
   need satisfy the guards. -/
-  | dict : WfHyps (.var x (.str c) :: Ω) gs →
-      HasKind (Ctx.assume (.var x (.str c) :: Ω) gs) Γ.shift τ κ → κ ≤ .star →
-      HasKind Ω Γ (.dict x c m gs τ) .star
+  | dict : WfHyps Δ (.var x (.str c) :: Ω) gs →
+      HasKind Δ (Ctx.assume (.var x (.str c) :: Ω) gs) Γ.shift τ κ → κ ≤ .star →
+      HasKind Δ Ω Γ (.dict x c m gs τ) .star
   /-- `K-Record`: `k f` is the kind of field `f`. -/
   | record {k : String × Ty → Kind} :
       fs ≠ [] → (fs.map Prod.fst).Nodup →
-      (∀ f ∈ fs, HasKind Ω Γ f.2 (k f)) → (∀ f ∈ fs, k f ≤ .star) →
-      HasKind Ω Γ (.record fs) (Kind.join (fs.map k))
+      (∀ f ∈ fs, HasKind Δ Ω Γ f.2 (k f)) → (∀ f ∈ fs, k f ≤ .star) →
+      HasKind Δ Ω Γ (.record fs) (Kind.join (fs.map k))
   /-- `K-Refine` -/
-  | refine : WfFormula (.var x (.str c) :: Ω) φ → HasKind Ω Γ (.refine x c φ) .starPlus
+  | refine : WfFormula Δ (.var x (.str c) :: Ω) φ → HasKind Δ Ω Γ (.refine x c φ) .starPlus
   /-- `K-IndAbs` -/
-  | ilam : WfSort Ω q → HasKind (.var x q :: Ω) Γ.shift τ κ →
-      HasKind Ω Γ (.ilam x q τ) (.all x q κ)
+  | ilam : WfSort Δ Ω q → HasKind Δ (.var x q :: Ω) Γ.shift τ κ →
+      HasKind Δ Ω Γ (.ilam x q τ) (.all x q κ)
   /-- `K-PrfAbs` (`K-IndAbs` for a proof parameter) -/
-  | plam : WfFormula Ω φ → HasKind (.hyp φ :: Ω) Γ τ κ → HasKind Ω Γ (.plam φ τ) (.imp φ κ)
+  | plam : WfFormula Δ Ω φ → HasKind Δ (.hyp φ :: Ω) Γ τ κ →
+      HasKind Δ Ω Γ (.plam φ τ) (.imp φ κ)
   /-- `K-TyAbs` -/
-  | tlam : WfKind Ω κ → HasKind Ω ((X, κ) :: Γ) τ ρ → HasKind Ω Γ (.tlam X κ τ) (.arrow κ ρ)
+  | tlam : WfKind Δ Ω κ → HasKind Δ Ω ((X, κ) :: Γ) τ ρ →
+      HasKind Δ Ω Γ (.tlam X κ τ) (.arrow κ ρ)
   /-- `K-TyApp` -/
-  | tapp : HasKind Ω Γ τ (.arrow κ ρ) → HasKind Ω Γ σ κ' → κ' ≤ κ →
-      HasKind Ω Γ (.tapp τ σ) ρ
+  | tapp : HasKind Δ Ω Γ τ (.arrow κ ρ) → HasKind Δ Ω Γ σ κ' → κ' ≤ κ →
+      HasKind Δ Ω Γ (.tapp τ σ) ρ
   /-- `K-IndApp`: apply to one atom, then discharge the proof parameters that follow. -/
-  | iapp : HasKind Ω Γ τ (.all x q κ) → e.sortIn Ω = some q' → q' ≤ q →
-      Discharge Ω (κ.inst e) κ' → HasKind Ω Γ (.iapp τ e) κ'
+  | iapp : HasKind Δ Ω Γ τ (.all x q κ) → e.sortIn Δ Ω = some q' → q' ≤ q →
+      Discharge Ω (κ.inst e) κ' → HasKind Δ Ω Γ (.iapp τ e) κ'
   /-- `K-Let` -/
-  | tlet : HasKind Ω Γ τ κ → HasKind Ω ((X, κ) :: Γ) σ ρ → HasKind Ω Γ (.tlet X τ σ) ρ
+  | tlet : HasKind Δ Ω Γ τ κ → HasKind Δ Ω ((X, κ) :: Γ) σ ρ → HasKind Δ Ω Γ (.tlet X τ σ) ρ
 
-/-- `S` is a well-formed schema: its predicate declarations form a well-formed sort context, and
-its body is a type of a subkind of `*` in that context. The body may mention the declared
-predicates, but no type variables. -/
+/-! ## Schemas -/
+
+/-- `Δ ⊢ ds decls`: the declarations `ds` follow the declarations `Δ`. Each signature is a sort in
+the empty sort context and the predicates declared before it. -/
+inductive WfDecls : PCtx → PCtx → Prop
+  | nil : WfDecls Δ []
+  | cons : WfSort Δ [] (.pred S) → WfDecls (Δ ++ [(P, S)]) ds → WfDecls Δ ((P, S) :: ds)
+
+/-- `⊢ Δ`: a well-formed predicate context. -/
+def WfPCtx (Δ : PCtx) : Prop := WfDecls [] Δ
+
+/-- `S` is a well-formed schema: its predicate declarations form a well-formed predicate context,
+and its body is a type of a subkind of `*` in that context. The body may mention the declared
+predicates, but no index or type variables. -/
 def IsSchema (S : Schema) : Prop :=
-  WfCtx S.ctx ∧ ∃ κ, HasKind S.ctx [] S.body κ ∧ κ ≤ .star
+  WfPCtx S.preds ∧ ∃ κ, HasKind S.preds [] [] S.body κ ∧ κ ≤ .star
 
 end SchemaTypes.Surface

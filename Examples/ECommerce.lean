@@ -68,7 +68,9 @@ schema ECommerce :=
 #guard_msgs in
 #check ECommerce.isSchema
 
-/-- info: Examples.ECommerce.hasKind : HasKind ECommerce.ctx [] ECommerce.body Kind.star -/
+/--
+info: Examples.ECommerce.hasKind : HasKind ECommerce.preds [] [] ECommerce.body Kind.star
+-/
 #guard_msgs in
 #check ECommerce.hasKind
 
@@ -82,16 +84,55 @@ schema ECommerce :=
 #guard_msgs in
 #check ECommerce.observable
 
--- The location of each predicate, from the last-declared one (`CardId`, variable 0) to the first.
+-- The `schema` command also computed the normal form of the body: the first-order tree of
+-- dictionaries, records and refinements that the type definitions describe. The comments give the
+-- type definition in which each part was written.
+/-- info: Examples.ECommerce.normalize_eq : ECommerce.normalize = some ECommerce.normalForm -/
+#guard_msgs in
+#check ECommerce.normalize_eq
+
 /--
-info: CardId at ^customers(cust,"card",card)
-CardType at ^cardTypes(cardType)
-PurchaseId at ^purchaseIds(purchase)
+info: {
+  items : { [x : str] ItemId(x) : {
+    name : str,
+    description : str
+  } },
+  cardTypes : { [x : str] CardType(x) : "*" },
+  customers : { [x : str] CustId(x) : /- in Customer -/ {
+    name : str,
+    purchases : { [p : str] in PurchaseId(p) : /- in Purchase -/ {
+      itemId : { x' : str | ItemId(x') },
+      cardId : { x' : str | CardId(x, x') }
+    } },
+    card : { [card : str] CardId(x, card) : /- in Card -/ {
+      billingAddr : str,
+      cardType : { x' : str | CardType(x') }
+    } }
+  } },
+  purchaseIds : { [p : str] PurchaseId(p) : "*" },
+  myAnonymousDict : { [x : str] : { [y : str] : { [z : str] : str } } }
+}
+-/
+#guard_msgs in
+#eval IO.println ECommerce.showNormalForm
+
+-- The location of each predicate, in declaration order (`ItemId` is predicate 0).
+/--
+info: ItemId at ^items(item)
 CustId at ^customers(cust)
-ItemId at ^items(item)
+PurchaseId at ^purchaseIds(purchase)
+CardType at ^cardTypes(cardType)
+CardId at ^customers(cust,"card",card)
 -/
 #guard_msgs in
 #eval (List.range 5).forM fun i => IO.println (ECommerce.showLocation i)
+
+-- A declared predicate has one number everywhere in the schema. The requirement `CustId(cust)`
+-- of `CardId` refers to `CustId` as the declared predicate 1, and to the formal `cust` as the
+-- variable 0.
+/-- info: some [{ head := Atom.glob 1, args := [Atom.var 0] }] -/
+#guard_msgs in
+#eval ECommerce.preds[4]?.map (·.2.reqs)
 
 -- `toString` prints a schema in the concrete syntax, recovering the derived forms.
 /--

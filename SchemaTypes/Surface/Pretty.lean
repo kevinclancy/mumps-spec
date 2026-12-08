@@ -4,10 +4,11 @@ import SchemaTypes.Surface.Context
 # Pretty printing
 
 Prints de Bruijn terms in the concrete syntax of the surface language, using the name hints that
-the binders carry. The printer takes the names of the variables in scope, innermost first.
+the binders carry. The printer takes the names `G` of the declared predicates, in declaration
+order, and the names of the variables in scope, innermost first.
 
-* A binder whose name hint clashes with a name already in scope is renamed by adding primes, so
-  that the output never misattributes a variable.
+* A binder whose name hint clashes with a name already in scope, or with a declared predicate, is
+  renamed by adding primes, so that the output never misattributes a variable.
 * In a context (`displayNames`), the innermost variable keeps its name, and outer variables that
   it shadows are marked with `✝`, following Lean's convention for inaccessible names.
 * The derived forms of the concrete syntax are recovered where possible: `str` and `"s"` as types,
@@ -46,16 +47,22 @@ def ppStrSort : StrSort → String
   | .strPlus => "str+"
   | .lit s => s.quote
 
-def ppAtom (names : List String) : Atom → String
+/-- An atom. A declared predicate whose name is also the name of a variable in scope is marked
+with `✝`; the printer renames its own binders away from the declared predicates, so this happens
+only when printing in a context that the schema author wrote. -/
+def ppAtom (G names : List String) : Atom → String
   | .var i => names[i]?.getD s!"#{i}"
+  | .glob i =>
+    let x := G.getD i s!"#g{i}"
+    if x ∈ names then x ++ "✝" else x
   | .lit s => s.quote
 
-def ppPredApp (names : List String) (α : PredApp) : String :=
-  s!"{ppAtom names α.head}({", ".intercalate (α.args.map (ppAtom names))})"
+def ppPredApp (G names : List String) (α : PredApp) : String :=
+  s!"{ppAtom G names α.head}({", ".intercalate (α.args.map (ppAtom G names))})"
 
-def ppFormula (names : List String) : Formula → String
+def ppFormula (G names : List String) : Formula → String
   | .true => "true"
-  | .app α => ppPredApp names α
+  | .app α => ppPredApp G names α
 
 /-- Choose display names for a list of binders that are all added to the same scope. -/
 def freshNames (names : List String) : List String → List String
@@ -64,76 +71,76 @@ def freshNames (names : List String) : List String → List String
     let x' := freshName names x
     x' :: freshNames (x' :: names) xs
 
-def ppSig (names : List String) (S : PredSig) : String :=
-  let fs := freshNames names (S.formals.map Prod.fst)
+def ppSig (G names : List String) (S : PredSig) : String :=
+  let fs := freshNames (names ++ G) (S.formals.map Prod.fst)
   let formals := ", ".intercalate <|
     (fs.zip S.formals).map fun (x, (_, c)) => s!"{x} : {ppStrSort c}"
   -- the first formal is variable 0
-  let reqs := ", ".intercalate (S.reqs.map (ppPredApp (fs ++ names)))
+  let reqs := ", ".intercalate (S.reqs.map (ppPredApp G (fs ++ names)))
   if S.reqs.isEmpty then s!"({formals})" else s!"({formals} | {reqs})"
 
-def ppIdxSort (names : List String) : IdxSort → String
+def ppIdxSort (G names : List String) : IdxSort → String
   | .str c => ppStrSort c
-  | .pred S => s!"pred {ppSig names S}"
+  | .pred S => s!"pred {ppSig G names S}"
 
 /-- Whether a kind can be printed as the left operand of `->` without parentheses. -/
 def Kind.isAtomic : Kind → Bool
   | .star | .starPlus => true
   | _ => false
 
-def ppKind (names : List String) : Kind → String
+def ppKind (G names : List String) : Kind → String
   | .star => "*"
   | .starPlus => "**"
   | .arrow κ ρ =>
-    let l := ppKind names κ
+    let l := ppKind G names κ
     let l := if Kind.isAtomic κ then l else s!"({l})"
-    s!"{l} -> {ppKind names ρ}"
+    s!"{l} -> {ppKind G names ρ}"
   | .all x q κ =>
-    let x' := freshName names x
-    let dom := if x' == "_" then ppIdxSort names q else s!"({x'} : {ppIdxSort names q})"
-    s!"{dom} -> {ppKind (x' :: names) κ}"
-  | .imp φ κ => s!"prf {ppFormula names φ} -> {ppKind names κ}"
+    let x' := freshName (names ++ G) x
+    let dom := if x' == "_" then ppIdxSort G names q else s!"({x'} : {ppIdxSort G names q})"
+    s!"{dom} -> {ppKind G (x' :: names) κ}"
+  | .imp φ κ => s!"prf {ppFormula G names φ} -> {ppKind G names κ}"
 
 mutual
 
 /-- Print a type. `names` are the index variables in scope and `tnames` the type variables. -/
-partial def ppTy (names tnames : List String) : Ty → String
+partial def ppTy (G names tnames : List String) : Ty → String
   | .var X => tnames[X]?.getD s!"#{X}"
-  | .dict x c m gs τ => ppDict names tnames [] x c m gs τ
-  | .record fs => s!"\{ {ppFields names tnames fs} }"
+  | .dict x c m gs τ => ppDict G names tnames [] x c m gs τ
+  | .record fs => s!"\{ {ppFields G names tnames fs} }"
   | .refine x c φ =>
     match x, φ with
     | "_", .true => ppStrSort c
     | _, _ =>
-      let x' := freshName names x
-      s!"\{ {x'} : {ppStrSort c} | {ppFormula (x' :: names) φ} }"
+      let x' := freshName (names ++ G) x
+      s!"\{ {x'} : {ppStrSort c} | {ppFormula G (x' :: names) φ} }"
   | .ilam x q τ =>
-    let x' := freshName names x
-    let dom := if x' == "_" then ppIdxSort names q else s!"({x'} : {ppIdxSort names q})"
-    s!"{dom} => {ppTy (x' :: names) tnames τ}"
-  | .plam φ τ => s!"prf {ppFormula names φ} => {ppTy names tnames τ}"
+    let x' := freshName (names ++ G) x
+    let dom := if x' == "_" then ppIdxSort G names q else s!"({x'} : {ppIdxSort G names q})"
+    s!"{dom} => {ppTy G (x' :: names) tnames τ}"
+  | .plam φ τ => s!"prf {ppFormula G names φ} => {ppTy G names tnames τ}"
   | .tlam X κ τ =>
     let X' := freshName tnames X
-    s!"({X'} :: {ppKind names κ}) => {ppTy names (X' :: tnames) τ}"
-  | .tapp τ σ => s!"({ppApp names tnames τ} !{ppTyArg names tnames σ})"
-  | .iapp τ e => s!"({ppApp names tnames τ} {ppAtom names e})"
-  | .tlet X τ σ => s!"type {X} = {ppTy names tnames τ} {ppLet names tnames X σ}"
+    s!"({X'} :: {ppKind G names κ}) => {ppTy G names (X' :: tnames) τ}"
+  | .tapp τ σ => s!"({ppApp G names tnames τ} !{ppTyArg G names tnames σ})"
+  | .iapp τ e => s!"({ppApp G names tnames τ} {ppAtom G names e})"
+  | .tlet X τ σ => s!"type {X} = {ppTy G names tnames τ} {ppLet G names tnames X σ}"
 
 /-- A type in argument position: parenthesized unless it is atomic. -/
-partial def ppTyArg (names tnames : List String) : Ty → String
-  | .var X => ppTy names tnames (.var X)
-  | .record fs => ppTy names tnames (.record fs)
-  | .dict x c m gs τ => ppTy names tnames (.dict x c m gs τ)
-  | .refine x c φ => ppTy names tnames (.refine x c φ)
-  | .tapp τ σ => ppTy names tnames (.tapp τ σ)
-  | .iapp τ e => ppTy names tnames (.iapp τ e)
-  | τ => s!"({ppTy names tnames τ})"
+partial def ppTyArg (G names tnames : List String) : Ty → String
+  | .var X => ppTy G names tnames (.var X)
+  | .record fs => ppTy G names tnames (.record fs)
+  | .dict x c m gs τ => ppTy G names tnames (.dict x c m gs τ)
+  | .refine x c φ => ppTy G names tnames (.refine x c φ)
+  | .tapp τ σ => ppTy G names tnames (.tapp τ σ)
+  | .iapp τ e => ppTy G names tnames (.iapp τ e)
+  | τ => s!"({ppTy G names tnames τ})"
 
 /-- The head and arguments of an application, without the enclosing parentheses. -/
-partial def ppApp (names tnames : List String) : Ty → String
-  | .tapp τ σ => s!"{ppApp names tnames τ} !{ppTyArg names tnames σ}"
-  | .iapp τ e => s!"{ppApp names tnames τ} {ppAtom names e}"
-  | τ => ppTyArg names tnames τ
+partial def ppApp (G names tnames : List String) : Ty → String
+  | .tapp τ σ => s!"{ppApp G names tnames τ} !{ppTyArg G names tnames σ}"
+  | .iapp τ e => s!"{ppApp G names tnames τ} {ppAtom G names e}"
+  | τ => ppTyArg G names tnames τ
 
 /-- A dictionary, merging a chain of dictionaries of the same mode, all but the last without
 guards, into one dictionary with several keys. `keys` are the keys printed so far, outermost
@@ -142,57 +149,57 @@ first; `names` already contains them.
 A subset dictionary is printed with `in`, or with no guards at all if it has none. A total
 dictionary without guards, which the concrete syntax cannot express directly (no guards means a
 subset dictionary), is printed with the guard `true`, which has the same meaning. -/
-partial def ppDict (names tnames : List String) (keys : List String) (x : String) (c : StrSort)
+partial def ppDict (G names tnames : List String) (keys : List String) (x : String) (c : StrSort)
     (m : DictMode) (gs : List Formula) : Ty → String
   | τ =>
-    let x' := freshName names x
+    let x' := freshName (names ++ G) x
     let keys := keys ++ [s!"{x'} : {ppStrSort c}"]
     let names := x' :: names
     match gs, τ with
     | [], .dict y d m' hs body =>
-      if m' == m then ppDict names tnames keys y d m hs body
+      if m' == m then ppDict G names tnames keys y d m hs body
       else finish names keys gs τ
     | _, _ => finish names keys gs τ
 where
   finish (names keys : List String) (gs : List Formula) (τ : Ty) : String :=
-    let guards := ", ".intercalate (gs.map (ppFormula names))
+    let guards := ", ".intercalate (gs.map (ppFormula G names))
     let guards := match m, gs with
       | .subset, [] => ""
       | .subset, _ => " in " ++ guards
       | .total, [] => " true"
       | .total, _ => " " ++ guards
-    s!"\{ [{", ".intercalate keys}]{guards} : {ppTy names tnames τ} }"
+    s!"\{ [{", ".intercalate keys}]{guards} : {ppTy G names tnames τ} }"
 
-partial def ppFields (names tnames : List String) : List (String × Ty) → String
+partial def ppFields (G names tnames : List String) : List (String × Ty) → String
   | [] => ""
-  | [(l, τ)] => s!"{l} : {ppTy names tnames τ}"
-  | (l, τ) :: fs => s!"{l} : {ppTy names tnames τ}, {ppFields names tnames fs}"
+  | [(l, τ)] => s!"{l} : {ppTy G names tnames τ}"
+  | (l, τ) :: fs => s!"{l} : {ppTy G names tnames τ}, {ppFields G names tnames fs}"
 
 /-- The rest of a sequence of type definitions. -/
-partial def ppLet (names tnames : List String) (X : String) : Ty → String
+partial def ppLet (G names tnames : List String) (X : String) : Ty → String
   | .tlet Y τ σ =>
     let tnames := X :: tnames
-    s!"type {Y} = {ppTy names tnames τ} {ppLet names tnames Y σ}"
-  | σ => s!"in {ppTy names (X :: tnames) σ}"
+    s!"type {Y} = {ppTy G names tnames τ} {ppLet G names tnames Y σ}"
+  | σ => s!"in {ppTy G names (X :: tnames) σ}"
 
 end
 
 /-- Print a closed type. -/
-def ppClosedTy (τ : Ty) : String := ppTy [] [] τ
+def ppClosedTy (τ : Ty) : String := ppTy [] [] [] τ
 
 /-- Print a schema: its `predicates` block, if it declares predicates, then its body. -/
 def ppSchema (S : Schema) : String :=
-  let (names, decls) := S.preds.foldl (init := ([], "")) fun (names, acc) (P, Sg) =>
-    let P' := freshName names P
-    (P' :: names, acc ++ s!" {P'}{ppSig names Sg}")
-  if S.preds.isEmpty then ppTy [] [] S.body
-  else s!"predicates{decls} end {ppTy names [] S.body}"
+  let G := S.preds.map Prod.fst
+  let decls := (S.preds.zipIdx.map fun ((P, Sg), i) => s!" {P}{ppSig (G.take i) [] Sg}").foldl
+    (· ++ ·) ""
+  if S.preds.isEmpty then ppTy G [] [] S.body
+  else s!"predicates{decls} end {ppTy G [] [] S.body}"
 
 end SchemaTypes.Surface.Pretty
 
 namespace SchemaTypes.Surface
 
-instance : ToString Kind := ⟨Pretty.ppKind []⟩
+instance : ToString Kind := ⟨Pretty.ppKind [] []⟩
 instance : ToString Ty := ⟨Pretty.ppClosedTy⟩
 instance : ToString Schema := ⟨Pretty.ppSchema⟩
 

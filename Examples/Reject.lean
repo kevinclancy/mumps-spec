@@ -161,6 +161,16 @@ open SchemaTypes.Surface
   end
   in { d : { [x : str] A(x) : str } }
 
+-- A declaration cannot mention a predicate declared after it.
+/-- error: unbound index variable 'B' -/
+#guard_msgs in
+#check_schema
+  predicates
+    A(a : str | B(a))
+    B(b : str)
+  end
+  in { d : { [x : str] B(x) : str } }
+
 -- `str` is not a subsort of `str+`, since it admits the empty string.
 /-- error: in field d: in the dictionary over x: argument x of Code(x) has sort str, which is not a subsort of str+ -/
 #guard_msgs in
@@ -250,6 +260,27 @@ schema noDictionary :=
   predicates Code(c : str) end
   in { code : { c : str | Code(c) } }
 
+-- The check runs on the normal form, so it sees through type definitions. The message names the
+-- definition in which the dictionary was written.
+/--
+error: Code is not observable: the dictionary at ^codes(c), written in type Keyed, is a subset dictionary (written with `in`), so it need not have an entry for every tuple of Code
+-/
+#guard_msgs in
+schema keyedSubset :=
+  predicates Code(c : str) end
+  type Keyed = (P : pred (x : str)) => { [k : str] in P(k) : "*" }
+  in { codes : (Keyed Code) }
+
+-- The guard `P(t)` of `Tagged` is reported as `Tag`, the predicate passed for `P`.
+/--
+error: Tag is not observable: the dictionary at ^items(i,"tags",t), written in type Tagged, is guarded by Tag, but its location also depends on i, which Tag does not determine
+-/
+#guard_msgs in
+schema tagsInDefinition :=
+  predicates Tag(t : str) end
+  type Tagged = (P : pred (x : str)) => { tags : { [t : str] P(t) : "*" } }
+  in { items : { [i : str] : (Tagged Tag) } }
+
 -- Opting out.
 schema (unobservable) customersWithoutData' :=
   predicates CustId(c : str) end
@@ -260,5 +291,20 @@ schema (unobservable) customersWithoutData' :=
 #eval customersWithoutData'.observable
 
 end Observability
+
+/-! ## Normal forms
+
+The normalizer checks the argument of each index abstraction it applies, since the normal form no
+longer contains the abstraction (`argOk`). The kind checker rejects these types first; `st%` skips
+it. -/
+
+-- `"b"` is not of the sort `"a"`.
+/-- info: false -/
+#guard_msgs in
+#eval (Schema.mk [] (st% (((x : "a") => { v : str }) "b"))).normalize.isSome
+
+/-- info: true -/
+#guard_msgs in
+#eval (Schema.mk [] (st% (((x : "a") => { v : str }) "a"))).normalize.isSome
 
 end Examples.Reject

@@ -106,12 +106,14 @@ end Spec
 
 open Spec
 
-/-- The index of the predicate `P` in the context of `S` (the last predicate declared is `0`). -/
-def predIdxIn : List (String × PredSig) → String → Option Nat
+/-- The index of the predicate `P` in a predicate context (the first predicate declared is `0`). -/
+def predIdxIn : PCtx → String → Option Nat
   | [], _ => none
   | (Q, _) :: ps, P => if Q = P then some 0 else (predIdxIn ps P).map (· + 1)
 
-def _root_.SchemaTypes.Surface.Schema.predIdx (S : Schema) (P : String) : Option Nat := predIdxIn S.preds.reverse P
+/-- The index of the predicate `P` of `S`: `Atom.glob (S.predIdx P)` refers to it. -/
+def _root_.SchemaTypes.Surface.Schema.predIdx (S : Schema) (P : String) : Option Nat :=
+  predIdxIn S.preds P
 
 /-- The arity of the predicate `P` of `S`. -/
 def _root_.SchemaTypes.Surface.Schema.predArity (S : Schema) (P : String) : Option Nat :=
@@ -133,30 +135,29 @@ def Term.val (A : Locals) (glo : Instance) : Term → Option String
   | .arg x => A x
   | .glob g => (g.path A).bind glo
 
-/-- The truth of a condition, given the arguments `A`, the interpretation `η` of the predicates of
+/-- The truth of a condition, given the arguments `A`, the interpretation `ρ` of the predicates of
 `S`, and the database `glo`. -/
-def Cond.Holds (S : Schema) (A : Locals) (η : Env) (glo : Instance) : Cond → Prop
+def Cond.Holds (S : Schema) (A : Locals) (ρ : Interp) (glo : Instance) : Cond → Prop
   | .data g => ∃ p, g.path A = some p ∧ glo.Active p
-  | .pred P es => ∃ i R vs, S.predIdx P = some i ∧ η[i]? = some (.rel R) ∧
-      Expr.evalList A es = some vs ∧ R vs
+  | .pred P es => ∃ i vs, S.predIdx P = some i ∧ Expr.evalList A es = some vs ∧ ρ.get i vs
   | .eq t₁ t₂ => ∃ v, t₁.val A glo = some v ∧ t₂.val A glo = some v
-  | .not c => ¬ c.Holds S A η glo
+  | .not c => ¬ c.Holds S A ρ glo
 
 /-- The interpretation of the predicates after an effect. -/
-def Effect.apply (S : Schema) (A : Locals) (η : Env) : Effect → Env
+def Effect.apply (S : Schema) (A : Locals) (ρ : Interp) : Effect → Interp
   | .add P es =>
     match S.predIdx P, Expr.evalList A es with
-    | some i, some vs => η.addTuple i vs
-    | _, _ => η
+    | some i, some vs => ρ.addTuple i vs
+    | _, _ => ρ
   | .remove P es =>
     match S.predIdx P, Expr.evalList A es with
-    | some i, some vs => η.removeTuple i vs
-    | _, _ => η
-  | .preserves _ => η
+    | some i, some vs => ρ.removeTuple i vs
+    | _, _ => ρ
+  | .preserves _ => ρ
 
 /-- The interpretation of the predicates after the effects of a case. -/
-def Case.apply (c : Case) (S : Schema) (A : Locals) (η : Env) : Env :=
-  c.effects.foldl (Effect.apply S A) η
+def Case.apply (c : Case) (S : Schema) (A : Locals) (ρ : Interp) : Interp :=
+  c.effects.foldl (Effect.apply S A) ρ
 
 /-- The arguments have the sorts that `sorts` gives their parameters. -/
 def ArgsAdmitted (f : Func) (sorts : List (String × StrSort)) (args : List String) : Prop :=
@@ -165,12 +166,12 @@ def ArgsAdmitted (f : Func) (sorts : List (String × StrSort)) (args : List Stri
 /-- The function `f`, with the parameter sorts `sorts`, meets the case `c` of a specification
 relative to the schema `S`. -/
 def Case.Holds (c : Case) (S : Schema) (f : Func) (sorts : List (String × StrSort) := []) : Prop :=
-  ∀ (args : List String) (η : Env) (glo : Instance) (L : Locals),
-    args.length = f.params.length → ArgsAdmitted f sorts args → η.Sat S.ctx → S.Conforms η glo →
-    (∀ φ ∈ c.requires, φ.Holds S (f.argVals args) η glo) →
-    let η' := c.apply S (f.argVals args) η
-    ∃ s', f.call args glo L = .ok s' ∧ η'.Sat S.ctx ∧ S.Conforms η' s'.glo ∧
-      ∀ φ ∈ c.ensures, φ.Holds S (f.argVals args) η' s'.glo
+  ∀ (args : List String) (ρ : Interp) (glo : Instance) (L : Locals),
+    args.length = f.params.length → ArgsAdmitted f sorts args → ρ.Sat S.preds →
+    S.Conforms ρ glo → (∀ φ ∈ c.requires, φ.Holds S (f.argVals args) ρ glo) →
+    let ρ' := c.apply S (f.argVals args) ρ
+    ∃ s', f.call args glo L = .ok s' ∧ ρ'.Sat S.preds ∧ S.Conforms ρ' s'.glo ∧
+      ∀ φ ∈ c.ensures, φ.Holds S (f.argVals args) ρ' s'.glo
 
 end Spec
 

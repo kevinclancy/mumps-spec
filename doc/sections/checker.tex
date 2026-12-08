@@ -4,12 +4,15 @@
 The executable checker is in \code{Check.lean}. It is a separate definition from the judgments, not
 a decision procedure extracted from them. Its central function
 \[
-  \code{kindOf} : \mathrm{Ctx} \to \mathrm{KCtx} \to \mathrm{Ty} \to \code{Except String Kind}
+  \code{kindOf} : \mathrm{PCtx} \to \mathrm{Ctx} \to \mathrm{KCtx} \to \mathrm{Ty} \to
+  \code{Except String Kind}
 \]
 synthesizes the kind of a type, or fails with a message that explains why the type has none. Each
 of the other judgments has a checking function of type \code{Except String Unit}:
-\code{checkFormula}, \code{checkHyps}, \code{checkSort} and \code{checkKind}. Proof discharge is the
-function \code{discharge : Ctx → Kind → Except String Kind}.
+\code{checkFormula}, \code{checkHyps}, \code{checkSort}, \code{checkKind} and \code{checkPCtx}.
+Proof discharge is the function \code{discharge : PCtx → Ctx → Kind → Except String Kind}. Every
+function takes the predicate context $\Delta$ first, which it passes along unchanged; \code{discharge}
+uses it only to print the names of declared predicates in its messages.
 
 \subsection{Deciders for the side conditions}
 
@@ -159,14 +162,23 @@ and reported at the offending identifier.
 
 A schema is checked by
 \begin{lean}
+def checkDecls (Δ : PCtx) : PCtx → Except String Unit
+  | [] => pure ()
+  | (P, S) :: ds => do
+    within s!"in the declaration of {P}" (checkSort Δ [] (.pred S))
+    checkDecls (Δ ++ [(P, S)]) ds
+
+def checkPCtx (Δ : PCtx) : Except String Unit := checkDecls [] Δ
+
 def checkSchema (S : Schema) : Except String Kind := do
-  checkCtx S.ctx
-  let κ ← kindOf S.ctx [] S.body
-  ensure (κ.le .star) s!"the schema has kind {S.ctx.ppKind κ}, which is not a subkind of *"
+  checkPCtx S.preds
+  let κ ← kindOf S.preds [] [] S.body
+  ensure (κ.le .star) s!"the schema has kind {Ctx.ppKind [] S.preds κ}, which is not a \
+    subkind of *"
   pure κ
 \end{lean}
-and \code{isSchema S} is \code{true} when \code{checkSchema S} succeeds. \code{checkCtx} decides
-$\Omega \vdash$ by checking each entry against the entries after it. It adds
+and \code{isSchema S} is \code{true} when \code{checkSchema S} succeeds. \code{checkPCtx} decides
+$\vdash \Delta$ by checking each signature against the declarations before it. It adds
 ``\code{in the declaration of P}'' to the trail of a failure in the signature of \code{P}. The F\#
 kind checker does not check that the kind of a schema is a subkind of $\proper$. It accepts a type operator as a
 top-level type, which only its code generator rejects.

@@ -5,9 +5,11 @@ import SchemaTypes.Semantics.Instance
 /-!
 # Semantics of types
 
-`Ty.Mem η δ τ args I` says that the instance `I` belongs to the denotation of the type `τ`,
+`Ty.Mem ρ η δ τ args I` says that the instance `I` belongs to the denotation of the type `τ`,
 applied to the arguments `args`, where
 
+* `ρ : Interp` interprets the declared predicates (`Atom.glob`): a relation on strings for each,
+  in declaration order. It is fixed for a whole schema.
 * `η : Env` gives a value to each index variable: a string, or a relation on strings for a
   predicate variable. It is a list aligned with the `var` entries of the sort context, innermost
   first. Hypotheses occupy no entry, just as they occupy no de Bruijn index.
@@ -25,10 +27,13 @@ Proper types denote sets of instances. The clauses follow `doc/sections/mumps.te
 dictionary satisfy its guards. A *total* dictionary must also cover every string that satisfies
 its guards: each has a value of the value type, which may be the empty instance. A *subset*
 dictionary covers only the keys present. There are no unions, so membership involves no
-existential choice of predicates: every predicate is interpreted by `η`.
+existential choice of predicates: every declared predicate is interpreted by `ρ`.
 
-A schema denotes, for each interpretation `η` of its predicates, the set of instances that belong
-to its body: `S.Conforms η I`. The predicates are parameters, interpreted from outside.
+A schema denotes, for each interpretation `ρ` of its predicates, the set of instances that belong
+to its body: `S.Conforms ρ I`. The predicates are parameters, interpreted from outside, and
+`ρ.Sat S.preds` says that `ρ` respects their signatures: every tuple of a declared predicate has
+the sorts of its formals and satisfies its requirements. A predicate *variable* is read more weakly
+(`IdxSort.Sem`): its sorts are a domain, outside which it is unconstrained.
 
 `Ty.Mem` is an inductive relation. The `simp` lemmas `Ty.Mem.var_iff`, `Ty.Mem.dict_nil`, … unfold
 it one type former at a time, so `simp` turns the membership of an instance in a concrete schema
@@ -47,6 +52,13 @@ inductive Val where
 /-- Index environments, innermost variable first. -/
 abbrev Env := List Val
 
+/-- Interpretations of the declared predicates, in declaration order. -/
+abbrev Interp := List (List String → Prop)
+
+/-- The relation of the declared predicate `i`. An undeclared predicate is empty; a well-kinded
+schema mentions none. -/
+def Interp.get (ρ : Interp) (i : Nat) : List String → Prop := ρ.getD i fun _ => False
+
 /-- The strings of a string sort. -/
 def StrSort.Admits : StrSort → String → Prop
   | .str, _ => True
@@ -58,44 +70,62 @@ def StrSort.Admits : StrSort → String → Prop
 @[simp] theorem StrSort.admits_lit (t s : String) : (StrSort.lit t).Admits s ↔ s = t := Iff.rfl
 
 /-- The value of an atom. -/
-def Atom.val (η : Env) : Atom → Option Val
+def Atom.val (ρ : Interp) (η : Env) : Atom → Option Val
   | .var i => η[i]?
+  | .glob i => some (.rel (ρ.get i))
   | .lit s => some (.str s)
 
 /-- The strings denoted by a list of atoms, if they all denote strings. -/
-def Atom.strs (η : Env) : List Atom → Option (List String)
+def Atom.strs (ρ : Interp) (η : Env) : List Atom → Option (List String)
   | [] => some []
   | e :: es =>
-    match e.val η, Atom.strs η es with
+    match e.val ρ η, Atom.strs ρ η es with
     | some (.str s), some ss => some (s :: ss)
     | _, _ => none
 
-/-- `η ⊨ P(e₁, …, eₙ)`. -/
-def PredApp.Holds (η : Env) (α : PredApp) : Prop :=
-  match α.head.val η, Atom.strs η α.args with
+/-- `ρ; η ⊨ P(e₁, …, eₙ)`. -/
+def PredApp.Holds (ρ : Interp) (η : Env) (α : PredApp) : Prop :=
+  match α.head.val ρ η, Atom.strs ρ η α.args with
   | some (.rel R), some ts => R ts
   | _, _ => False
 
-/-- `η ⊨ φ`. -/
-def Formula.Holds (η : Env) : Formula → Prop
+/-- `ρ; η ⊨ φ`. -/
+def Formula.Holds (ρ : Interp) (η : Env) : Formula → Prop
   | .true => True
-  | .app α => α.Holds η
+  | .app α => α.Holds ρ η
 
-/-- `v ∈ ⟦q⟧η`. A relation belongs to a predicate sort when each tuple in it has the sorts of the
-formals and satisfies the requirements of the signature. -/
-def IdxSort.Sem (η : Env) : IdxSort → Val → Prop
+/-- `v ∈ ⟦q⟧_{ρ,η}`. The sorts of the formals of a predicate sort are its *domain*: the strings it
+may be applied to. A relation belongs to the sort when each tuple of it in the domain satisfies the
+requirements of the signature. Tuples outside the domain are unconstrained, because no well-kinded
+application reaches them. This is the reading under which rule `Q-Pred` (contravariant in the
+string sorts) is sound: a predicate on `str` may be passed where one on `"a"` is expected.
+
+The declared predicates of a schema are read more strongly (`Interp.Sat`): every tuple of their
+relation lies in the domain. -/
+def IdxSort.Sem (ρ : Interp) (η : Env) : IdxSort → Val → Prop
   | .str c, .str s => c.Admits s
-  | .pred S, .rel R => ∀ ts, R ts →
-      Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts ∧
-      ∀ r ∈ S.reqs, r.Holds (ts.map .str ++ η)
+  | .pred S, .rel R => ∀ ts, Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts → R ts →
+      ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str ++ η)
   | _, _ => False
 
-/-- `η ⊨ Ω`: each variable's value lies in its sort, and each hypothesis holds. -/
-def Env.Sat : Env → Ctx → Prop
+/-- `ρ; η ⊨ Ω`: each variable's value lies in its sort, and each hypothesis holds. -/
+def Env.Sat (ρ : Interp) : Env → Ctx → Prop
   | [], [] => True
-  | η, .hyp φ :: Ω => Env.Sat η Ω ∧ φ.Holds η
-  | v :: η, .var _ q :: Ω => Env.Sat η Ω ∧ q.Sem η v
+  | η, .hyp φ :: Ω => Env.Sat ρ η Ω ∧ φ.Holds ρ η
+  | v :: η, .var _ q :: Ω => Env.Sat ρ η Ω ∧ q.Sem ρ η v
   | _, _ => False
+
+/-- The relation `R` respects the signature `S`: each tuple of `R` has the sorts of the formals and
+satisfies the requirements. -/
+def PredSig.Respects (ρ : Interp) (S : PredSig) (R : List String → Prop) : Prop :=
+  ∀ ts, R ts → Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts ∧
+    ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str)
+
+/-- `ρ ⊨ Δ`: `ρ` interprets each declared predicate by a relation that respects its signature.
+A signature mentions only the predicates declared before it, so their interpretations are read
+from `ρ` itself. -/
+def Interp.Sat (ρ : Interp) (Δ : PCtx) : Prop :=
+  Forall₂ (fun R d => d.2.Respects ρ R) ρ Δ
 
 /-! ## Types -/
 
@@ -119,11 +149,11 @@ def DictMode.Covers : DictMode → Instance → String → Prop
 @[simp] theorem DictMode.covers_subset {I t} :
     DictMode.subset.Covers I t ↔ (I.sub t).Nonempty := Iff.rfl
 
-/-- `I ∈ ⟦τ⟧_{η,δ}(args)`. See the module documentation. -/
-inductive Ty.Mem : Env → List Closure → Ty → List Arg → Instance → Prop
+/-- `I ∈ ⟦τ⟧_{ρ,η,δ}(args)`. See the module documentation. -/
+inductive Ty.Mem (ρ : Interp) : Env → List Closure → Ty → List Arg → Instance → Prop
   /-- A type variable denotes its definition. -/
   | var {η δ X τ η' δ' args I} :
-      δ[X]? = some (.mk τ η' δ') → Ty.Mem η' δ' τ args I → Ty.Mem η δ (.var X) args I
+      δ[X]? = some (.mk τ η' δ') → Ty.Mem ρ η' δ' τ args I → Ty.Mem ρ η δ (.var X) args I
   /-- A dictionary: no value at the root; every key is a nonempty string (MUMPS has no empty
   subscripts) that satisfies the guards; and every string that satisfies the guards and that the
   dictionary must cover maps to a member of the value type.
@@ -131,128 +161,128 @@ inductive Ty.Mem : Env → List Closure → Ty → List Arg → Instance → Pro
   every key present. -/
   | dict {η δ x c m gs τ I} :
       I [] = none →
-      (∀ t, (I.sub t).Nonempty → t ≠ "" ∧ c.Admits t ∧ ∀ φ ∈ gs, φ.Holds (.str t :: η)) →
-      (∀ t, c.Admits t → (∀ φ ∈ gs, φ.Holds (.str t :: η)) → m.Covers I t →
-        Ty.Mem (.str t :: η) δ τ [] (I.sub t)) →
-      Ty.Mem η δ (.dict x c m gs τ) [] I
+      (∀ t, (I.sub t).Nonempty → t ≠ "" ∧ c.Admits t ∧ ∀ φ ∈ gs, φ.Holds ρ (.str t :: η)) →
+      (∀ t, c.Admits t → (∀ φ ∈ gs, φ.Holds ρ (.str t :: η)) → m.Covers I t →
+        Ty.Mem ρ (.str t :: η) δ τ [] (I.sub t)) →
+      Ty.Mem ρ η δ (.dict x c m gs τ) [] I
   /-- A record: no value at the root; every key is a label; and each field is a member of its
   type. -/
   | record {η δ fs I} :
       I [] = none →
       (∀ t, (I.sub t).Nonempty → t ∈ fs.map Prod.fst) →
-      (∀ f ∈ fs, Ty.Mem η δ f.2 [] (I.sub f.1)) →
-      Ty.Mem η δ (.record fs) [] I
+      (∀ f ∈ fs, Ty.Mem ρ η δ f.2 [] (I.sub f.1)) →
+      Ty.Mem ρ η δ (.record fs) [] I
   /-- A refinement: one string of the sort, satisfying the formula, stored at the root. -/
   | refine {η δ x c φ s} :
-      c.Admits s → φ.Holds (.str s :: η) → Ty.Mem η δ (.refine x c φ) [] (Instance.leaf s)
+      c.Admits s → φ.Holds ρ (.str s :: η) → Ty.Mem ρ η δ (.refine x c φ) [] (Instance.leaf s)
   | ilam {η δ x q τ v args I} :
-      q.Sem η v → Ty.Mem (v :: η) δ τ args I → Ty.Mem η δ (.ilam x q τ) (.idx v :: args) I
+      q.Sem ρ η v → Ty.Mem ρ (v :: η) δ τ args I → Ty.Mem ρ η δ (.ilam x q τ) (.idx v :: args) I
   /-- Proofs are irrelevant, so a proof abstraction is transparent. -/
-  | plam {η δ φ τ args I} : Ty.Mem η δ τ args I → Ty.Mem η δ (.plam φ τ) args I
+  | plam {η δ φ τ args I} : Ty.Mem ρ η δ τ args I → Ty.Mem ρ η δ (.plam φ τ) args I
   | tlam {η δ X κ τ c args I} :
-      Ty.Mem η (c :: δ) τ args I → Ty.Mem η δ (.tlam X κ τ) (.ty c :: args) I
+      Ty.Mem ρ η (c :: δ) τ args I → Ty.Mem ρ η δ (.tlam X κ τ) (.ty c :: args) I
   | tapp {η δ τ σ args I} :
-      Ty.Mem η δ τ (.ty (.mk σ η δ) :: args) I → Ty.Mem η δ (.tapp τ σ) args I
+      Ty.Mem ρ η δ τ (.ty (.mk σ η δ) :: args) I → Ty.Mem ρ η δ (.tapp τ σ) args I
   | iapp {η δ τ e v args I} :
-      e.val η = some v → Ty.Mem η δ τ (.idx v :: args) I → Ty.Mem η δ (.iapp τ e) args I
+      e.val ρ η = some v → Ty.Mem ρ η δ τ (.idx v :: args) I → Ty.Mem ρ η δ (.iapp τ e) args I
   | tlet {η δ X τ σ args I} :
-      Ty.Mem η (.mk τ η δ :: δ) σ args I → Ty.Mem η δ (.tlet X τ σ) args I
+      Ty.Mem ρ η (.mk τ η δ :: δ) σ args I → Ty.Mem ρ η δ (.tlet X τ σ) args I
 
 /-- Membership in the denotation of a closure. -/
-def Closure.Mem (c : Closure) (args : List Arg) (I : Instance) : Prop :=
+def Closure.Mem (c : Closure) (ρ : Interp) (args : List Arg) (I : Instance) : Prop :=
   match c with
-  | .mk τ η δ => Ty.Mem η δ τ args I
+  | .mk τ η δ => Ty.Mem ρ η δ τ args I
 
-@[simp] theorem Closure.mem_mk {τ η δ args I} :
-    Closure.Mem (.mk τ η δ) args I ↔ Ty.Mem η δ τ args I := Iff.rfl
+@[simp] theorem Closure.mem_mk {ρ τ η δ args I} :
+    Closure.Mem (.mk τ η δ) ρ args I ↔ Ty.Mem ρ η δ τ args I := Iff.rfl
 
 /-! ## Unfolding lemmas -/
 
 namespace Ty.Mem
 
-variable {η : Env} {δ : List Closure} {args : List Arg} {I : Instance}
+variable {ρ : Interp} {η : Env} {δ : List Closure} {args : List Arg} {I : Instance}
 
 @[simp] theorem var_iff {X : Nat} :
-    Ty.Mem η δ (.var X) args I ↔ ∃ c, δ[X]? = some c ∧ c.Mem args I := by
+    Ty.Mem ρ η δ (.var X) args I ↔ ∃ c, δ[X]? = some c ∧ c.Mem ρ args I := by
   constructor
   · intro h; cases h with | var h₁ h₂ => exact ⟨_, h₁, h₂⟩
   · rintro ⟨⟨τ, η', δ'⟩, h₁, h₂⟩; exact .var h₁ h₂
 
 @[simp] theorem dict_nil {x c m gs τ} :
-    Ty.Mem η δ (.dict x c m gs τ) [] I ↔
+    Ty.Mem ρ η δ (.dict x c m gs τ) [] I ↔
       I [] = none ∧
-      (∀ t, (I.sub t).Nonempty → t ≠ "" ∧ c.Admits t ∧ ∀ φ ∈ gs, φ.Holds (.str t :: η)) ∧
-      (∀ t, c.Admits t → (∀ φ ∈ gs, φ.Holds (.str t :: η)) → m.Covers I t →
-        Ty.Mem (.str t :: η) δ τ [] (I.sub t)) := by
+      (∀ t, (I.sub t).Nonempty → t ≠ "" ∧ c.Admits t ∧ ∀ φ ∈ gs, φ.Holds ρ (.str t :: η)) ∧
+      (∀ t, c.Admits t → (∀ φ ∈ gs, φ.Holds ρ (.str t :: η)) → m.Covers I t →
+        Ty.Mem ρ (.str t :: η) δ τ [] (I.sub t)) := by
   constructor
   · intro h; cases h with | dict h₁ h₂ h₃ => exact ⟨h₁, h₂, h₃⟩
   · rintro ⟨h₁, h₂, h₃⟩; exact .dict h₁ h₂ h₃
 
-@[simp] theorem dict_cons {x c m gs τ a} : Ty.Mem η δ (.dict x c m gs τ) (a :: args) I ↔ False :=
+@[simp] theorem dict_cons {x c m gs τ a} : Ty.Mem ρ η δ (.dict x c m gs τ) (a :: args) I ↔ False :=
   ⟨nofun, False.elim⟩
 
 @[simp] theorem record_nil {fs} :
-    Ty.Mem η δ (.record fs) [] I ↔
+    Ty.Mem ρ η δ (.record fs) [] I ↔
       I [] = none ∧ (∀ t, (I.sub t).Nonempty → t ∈ fs.map Prod.fst) ∧
-      ∀ f ∈ fs, Ty.Mem η δ f.2 [] (I.sub f.1) := by
+      ∀ f ∈ fs, Ty.Mem ρ η δ f.2 [] (I.sub f.1) := by
   constructor
   · intro h; cases h with | record h₁ h₂ h₃ => exact ⟨h₁, h₂, h₃⟩
   · rintro ⟨h₁, h₂, h₃⟩; exact .record h₁ h₂ h₃
 
-@[simp] theorem record_cons {fs a} : Ty.Mem η δ (.record fs) (a :: args) I ↔ False :=
+@[simp] theorem record_cons {fs a} : Ty.Mem ρ η δ (.record fs) (a :: args) I ↔ False :=
   ⟨nofun, False.elim⟩
 
 @[simp] theorem refine_nil {x c φ} :
-    Ty.Mem η δ (.refine x c φ) [] I ↔
-      ∃ s, I = Instance.leaf s ∧ c.Admits s ∧ φ.Holds (.str s :: η) := by
+    Ty.Mem ρ η δ (.refine x c φ) [] I ↔
+      ∃ s, I = Instance.leaf s ∧ c.Admits s ∧ φ.Holds ρ (.str s :: η) := by
   constructor
   · intro h; cases h with | refine h₁ h₂ => exact ⟨_, rfl, h₁, h₂⟩
   · rintro ⟨s, rfl, h₁, h₂⟩; exact .refine h₁ h₂
 
-@[simp] theorem refine_cons {x c φ a} : Ty.Mem η δ (.refine x c φ) (a :: args) I ↔ False :=
+@[simp] theorem refine_cons {x c φ a} : Ty.Mem ρ η δ (.refine x c φ) (a :: args) I ↔ False :=
   ⟨nofun, False.elim⟩
 
 @[simp] theorem ilam_idx {x q τ v} :
-    Ty.Mem η δ (.ilam x q τ) (.idx v :: args) I ↔ q.Sem η v ∧ Ty.Mem (v :: η) δ τ args I := by
+    Ty.Mem ρ η δ (.ilam x q τ) (.idx v :: args) I ↔ q.Sem ρ η v ∧ Ty.Mem ρ (v :: η) δ τ args I := by
   constructor
   · intro h; cases h with | ilam h₁ h₂ => exact ⟨h₁, h₂⟩
   · rintro ⟨h₁, h₂⟩; exact .ilam h₁ h₂
 
-@[simp] theorem ilam_nil {x q τ} : Ty.Mem η δ (.ilam x q τ) [] I ↔ False := ⟨nofun, False.elim⟩
+@[simp] theorem ilam_nil {x q τ} : Ty.Mem ρ η δ (.ilam x q τ) [] I ↔ False := ⟨nofun, False.elim⟩
 
-@[simp] theorem ilam_ty {x q τ c} : Ty.Mem η δ (.ilam x q τ) (.ty c :: args) I ↔ False :=
+@[simp] theorem ilam_ty {x q τ c} : Ty.Mem ρ η δ (.ilam x q τ) (.ty c :: args) I ↔ False :=
   ⟨nofun, False.elim⟩
 
-@[simp] theorem plam_iff {φ τ} : Ty.Mem η δ (.plam φ τ) args I ↔ Ty.Mem η δ τ args I := by
+@[simp] theorem plam_iff {φ τ} : Ty.Mem ρ η δ (.plam φ τ) args I ↔ Ty.Mem ρ η δ τ args I := by
   constructor
   · intro h; cases h with | plam h => exact h
   · exact .plam
 
 @[simp] theorem tlam_ty {X κ τ c} :
-    Ty.Mem η δ (.tlam X κ τ) (.ty c :: args) I ↔ Ty.Mem η (c :: δ) τ args I := by
+    Ty.Mem ρ η δ (.tlam X κ τ) (.ty c :: args) I ↔ Ty.Mem ρ η (c :: δ) τ args I := by
   constructor
   · intro h; cases h with | tlam h => exact h
   · exact .tlam
 
-@[simp] theorem tlam_nil {X κ τ} : Ty.Mem η δ (.tlam X κ τ) [] I ↔ False := ⟨nofun, False.elim⟩
+@[simp] theorem tlam_nil {X κ τ} : Ty.Mem ρ η δ (.tlam X κ τ) [] I ↔ False := ⟨nofun, False.elim⟩
 
-@[simp] theorem tlam_idx {X κ τ v} : Ty.Mem η δ (.tlam X κ τ) (.idx v :: args) I ↔ False :=
+@[simp] theorem tlam_idx {X κ τ v} : Ty.Mem ρ η δ (.tlam X κ τ) (.idx v :: args) I ↔ False :=
   ⟨nofun, False.elim⟩
 
 @[simp] theorem tapp_iff {τ σ} :
-    Ty.Mem η δ (.tapp τ σ) args I ↔ Ty.Mem η δ τ (.ty (.mk σ η δ) :: args) I := by
+    Ty.Mem ρ η δ (.tapp τ σ) args I ↔ Ty.Mem ρ η δ τ (.ty (.mk σ η δ) :: args) I := by
   constructor
   · intro h; cases h with | tapp h => exact h
   · exact .tapp
 
 @[simp] theorem iapp_iff {τ e} :
-    Ty.Mem η δ (.iapp τ e) args I ↔ ∃ v, e.val η = some v ∧ Ty.Mem η δ τ (.idx v :: args) I := by
+    Ty.Mem ρ η δ (.iapp τ e) args I ↔ ∃ v, e.val ρ η = some v ∧ Ty.Mem ρ η δ τ (.idx v :: args) I := by
   constructor
   · intro h; cases h with | iapp h₁ h₂ => exact ⟨_, h₁, h₂⟩
   · rintro ⟨v, h₁, h₂⟩; exact .iapp h₁ h₂
 
 @[simp] theorem tlet_iff {X τ σ} :
-    Ty.Mem η δ (.tlet X τ σ) args I ↔ Ty.Mem η (.mk τ η δ :: δ) σ args I := by
+    Ty.Mem ρ η δ (.tlet X τ σ) args I ↔ Ty.Mem ρ η (.mk τ η δ :: δ) σ args I := by
   constructor
   · intro h; cases h with | tlet h => exact h
   · exact .tlet
@@ -261,62 +291,68 @@ end Ty.Mem
 
 /-! ## Schemas -/
 
-/-- `I` conforms to the schema `S` when the predicates of `S` are interpreted by `η`. -/
-def Schema.Conforms (S : Schema) (η : Env) (I : Instance) : Prop := Ty.Mem η [] S.body [] I
+/-- `I` conforms to the schema `S` when the predicates of `S` are interpreted by `ρ`. -/
+def Schema.Conforms (S : Schema) (ρ : Interp) (I : Instance) : Prop := Ty.Mem ρ [] [] S.body [] I
 
 /-! ## Evaluation lemmas -/
 
-@[simp] theorem Atom.val_var (η : Env) (i : Nat) : (Atom.var i).val η = η[i]? := rfl
-@[simp] theorem Atom.val_lit (η : Env) (s : String) : (Atom.lit s).val η = some (.str s) := rfl
+@[simp] theorem Atom.val_var (ρ : Interp) (η : Env) (i : Nat) : (Atom.var i).val ρ η = η[i]? := rfl
+@[simp] theorem Atom.val_glob (ρ : Interp) (η : Env) (i : Nat) :
+    (Atom.glob i).val ρ η = some (.rel (ρ.get i)) := rfl
+@[simp] theorem Atom.val_lit (ρ : Interp) (η : Env) (s : String) : (Atom.lit s).val ρ η = some (.str s) := rfl
 
-@[simp] theorem Atom.strs_nil (η : Env) : Atom.strs η [] = some [] := rfl
-@[simp] theorem Atom.strs_cons (η : Env) (e : Atom) (es : List Atom) :
-    Atom.strs η (e :: es) =
-      match e.val η, Atom.strs η es with
+@[simp] theorem Atom.strs_nil (ρ : Interp) (η : Env) : Atom.strs ρ η [] = some [] := rfl
+@[simp] theorem Atom.strs_cons (ρ : Interp) (η : Env) (e : Atom) (es : List Atom) :
+    Atom.strs ρ η (e :: es) =
+      match e.val ρ η, Atom.strs ρ η es with
       | some (.str s), some ss => some (s :: ss)
       | _, _ => none := rfl
 
-@[simp] theorem Formula.holds_true (η : Env) : Formula.true.Holds η := trivial
-@[simp] theorem Formula.holds_app (η : Env) (α : PredApp) :
-    (Formula.app α).Holds η ↔ α.Holds η := Iff.rfl
+@[simp] theorem Formula.holds_true (ρ : Interp) (η : Env) : Formula.true.Holds ρ η := trivial
+@[simp] theorem Formula.holds_app (ρ : Interp) (η : Env) (α : PredApp) :
+    (Formula.app α).Holds ρ η ↔ α.Holds ρ η := Iff.rfl
 
-@[simp] theorem PredApp.holds_mk (η : Env) (h : Atom) (args : List Atom) :
-    PredApp.Holds η ⟨h, args⟩ ↔
-      match h.val η, Atom.strs η args with
+@[simp] theorem PredApp.holds_mk (ρ : Interp) (η : Env) (h : Atom) (args : List Atom) :
+    PredApp.Holds ρ η ⟨h, args⟩ ↔
+      match h.val ρ η, Atom.strs ρ η args with
       | some (.rel R), some ts => R ts
       | _, _ => False := Iff.rfl
 
-@[simp] theorem IdxSort.sem_str {η : Env} {c : StrSort} {v : Val} :
-    (IdxSort.str c).Sem η v ↔ ∃ s, v = .str s ∧ c.Admits s := by
+@[simp] theorem IdxSort.sem_str {ρ : Interp} {η : Env} {c : StrSort} {v : Val} :
+    (IdxSort.str c).Sem ρ η v ↔ ∃ s, v = .str s ∧ c.Admits s := by
   cases v <;> simp [IdxSort.Sem]
 
-@[simp] theorem IdxSort.sem_pred {η : Env} {S : PredSig} {v : Val} :
-    (IdxSort.pred S).Sem η v ↔ ∃ R, v = .rel R ∧ ∀ ts, R ts →
-      Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts ∧
-      ∀ r ∈ S.reqs, r.Holds (ts.map .str ++ η) := by
+@[simp] theorem IdxSort.sem_pred {ρ : Interp} {η : Env} {S : PredSig} {v : Val} :
+    (IdxSort.pred S).Sem ρ η v ↔ ∃ R, v = .rel R ∧ ∀ ts,
+      Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts → R ts →
+      ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str ++ η) := by
   cases v <;> simp [IdxSort.Sem]
 
-@[simp] theorem Env.sat_nil {η : Env} : Env.Sat η [] ↔ η = [] := by
+@[simp] theorem Env.sat_nil {ρ : Interp} {η : Env} : Env.Sat ρ η [] ↔ η = [] := by
   cases η <;> simp [Env.Sat]
 
-@[simp] theorem Env.sat_var {η : Env} {x : String} {q : IdxSort} {Ω : Ctx} :
-    Env.Sat η (.var x q :: Ω) ↔ ∃ v η', η = v :: η' ∧ Env.Sat η' Ω ∧ q.Sem η' v := by
+@[simp] theorem Env.sat_var {ρ : Interp} {η : Env} {x : String} {q : IdxSort} {Ω : Ctx} :
+    Env.Sat ρ η (.var x q :: Ω) ↔ ∃ v η', η = v :: η' ∧ Env.Sat ρ η' Ω ∧ q.Sem ρ η' v := by
   cases η with
   | nil => simp [Env.Sat]
   | cons v η =>
     simp only [Env.Sat, List.cons.injEq]
     exact ⟨fun h => ⟨v, η, ⟨rfl, rfl⟩, h⟩, fun ⟨_, _, ⟨h₁, h₂⟩, h⟩ => h₁ ▸ h₂ ▸ h⟩
 
-@[simp high] theorem Env.sat_cons_var {v : Val} {η : Env} {x : String} {q : IdxSort} {Ω : Ctx} :
-    Env.Sat (v :: η) (.var x q :: Ω) ↔ Env.Sat η Ω ∧ q.Sem η v := Iff.rfl
+@[simp high] theorem Env.sat_cons_var {v : Val} {ρ : Interp} {η : Env} {x : String} {q : IdxSort} {Ω : Ctx} :
+    Env.Sat ρ (v :: η) (.var x q :: Ω) ↔ Env.Sat ρ η Ω ∧ q.Sem ρ η v := Iff.rfl
 
-@[simp high] theorem IdxSort.sem_pred_rel {η : Env} {S : PredSig} {R : List String → Prop} :
-    (IdxSort.pred S).Sem η (.rel R) ↔ ∀ ts, R ts →
-      Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts ∧
-      ∀ r ∈ S.reqs, r.Holds (ts.map .str ++ η) := Iff.rfl
+@[simp high] theorem IdxSort.sem_pred_rel {ρ : Interp} {η : Env} {S : PredSig} {R : List String → Prop} :
+    (IdxSort.pred S).Sem ρ η (.rel R) ↔ ∀ ts,
+      Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts → R ts →
+      ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str ++ η) := Iff.rfl
 
-@[simp] theorem Env.sat_hyp {η : Env} {φ : Formula} {Ω : Ctx} :
-    Env.Sat η (.hyp φ :: Ω) ↔ Env.Sat η Ω ∧ φ.Holds η := by
+@[simp] theorem PredSig.respects_iff {ρ : Interp} {S : PredSig} {R : List String → Prop} :
+    S.Respects ρ R ↔ ∀ ts, R ts → Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts ∧
+      ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str) := Iff.rfl
+
+@[simp] theorem Env.sat_hyp {ρ : Interp} {η : Env} {φ : Formula} {Ω : Ctx} :
+    Env.Sat ρ η (.hyp φ :: Ω) ↔ Env.Sat ρ η Ω ∧ φ.Holds ρ η := by
   cases η <;> simp [Env.Sat]
 
 @[simp] theorem Forall₂.nil_iff {R : α → β → Prop} : Forall₂ R [] [] ↔ True :=
@@ -332,19 +368,49 @@ def Schema.Conforms (S : Schema) (η : Env) (I : Instance) : Prop := Ty.Mem η [
 @[simp] theorem Forall₂.cons_nil_iff {R : α → β → Prop} {a : α} {as : List α} :
     Forall₂ R (a :: as) [] ↔ False := ⟨nofun, False.elim⟩
 
-/-- Add the tuple `ts` to the relation of the index variable `i`. Used to state how a command
-changes the interpretation of a predicate. -/
-def Env.addTuple : Env → Nat → List String → Env
-  | [], _, _ => []
-  | .rel R :: η, 0, ts => .rel (fun us => R us ∨ us = ts) :: η
-  | .str s :: η, 0, _ => .str s :: η
-  | v :: η, i + 1, ts => v :: Env.addTuple η i ts
+@[simp] theorem Interp.get_cons_zero {R : List String → Prop} {ρ : Interp} :
+    Interp.get (R :: ρ) 0 = R := rfl
+@[simp] theorem Interp.get_cons_succ {R : List String → Prop} {ρ : Interp} {i : Nat} :
+    Interp.get (R :: ρ) (i + 1) = ρ.get i := rfl
 
-/-- Remove the tuple `ts` from the relation of the index variable `i`. -/
-def Env.removeTuple : Env → Nat → List String → Env
+theorem Forall₂.right_cons_iff {R : α → β → Prop} {l : List α} {b : β} {bs : List β} :
+    Forall₂ R l (b :: bs) ↔ ∃ a as, l = a :: as ∧ R a b ∧ Forall₂ R as bs := by
+  constructor
+  · intro h; cases h with | cons h₁ h₂ => exact ⟨_, _, rfl, h₁, h₂⟩
+  · rintro ⟨a, as, rfl, h₁, h₂⟩; exact .cons h₁ h₂
+
+theorem Forall₂.right_nil_iff {R : α → β → Prop} {l : List α} :
+    Forall₂ R l [] ↔ l = [] := by
+  constructor
+  · intro h; cases h; rfl
+  · rintro rfl; exact .nil
+
+/-- The signature of a declared predicate holds of its interpretation. -/
+theorem Interp.Sat.get {ρ : Interp} {Δ : PCtx} (h : ρ.Sat Δ) {i : Nat} {P : String}
+    {S : PredSig} (hi : Δ[i]? = some (P, S)) :
+    ρ.length = Δ.length ∧ S.Respects ρ (ρ.get i) := by
+  refine ⟨h.length_eq, ?_⟩
+  suffices ∀ (l : Interp) (Δ : PCtx) (i : Nat), Forall₂ (fun R d => d.2.Respects ρ R) l Δ →
+      Δ[i]? = some (P, S) → S.Respects ρ (l.get i) from this ρ Δ i h hi
+  intro l Δ i h hi
+  induction h generalizing i with
+  | nil => simp at hi
+  | cons h₁ _ ih =>
+    cases i with
+    | zero => simp at hi; subst hi; exact h₁
+    | succ i => exact ih i (by simpa using hi)
+
+/-- Add the tuple `ts` to the relation of the declared predicate `i`. Used to state how a command
+changes the interpretation of a predicate. -/
+def Interp.addTuple : Interp → Nat → List String → Interp
   | [], _, _ => []
-  | .rel R :: η, 0, ts => .rel (fun us => R us ∧ us ≠ ts) :: η
-  | .str s :: η, 0, _ => .str s :: η
-  | v :: η, i + 1, ts => v :: Env.removeTuple η i ts
+  | R :: ρ, 0, ts => (fun us => R us ∨ us = ts) :: ρ
+  | R :: ρ, i + 1, ts => R :: Interp.addTuple ρ i ts
+
+/-- Remove the tuple `ts` from the relation of the declared predicate `i`. -/
+def Interp.removeTuple : Interp → Nat → List String → Interp
+  | [], _, _ => []
+  | R :: ρ, 0, ts => (fun us => R us ∧ us ≠ ts) :: ρ
+  | R :: ρ, i + 1, ts => R :: Interp.removeTuple ρ i ts
 
 end SchemaTypes.Surface

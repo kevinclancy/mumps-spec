@@ -2,11 +2,11 @@
 \label{sec:mumps}
 
 \begin{proposalbox}
-\textbf{A first prototype.} Instances, the semantics of types and schemas, a verified check that
-every predicate can be read off the database, a small fragment of MUMPS, and specifications of
-functions are implemented, and one function is proven to meet a specification with two cases
-(\code{Examples/AddCard.lean}). The code is in the files \code{Instance}, \code{Types} and
-\code{Observable} of \code{Semantics/}, and \code{Basic}, \code{Spec}, \code{Print}, \code{Parse}
+\textbf{A first prototype.} Instances, the semantics of types and schemas, verified normal forms
+of schemas, a verified check that every predicate can be read off the database, a small fragment of
+MUMPS, and specifications of functions are implemented, and one function is proven to meet a
+specification with two cases (\code{Examples/AddCard.lean}). The code is in the files
+\code{Instance}, \code{Types}, \code{Normal} and \code{Observable} of \code{Semantics/}, and \code{Basic}, \code{Spec}, \code{Print}, \code{Parse}
 and \code{Elab} of \code{MUMPS/}. The specification does not define a semantics of
 types, so the semantics below is not taken from it. The semantics of kinds and the metatheory are
 not implemented.
@@ -14,7 +14,7 @@ not implemented.
 
 The end goal is to prove statements of the form ``if this MUMPS routine runs on a database that
 conforms to schema $S$, the database still conforms to $S$ afterwards.'' Stating such a theorem
-needs three things: for each interpretation $\eta$ of the predicates of $S$, a set $\sem{S}_\eta$ of
+needs three things: for each interpretation $\rho$ of the predicates of $S$, a set $\sem{S}_\rho$ of
 conforming database instances; a semantics of MUMPS commands; and the preservation statement
 connecting them.
 
@@ -39,30 +39,59 @@ that they change only the sub-instance below the first key of their location, fo
 $(I.\code{set}\ (t :: p)\ v) / t = (I / t).\code{set}\ p\ v$ and $(I.\code{set}\ (t :: p)\ v) / u
 = I / u$ for $u \neq t$.
 
-\subsection{Index environments}
+\subsection{Interpretations and index environments}
 
-An index environment $\eta$ gives a value to each index variable of a context: a string for a
-variable of string sort, and a relation on strings for a predicate variable (\code{Val}). In the de
-Bruijn representation, $\eta$ is a list aligned with the \code{var} entries of $\Omega$
-(\code{Env}). Formulas are
-interpreted as propositions:
+The two kinds of name in a schema (\cref{sec:globals}) are interpreted separately.
+\begin{itemize}
+\item An \emph{interpretation} $\rho$ gives a relation on strings to each declared predicate. It is
+  a list in declaration order (\code{Interp := List (List String → Prop)}), and $\rho(i)$
+  (\code{ρ.get i}) is the relation of $\glob{i}$. It is fixed for a whole schema.
+\item An \emph{index environment} $\eta$ gives a value to each index variable of a sort context: a
+  string for a variable of string sort, and a relation on strings for a predicate variable
+  (\code{Val}). In the de Bruijn representation, $\eta$ is a list aligned with the \code{var}
+  entries of $\Omega$ (\code{Env}).
+\end{itemize}
+The value of an atom is $\eta(i)$ for $\db{i}$, $\rho(i)$ for $\glob{i}$, and $s$ for a literal $s$.
+We write $\sem{e}$ for it. Formulas are interpreted as propositions:
 \[
-  \eta \models \true \qquad\qquad
-  \eta \models e_0(e_1, \ldots, e_n) \iff (\eta(e_1), \ldots, \eta(e_n)) \in \eta(e_0)
+  \rho; \eta \models \true \qquad\qquad
+  \rho; \eta \models e_0(e_1, \ldots, e_n) \iff
+    (\sem{e_1}, \ldots, \sem{e_n}) \in \sem{e_0}
 \]
-where $\eta(s) = s$ for a literal. Sorts are interpreted as sets:
+Sorts are interpreted as sets:
 \[
 \begin{array}{lcl}
-\sem{\str}\eta & = & \mathrm{String} \qquad\qquad \sem{\lit{s}}\eta \ =\ \{s\} \\
-\sem{\strplus}\eta & = & \{ s \in \mathrm{String} \mid s \neq \texttt{""} \} \\
-\sem{\pred{(a_1 : c_1, \ldots, a_n : c_n \mid \overline{\alpha})}}\eta & = &
-  \{ R \subseteq \textstyle\prod_i \sem{c_i} \mid \forall \overline{t} \in R.\ \ \eta, \overline{t} \models \overline{\alpha} \}
+\sem{\str}_{\rho;\eta} & = & \mathrm{String} \qquad\qquad \sem{\lit{s}}_{\rho;\eta} \ =\ \{s\} \\
+\sem{\strplus}_{\rho;\eta} & = & \{ s \in \mathrm{String} \mid s \neq \texttt{""} \} \\
+\sem{\pred{(a_1 : c_1, \ldots, a_n : c_n \mid \overline{\alpha})}}_{\rho;\eta} & = &
+  \{ R \mid \forall \overline{t} \in \textstyle\prod_i \sem{c_i}.\ \ \overline{t} \in R \Rightarrow \rho; \eta, \overline{t} \models \overline{\alpha} \}
 \end{array}
 \]
-The requirements of a signature restrict the relations a predicate variable can denote: a tuple can
-satisfy \code{CardId} only if its first component satisfies \code{CustId}. An environment
-\emph{satisfies} a context, $\eta \models \Omega$ (\code{Env.Sat}), when each variable's value lies
-in its sort and each hypothesis holds.
+The sorts of the formals of a predicate sort are its \emph{domain}: the strings that the predicate
+may be applied to. The requirements restrict the relation on its domain: a tuple can satisfy
+\code{CardId} only if its first component satisfies \code{CustId}. Outside its domain a predicate
+variable is unconstrained, since no well-kinded application reaches it. This is the reading under
+which rule \rulename{Q-Pred}, contravariant in the string sorts (\cref{sec:judgments}), is sound. In
+the test \code{predicateSubsort}, \code{Q :\ pred (a :\ str)} is passed for a parameter
+\code{P :\ pred (x :\ "a")}, and \code{Q} may hold of \code{"b"}.
+
+An earlier version read a predicate sort as a set of relations $R \subseteq \prod_i \sem{c_i}$.
+Under that reading an application such as \code{(Keyed Q)} in \code{predicateSubsort} has no
+members unless $\rho(\code{Q}) \subseteq \{(\texttt{"a"})\}$: the kind checker accepted the schema,
+but the semantics made it all but empty. The normalizer (\cref{sec:normal-forms}) exposed the
+mismatch, since it must justify every application of an index abstraction. The theorem
+\code{Accept.predicateSubsort\_wider} pins the corrected behaviour: the empty database conforms
+when \code{Q} holds of \code{"b"} alone.
+
+The declared predicates are read more strongly. An interpretation \emph{satisfies} a predicate
+context, $\rho \models \Delta$ (\code{Interp.Sat}), when each $\rho(i)$ \emph{respects} $S_i$
+(\code{PredSig.Respects}), where $\Delta(i) = P_i : \pred{S_i}$: every tuple of $\rho(i)$ lies in the
+domain of $S_i$ and satisfies its requirements. A declared predicate is a relation that the database
+stores, and its signature describes its tuples. The observability theorems rely on this: a tuple of
+a declared predicate has the arity of its signature. The signature $S_i$ mentions only predicates
+declared before $P_i$, so reading it in $\rho$ itself is not circular. An environment
+\emph{satisfies} a sort context, $\rho; \eta \models \Omega$ (\code{Env.Sat}), when each variable's
+value lies in its sort and each hypothesis holds.
 
 Treating proofs as hypotheses pays off here. An environment contains no proof objects, a
 hypothesis entry is simply a condition on $\eta$, and the kind $\kimp{\varphi}{\kappa}$ is an
@@ -71,20 +100,24 @@ implication rather than a dependent product over proofs.
 \subsection{Types}
 \label{sec:mumps-types}
 
-The semantics is defined directly on all types, without first normalizing them. The relation
+The semantics is defined directly on all types, without first normalizing them. It is the
+definition that every theorem refers to. \Cref{sec:normal-forms} computes normal forms and proves
+that a type and its normal form have the same members. The relation
 \[
-  I \in \sem{\tau}_{\eta,\delta}(\overline{r}) \qquad (\code{Ty.Mem η δ τ args I})
+  I \in \sem{\tau}_{\eta,\delta}(\overline{r}) \qquad (\code{Ty.Mem ρ η δ τ args I})
 \]
-says that $I$ belongs to the denotation of $\tau$ applied to the arguments $\overline{r}$. Here
-$\eta$ interprets the index variables, and $\delta$ gives each type variable a \emph{closure}: its
+says that $I$ belongs to the denotation of $\tau$ applied to the arguments $\overline{r}$. The
+interpretation $\rho$ of the declared predicates is a parameter of the relation, fixed throughout,
+and we leave it implicit. Here $\eta$ interprets the index variables, and $\delta$ gives each type
+variable a \emph{closure}: its
 definition, together with the environments in which the definition is to be read. An argument is an
 index value or a closure. Because a closure keeps its own environments, nothing is substituted or
 shifted. Applications push their argument, abstractions pop it, a type variable continues with its
 closure, and a type definition extends $\delta$:
 \[
 \begin{array}{lcl}
-I \in \sem{\iapp{\tau}{e}}_{\eta,\delta}(\overline{r}) & \iff & I \in \sem{\tau}_{\eta,\delta}(\eta(e), \overline{r}) \\
-I \in \sem{\iabs{a}{q}{\tau}}_{\eta,\delta}(v, \overline{r}) & \iff & v \in \sem{q}\eta \wedge I \in \sem{\tau}_{(\eta, v),\delta}(\overline{r}) \\
+I \in \sem{\iapp{\tau}{e}}_{\eta,\delta}(\overline{r}) & \iff & I \in \sem{\tau}_{\eta,\delta}(\sem{e}, \overline{r}) \\
+I \in \sem{\iabs{a}{q}{\tau}}_{\eta,\delta}(v, \overline{r}) & \iff & v \in \sem{q}_{\rho;\eta} \wedge I \in \sem{\tau}_{(\eta, v),\delta}(\overline{r}) \\
 I \in \sem{\pabs{\varphi}{\tau}}_{\eta,\delta}(\overline{r}) & \iff & I \in \sem{\tau}_{\eta,\delta}(\overline{r}) \\
 I \in \sem{X}_{\eta,\delta}(\overline{r}) & \iff & I \in \sem{\tau'}_{\eta',\delta'}(\overline{r}) \quad \text{where } \delta(X) = (\tau', \eta', \delta') \\
 I \in \sem{\letin{X}{\tau}{\sigma}}_{\eta,\delta}(\overline{r}) & \iff & I \in \sem{\sigma}_{\eta,(\delta, (\tau,\eta,\delta))}(\overline{r})
@@ -113,16 +146,19 @@ string that satisfies the guards (a \emph{total} dictionary), or only the keys p
 \emph{subset} dictionary). In Lean they are one constructor, whose last premise is guarded by
 \code{m.Covers I t}, which is \code{True} for a total dictionary and ``$t$ is a key of $I$'' for a
 subset one. A key present is never the empty string, which MUMPS does not allow as a subscript
-(\cref{sec:observability}). There is no union, so membership involves no existential choice: every predicate is
-interpreted by $\eta$. A schema denotes, for each $\eta$, the set of instances in the denotation of
-its body: $\sem{S}_\eta = \sem{\tau_S}_{\eta,\emptyset}()$ (\code{Schema.Conforms}).
+(\cref{sec:observability}). There is no union, so membership involves no existential choice: every
+declared predicate is interpreted by $\rho$. A schema denotes, for each $\rho$, the set of instances
+in the denotation of its body, which has no free index or type variables:
+$\sem{S}_\rho = \sem{\tau_S}_{\emptyctx,\emptyset}()$ (\code{Schema.Conforms S ρ}).
 
 \code{Ty.Mem} is an inductive relation, since a type variable's clause continues with a term that
 is not a subterm. For each type former there is a \code{simp} lemma that unfolds it, so for a
-concrete schema \code{simp} turns $I \in \sem{S}_\eta$ into an ordinary formula. For the e-commerce
-schema, with $\eta$ written as five relations $R_0, \ldots, R_4$, the formula has a conjunct for each
-field and dictionary, such as ``every key $t$ of \code{cardTypes} satisfies $R_1([t])$'' and ``for
-every $t$ with $R_1([t])$, the sub-instance at $t$ is the leaf \code{"*"}''.
+concrete schema \code{simp} turns $I \in \sem{S}_\rho$ into an ordinary formula. Proofs about a
+concrete schema instead unfold its normal form (\cref{sec:normal-forms}), which gives the same
+formula without evaluating type variables and applications. For the e-commerce schema, with $\rho$
+written as five relations $R_0, \ldots, R_4$ in declaration order, the formula has a conjunct for
+each field and dictionary, such as ``every key $t$ of \code{cardTypes} satisfies $R_3([t])$'' and
+``for every $t$ with $R_3([t])$, the sub-instance at $t$ is the leaf \code{"*"}''.
 
 A semantics of kinds, with the soundness of $\populated$ (if
 $\kinding{\Omega}{\Gamma}{\tau}{\populated}$ then $\emptyset \notin \sem{\tau}$), is not implemented.
@@ -135,10 +171,10 @@ are present to satisfy the guards. The total reading is the intended one, for th
 reasons.
 \begin{itemize}
 \item Under the partial reading, the guard of \code{cardTypes} only requires its keys to lie in
-  $\eta(\mathit{CardType})$, and the refinement in \code{Card} only requires each card's
-  \code{cardType} to lie in $\eta(\mathit{CardType})$. Nothing connects a card's \code{cardType} to
+  $\rho(\mathit{CardType})$, and the refinement in \code{Card} only requires each card's
+  \code{cardType} to lie in $\rho(\mathit{CardType})$. Nothing connects a card's \code{cardType} to
   the keys of \code{cardTypes}. Deleting a card type that is still in use keeps the instance in
-  $\sem{\tau}_\eta$ for every $\eta$, so the e-commerce schema would not express referential
+  $\sem{S}_\rho$ for every $\rho$, so the e-commerce schema would not express referential
   integrity.
 \item Under the total reading, if $\tau$ is populated then $\emptyset \notin \sem{\tau}$, so every
   string satisfying the guard \emph{must} be a key. The keys of \code{cardTypes} are then exactly
@@ -150,7 +186,7 @@ When the keys of a dictionary should be only \emph{some} of the strings that sat
 the schema says so with \code{in}, which makes a subset dictionary. A customer's purchases are some
 of the purchase identifiers, so the e-commerce schema writes
 \code{\{ [p :\ str] in PurchaseId(p) :\ (Purchase cust) \}}. Its keys may be any subset of
-$\eta(\mathit{PurchaseId})$, chosen independently for each customer, and each key present must map to
+$\rho(\mathit{PurchaseId})$, chosen independently for each customer, and each key present must map to
 a purchase. Without \code{in}, the total reading would require every customer to have every purchase.
 A dictionary written without guards is a subset dictionary with no guards, so its keys are any set
 of strings. An earlier version expressed \code{in} as a union over an anonymous predicate; the
@@ -164,6 +200,220 @@ does not mention its key. In a finite instance, $R(x)$ must then be false for ev
 satisfies $P$ and $Q$. If that is not intended, the dictionary should be written with
 \code{in R(x)}. A checker could warn about a dictionary whose populated value type sits under
 guards that do not mention its key.
+
+\subsection{Normal forms}
+\label{sec:normal-forms}
+
+The body of a schema has a kind of at most $\star$, no free index or type variables, and no
+recursive type definitions. Evaluating its type variables, applications, abstractions and
+definitions therefore leaves a \emph{first-order} tree of dictionaries, records and refinements. This
+subsection describes \code{Semantics/Normal.lean}, which computes that tree, its \emph{normal form},
+and proves that it has the same members as the schema. The observability check
+(\cref{sec:obs-check}) and the proofs about functions (\cref{sec:addcard}) work on normal forms.
+
+\paragraph{The type of normal forms.}
+A normal form has its own inductive type, so its shape is guaranteed by its type:
+\begin{lean}
+inductive NAtom where
+  | key (ℓ : Nat)
+  | lit (s : String)
+
+structure NApp where
+  pred : Nat
+  args : List NAtom
+
+inductive NTy where
+  | dict (x : String) (c : StrSort) (mode : DictMode) (guards : List NApp) (body : NTy)
+      (src : List String)
+  | record (fields : List (String × NTy)) (src : List String)
+  | refine (x : String) (c : StrSort) (φ : List NApp) (src : List String)
+\end{lean}
+The only index variables left are the keys of the enclosing dictionaries, and the string of a
+refinement. They are numbered by \emph{level}, from the root: \code{key 0} is the key of the
+outermost dictionary on the path, and the key of a dictionary (or the string of a refinement) below
+$d$ dictionaries is \code{key d}. Unlike a de Bruijn index, a level does not change when a binder is
+crossed. The only predicates left are the declared ones: every predicate variable has been
+instantiated by the predicate passed for it. So a guard is an \code{NApp}, a declared predicate
+applied to keys and literals. For example, the guard \code{CardId(cust, card)} of the dictionary
+\code{card} in \code{Customer} becomes $\code{CardId}(\code{key 0}, \code{key 1})$: \code{cust} is
+the key of \code{customers}, at level 0, and \code{card} is at level 1. A guard \code{true} is
+dropped, and a refinement has a list of formulas, empty for \code{true}.
+
+\paragraph{Provenance.}
+Each node records \code{src}, the type definitions it was \emph{written in}, outermost first, such as
+\code{["Customer"]} for the record in the body of \code{type Customer = \ldots}. Provenance is lexical:
+a type passed as an argument keeps the provenance of the place where it was written. Messages about
+a normal form use it to point back at the source (\cref{sec:obs-check}). No judgment and no
+semantic clause looks at it.
+
+\paragraph{Semantics.}
+\code{NTy.Mem ρ keys N I} says that $I$ belongs to $N$, given the keys of the enclosing
+dictionaries, in level order. Its three clauses are those of \code{Ty.Mem} for dictionaries, records
+and refinements (\cref{sec:mumps-types}). A dictionary extends the keys at the end, so the key of a
+dictionary below $d$ others is at position $d$. A guard $P(a_1, \ldots, a_n)$ holds of the keys when
+$\rho(P)$ holds of the strings of the atoms (\code{NApp.Holds}), where \code{key ℓ} is the $\ell$-th
+key and \code{lit s} is $s$.
+
+\paragraph{The normalizer.}
+\code{nf} evaluates a type in environments, as the semantics does: it never substitutes. An index
+variable denotes a \emph{symbolic value}, and a type variable a closure, the definition of the
+variable with the environments and the provenance where it was written:
+\begin{lean}
+inductive SVal where
+  | pred (i : Nat)
+  | str (a : NAtom)
+
+inductive NClosure where
+  | mk (ty : Ty) (env : List SVal) (tenv : List NClosure) (src : List String)
+\end{lean}
+\code{pred i} stands for the relation $\rho(i)$, and \code{str a} for a key or a literal. The
+normalizer takes the sorts \code{ks} of the keys of the enclosing dictionaries (so the depth is
+\code{ks.length}), the environments, the provenance, the type and its pending arguments:
+\begin{lean}
+def nf (Δ : PCtx) : Nat → List StrSort → List SVal → List NClosure → List String → Ty →
+    List NArg → Option NTy
+  | 0, _, _, _, _, _, _ => none
+  | n + 1, ks, σ, δ, src, τ, args =>
+    match τ, args with
+    | .var X, args =>
+      match δ[X]? with
+      | some (.mk τ' σ' δ' src') => nf Δ n ks σ' δ' src' τ' args
+      | none => none
+    | .tapp τ' s, args => nf Δ n ks σ δ src τ' (.ty (.mk s σ δ src) :: args)
+    | .iapp τ' e, args =>
+      match resolveAtom σ e with
+      | some v => nf Δ n ks σ δ src τ' (.idx v :: args)
+      | none => none
+    | .tlet X τ' s, args => nf Δ n ks σ (.mk τ' σ δ (src ++ [X]) :: δ) src s args
+    | .plam _ τ', args => nf Δ n ks σ δ src τ' args
+    | .ilam _ q τ', .idx v :: args =>
+      if argOk Δ ks σ q v then nf Δ n ks (v :: σ) δ src τ' args else none
+    | .tlam _ _ τ', .ty c :: args => nf Δ n ks σ (c :: δ) src τ' args
+    | .dict x c m gs b, [] =>
+      let σ' := .str (.key ks.length) :: σ
+      match resolveFormulas σ' gs, nf Δ n (ks ++ [c]) σ' δ src b [] with
+      | some gs', some b' => some (.dict x c m gs' b' src)
+      | _, _ => none
+    | .record fs, [] =>
+      (fs.mapM fun f => (nf Δ n ks σ δ src f.2 []).map (f.1, ·)).map (.record · src)
+    | .refine x c φ, [] =>
+      (resolveFormulas (.str (.key ks.length) :: σ) [φ]).map fun φs => .refine x c φs src
+    | _, _ => none
+\end{lean}
+Case by case:
+\begin{itemize}
+\item a type variable continues with its closure, in the closure's environments and provenance;
+\item a type application pushes the closure of its argument, an index application the value of its
+  atom (\code{resolveAtom}: $\sigma[j]$ for $\db{j}$, \code{pred j} for $\glob{j}$, or the literal);
+\item a definition $\letin{X}{\tau'}{s}$ binds $X$ to the closure of $\tau'$, whose provenance is
+  the current one extended with $X$;
+\item a proof abstraction is skipped, since proofs are irrelevant;
+\item an index or type abstraction consumes the first pending argument. An index argument must
+  first pass \code{argOk} (below);
+\item a dictionary binds its key to the next level, resolves its guards, and normalizes its value
+  type one level deeper; a record normalizes its fields; a refinement resolves its formula, with its
+  string at the next level;
+\item anything else fails, for example a dictionary with pending arguments.
+\end{itemize}
+\code{resolveFormulas} turns a formula into an \code{NApp}. It fails unless the head is a declared
+predicate and the arguments are strings, which the kind checker ensures.
+
+\paragraph{Checking arguments.}
+The semantics of an index abstraction requires its argument to lie in the sort of the parameter
+(the clause for $\iabs{a}{q}{\tau}$ in \cref{sec:mumps-types}). The normal form no longer contains
+the abstraction, so the normalizer must establish the condition itself, or the normal form could have
+more members than the type. \code{argOk Δ ks σ q v} checks it symbolically:
+\begin{itemize}
+\item For a string sort $c$, the argument is a literal admitted by $c$, or a key whose sort in
+  \code{ks} is a subsort of $c$.
+\item For a predicate sort $S$, the argument is a declared predicate $P$, and each requirement of
+  $S$ is a requirement of $P$, instantiated with the same formals. The formals are represented by
+  the keys $d, \ldots, d + n - 1$, beyond the $d$ keys of the enclosing dictionaries. A requirement
+  of $S$ may also mention the variables in $\sigma$.
+\end{itemize}
+The sorts of the formals of $P$ and $S$ are not compared. A requirement of $S$ only needs to hold on
+the domain of $S$, and $\rho \models \Delta$ makes every requirement of $P$ hold on every tuple of
+$\rho(P)$. The kind checker ensures both conditions: \rulename{Q-Pred} requires the two proof
+sections to be equal, and string arguments are checked against the string sorts. This is not
+proven in Lean, since it would need the soundness of kinding with respect to the semantics. Instead
+the \code{schema} command rejects a schema that does not normalize (below), and every accepted test
+schema normalizes. \code{Reject.lean} pins that \code{nf} rejects the unchecked application
+$(\iabs{x}{\lit{a}}{\{\code{v} : \str\}})\ \code{"b"}$.
+
+\paragraph{Correctness.}
+If \code{nf} succeeds, a database belongs to the type exactly when it belongs to the normal form:
+\begin{lean}
+theorem nf_iff (hρ : ρ.Sat Δ) : ∀ (n : Nat) (ks : List StrSort) (σ : List SVal)
+    (δ : List NClosure) (src : List String) (τ : Ty) (args : List NArg) (N : NTy),
+    nf Δ n ks σ δ src τ args = some N →
+    ∀ (keys : List String), Forall₂ (fun s c => StrSort.Admits c s) keys ks →
+    (∀ v ∈ σ, v.Scoped ks.length) → NClosure.ScopedList ks.length δ →
+    (∀ a ∈ args, a.Scoped ks.length) → ∀ (I : Instance),
+    (Ty.Mem ρ (σ.map (SVal.den ρ keys)) (NClosure.denList ρ keys δ) τ
+        (args.map (NArg.den ρ keys)) I ↔ NTy.Mem ρ keys N I)
+
+theorem Schema.conforms_iff {S : Schema} {fuel : Nat} {N : NTy}
+    (h : S.normalize fuel = some N) (hρ : ρ.Sat S.preds) (I : Instance) :
+    S.Conforms ρ I ↔ NTy.Mem ρ [] N I
+\end{lean}
+\code{SVal.den ρ keys} and \code{NClosure.den} map symbolic values and closures to the values and
+closures of the semantics that they stand for, for given keys. The keys must lie in their sorts.
+The \emph{scoping} premises say that every key mentioned in the environments is at a level below the
+current depth. They are what makes a dictionary sound: extending the keys with a new one at the end
+changes the value of nothing in the environments (\code{SVal.den\_append}). The proof is by
+induction on the fuel. Each evaluation step is an unfolding lemma of \code{Ty.Mem}, read as an
+equivalence. The step for an index abstraction drops the premise $v \in \sem{q}$, which holds by
+\code{argOk\_sound}. That is where $\rho \models \Delta$ is used. The step for a dictionary compares
+the two dictionary clauses key by key.
+
+\paragraph{The e-commerce schema.}
+\code{Schema.showNormalForm} prints a normal form in the concrete syntax. A binder whose name is
+already in scope is renamed with primes, and a node written in a different definition from its
+parent is prefixed with a comment naming the definition. For the e-commerce schema:
+\begin{leanout}
+{
+  items : { [x : str] ItemId(x) : {
+    name : str,
+    description : str
+  } },
+  cardTypes : { [x : str] CardType(x) : "*" },
+  customers : { [x : str] CustId(x) : /- in Customer -/ {
+    name : str,
+    purchases : { [p : str] in PurchaseId(p) : /- in Purchase -/ {
+      itemId : { x' : str | ItemId(x') },
+      cardId : { x' : str | CardId(x, x') }
+    } },
+    card : { [card : str] CardId(x, card) : /- in Card -/ {
+      billingAddr : str,
+      cardType : { x' : str | CardType(x') }
+    } }
+  } },
+  purchaseIds : { [p : str] PurchaseId(p) : "*" },
+  myAnonymousDict : { [x : str] : { [y : str] : { [z : str] : str } } }
+}
+\end{leanout}
+The parameter \code{cust} of \code{Customer} and \code{Purchase} has become the key \code{x} of
+\code{customers}, and the proof parameters \code{prf CustId(cust)} are gone. The type definitions
+show only as comments.
+
+\paragraph{Fuel.}
+\code{nf} recurses on a natural number, the \emph{fuel}, rather than on the type. Lean must see that
+it terminates, and it does not recurse on subterms: a type variable continues with its definition.
+Type definitions are not recursive, since in $\letin{X}{\tau}{\sigma}$ the variable $X$ is bound in
+$\sigma$ only. For a well-kinded schema, evaluation terminates, since the type level is a simply
+kinded $\lambda$-calculus. This is not proven in Lean, and the fuel makes it unnecessary. \code{nf}
+is defined on all types, including ill-kinded ones such as
+$(\tabs{X}{\kappa}{X\,X})\,(\tabs{X}{\kappa}{X\,X})$, on which evaluation does not terminate. A
+dictionary or a record passes its remaining fuel to its components, so the fuel bounds both the
+number of steps and the depth of the tree. The default is 10{,}000 (\code{defaultFuel}). When the
+fuel runs out, the result is \code{none}.
+
+\paragraph{The \code{schema} command.}
+The command normalizes the body after kind checking it, rejects the schema if that fails, and
+defines \code{N.normalForm :\ NTy} and the theorem
+\code{N.normalize\_eq :\ N.normalize = some N.normalForm}, proven by \code{Eq.refl} like the other
+theorems. A proof about the schema rewrites with \code{N.conforms\_iff N.normalize\_eq hρ} and then
+unfolds \code{N.normalForm} with \code{simp}, one node at a time (\cref{sec:addcard}).
 
 \subsection{Observability}
 \label{sec:observability}
@@ -224,11 +474,11 @@ particular, a total dictionary \code{\{ [x :\ str] true :\ "*" \}} has no confor
 \code{\{ [x :\ str+] true :\ "*" \}} does.
 
 \paragraph{How the check works.}
-An untrusted search proposes a location for each predicate, and a verified check decides it. The
-check walks the schema along the location with symbolic values. It requires that every dictionary
-on the path be total, that its key sort admit its key, and that its guards follow from the
-predicate. It also requires that the value at the end can never be empty.
-\Cref{sec:obs-check} describes the check in full and works through examples.
+An untrusted search proposes a location for each predicate, and a verified check decides it. Both
+work on the normal form of the schema (\cref{sec:normal-forms}). The check walks the normal form
+along the location. It requires that every dictionary on the path be total, that its key sort admit
+its key, and that its guards follow from the predicate. It also requires that the value at the end
+can never be empty. \Cref{sec:obs-check} describes the check in full and works through examples.
 
 \subsection{The observability check}
 \label{sec:obs-check}
@@ -236,46 +486,62 @@ predicate. It also requires that the value at the end can never be empty.
 This subsection describes \code{Semantics/Observable.lean}: what it computes, how, and why
 the result is sound. It has three parts.
 \begin{enumerate}
-\item A \emph{search}, \code{Schema.locate}, proposes a path template for each predicate.
+\item A \emph{search}, \code{locateIn}, proposes a path template for each predicate.
 \item A \emph{check}, \code{locCheck}, decides whether a template is a location of a predicate. It
   is the only trusted part: \code{locCheck\_sound} proves that a template it accepts is a location.
 \item An \emph{explanation}, \code{explain} or \code{unlocated}, says why a predicate has no
   location that passes the check.
 \end{enumerate}
-A schema is observable when the template that the search proposes for each predicate passes the
-check:
+All three take the normal form $N$ of the schema. A schema is observable when it has a normal form
+and the template that the search proposes for each predicate passes the check:
 \begin{lean}
 def _root_.SchemaTypes.Surface.Schema.observable (S : Schema) : Bool :=
-  (List.range S.ctx.length).all fun i => locCheck S i (S.locate i)
+  match S.normalize with
+  | some N => (List.range S.preds.length).all fun i => locCheck S.preds N i (locateIn S.preds N i)
+  | none => false
 \end{lean}
 The paragraphs below take the parts in turn. The running example is the e-commerce schema of
-\cref{fig:ecommerce}. Every location and message quoted below is pinned in
-\code{Examples/ECommerce.lean}, \code{Examples/Accept.lean} or \code{Examples/Reject.lean}.
+\cref{fig:ecommerce}, whose normal form is printed in \cref{sec:normal-forms}. Every location and
+message quoted below is pinned in \code{Examples/ECommerce.lean}, \code{Examples/Accept.lean} or
+\code{Examples/Reject.lean}.
 
-\paragraph{Predicates are numbered from the last.}
-The check works on the abstract syntax, in which an index variable is a de Bruijn index
-(\cref{sec:debruijn}). The context of a schema, \code{S.ctx}, lists the predicates with the
-last-declared first. A predicate is identified by its position $i$ in that list, which is also the
-de Bruijn index that refers to it in the body, outside any binder. For the e-commerce schema:
+\paragraph{Why the check works on the normal form.}
+An earlier version walked the schema itself. It evaluated type variables and applications on the
+way, with symbolic environments and closures, and its proofs carried those environments through
+every lemma. In effect it normalized the schema lazily, one path at a time. Normalizing once, up
+front, splits the work in two. \code{nf\_iff} relates the schema to its normal form, once and for
+all. The check then only matches syntax along a path of a first-order tree, in which every guard is
+a declared predicate applied to keys and literals. Its functions recurse structurally on the tree
+and the template, without fuel. \code{Observable.lean} shrank from 901 to 582 lines, while
+\code{Normal.lean} has about 760, most of them for \code{nf\_iff}, which also serves the proofs
+about functions. The results are no harder to
+interpret. A location is a fact about the normal form anyway, since normalization does not change
+which dictionaries, records and labels lie on a path. A guard that a type operator applies to its
+parameter is reported with the predicate actually passed, and provenance names the definition in
+which a dictionary was written.
+
+\paragraph{Predicates are numbered in declaration order.}
+A declared predicate is an atom $\glob{i}$ in the abstract syntax (\cref{sec:globals}), and the
+predicate \code{i} of an \code{NApp} in the normal form. Both number the predicates by position in
+\code{S.preds}, counting from 0 in declaration order. For the e-commerce schema:
 \begin{center}
 \small
 \begin{tabular}{@{}rll@{}}
 \toprule
 $i$ & Predicate & Signature \\
 \midrule
-0 & \code{CardId} & \code{(cust :\ str, card :\ str | CustId(cust))} \\
-1 & \code{CardType} & \code{(cardType :\ str)} \\
+0 & \code{ItemId} & \code{(item :\ str)} \\
+1 & \code{CustId} & \code{(cust :\ str)} \\
 2 & \code{PurchaseId} & \code{(purchase :\ str)} \\
-3 & \code{CustId} & \code{(cust :\ str)} \\
-4 & \code{ItemId} & \code{(item :\ str)} \\
+3 & \code{CardType} & \code{(cardType :\ str)} \\
+4 & \code{CardId} & \code{(cust :\ str, card :\ str | CustId(cust))} \\
 \bottomrule
 \end{tabular}
 \end{center}
-Under a binder the indices shift. Inside the dictionary \code{customers}, whose key is $\db{0}$,
-\code{CustId} is $\db{4}$. A requirement in a signature is in the scope of the signature's formals
-and of the predicates declared before. In the requirement \code{CustId(cust)} of \code{CardId},
-\code{cust} is $\db{0}$, \code{card} is $\db{1}$, \code{CardType} is $\db{2}$, \code{PurchaseId} is
-$\db{3}$ and \code{CustId} is $\db{4}$, so the requirement is stored as $\db{4}(\db{0})$.
+The number does not depend on where the predicate is mentioned. \code{CustId} is $\glob{1}$ in the
+body, under any number of binders, and in the requirement \code{CustId(cust)} of \code{CardId}, which
+is stored as $\glob{1}(\db{0})$: the formal \code{cust} is $\db{0}$, and a signature mentions no
+other index variable.
 
 \paragraph{Locations and path templates.}
 A location is a list of strings whose first element names a global (\cref{sec:instances}). $I$ is
@@ -300,145 +566,27 @@ components: \code{\textasciicircum{}customers(cust,"card",card)}.
 
 \begin{definition}[location]
 Let $P$ be the predicate $i$ of $S$, of arity $n$. A template $\pi$ is a \emph{location} of $P$ if
-for every $\eta \models \Omega_S$, every $I \in \sem{S}_\eta$ and every tuple $\overline{t}$ of
+for every $\rho \models \Delta_S$, every $I \in \sem{S}_\rho$ and every tuple $\overline{t}$ of
 length $n$,
 \[
-  \overline{t} \in \eta(P) \iff I \text{ is active at } \code{Seg.inst}\ \overline{t}\ \pi.
+  \overline{t} \in \rho(i) \iff I \text{ is active at } \code{Seg.inst}\ \overline{t}\ \pi.
 \]
 \end{definition}
 
-\paragraph{Symbolic values.}
-The definition quantifies over every $\eta$ and every tuple, so the check cannot evaluate the
-schema on particular ones. Instead it evaluates the schema once, \emph{symbolically}. Each index
-variable is bound to a symbolic value:
-\begin{lean}
-inductive SVal where
-  | decl (i : Nat)
-  | comp (m : Nat)
-  | lit (s : String)
-\end{lean}
-\code{decl i} stands for the relation $\eta(i)$ that interprets predicate $i$, \code{comp m} for
-the component $t_m$ of the tuple, and \code{lit s} for the string $s$. Given $\eta$ and
-$\overline{t}$, \code{SVal.den η ts} gives the value.
-\begin{itemize}
-\item A \emph{symbolic environment} $\sigma$ (a \code{List SVal}) binds the index variables:
-  $\db{j}$ is $\sigma[j]$.
-\item A \emph{symbolic closure} \code{SClosure.mk τ σ δ} is the definition $\tau$ of a type
-  variable, together with the environments $\sigma$ and $\delta$ in which it was written.
-\item A list $\delta$ of symbolic closures binds the type variables.
-\end{itemize}
-These mirror the closures of the semantics (\cref{sec:mumps-types}), and \code{SClosure.den} maps
-each symbolic closure to the closure of the semantics that it stands for. Every soundness lemma
-below has a premise of the form
-\[
-  \code{Ty.Mem (σ.map (SVal.den η ts)) (SClosure.denList η ts δ) τ args I},
-\]
-which says that $I$ is a member of $\tau$ read in the environments that $\sigma$ and $\delta$ stand
-for. The check starts from the body of the schema with
-\[
-  \sigma_0 = [\code{decl 0}, \ldots, \code{decl (k-1)}], \qquad \delta_0 = [\,],
-\]
-where $k$ is the number of predicates. So $\db{i}$ is predicate $i$, and $\sigma_0$ stands for
-$\eta$ itself (\code{decls\_den}), the environment in which the semantics reads the body.
-
-In the examples, the symbolic value \code{decl i} is written as the name of predicate $i$, and
-\code{comp m} as $t_m$. Lean prints them as \code{decl i} and \code{\#m}.
-
-\paragraph{Evaluating the head of a type.}
-Where the walk expects a record or a dictionary, the schema may have a type variable, an
-application or a definition. \code{unfold n σ δ τ args} evaluates the head of $\tau$ applied to
-the pending arguments \code{args}:
-\begin{lean}
-def unfold : Nat → List SVal → List SClosure → Ty → List SArg →
-    Option (List SVal × List SClosure × Ty)
-  | 0, _, _, _, _ => none
-  | n + 1, σ, δ, τ, args =>
-    match τ, args with
-    | .var X, args =>
-      match δ[X]? with
-      | some (.mk τ' σ' δ') => unfold n σ' δ' τ' args
-      | none => none
-    | .tapp τ' s, args => unfold n σ δ τ' (.ty (.mk s σ δ) :: args)
-    | .iapp τ' (.var i), args =>
-      match σ[i]? with
-      | some v => unfold n σ δ τ' (.idx v :: args)
-      | none => none
-    | .iapp τ' (.lit s), args => unfold n σ δ τ' (.idx (.lit s) :: args)
-    | .tlet _ τ' s, args => unfold n σ (.mk τ' σ δ :: δ) s args
-    | .plam _ τ', args => unfold n σ δ τ' args
-    | .ilam _ _ τ', .idx v :: args => unfold n (v :: σ) δ τ' args
-    | .tlam _ _ τ', .ty c :: args => unfold n σ (c :: δ) τ' args
-    | .dict x c m gs b, [] => some (σ, δ, .dict x c m gs b)
-    | .record fs, [] => some (σ, δ, .record fs)
-    | .refine x c φ, [] => some (σ, δ, .refine x c φ)
-    | _, _ => none
-\end{lean}
-Case by case:
-\begin{itemize}
-\item a type variable $X$ continues with its closure $\delta[X]$, in the closure's environments;
-\item a type application $\tau'\ s$ pushes the closure of $s$, in the current environments, onto the
-  pending arguments;
-\item an index application $\tau'\ e$ pushes the value of $e$: $\sigma[j]$ for $\db{j}$, or the
-  literal;
-\item a definition $\letin{X}{\tau'}{s}$ binds $X$ to the closure of $\tau'$ and continues with $s$;
-\item a proof abstraction is skipped, since proofs are irrelevant (\cref{sec:mumps-types});
-\item an index or type abstraction consumes the first pending argument, which must be of the
-  matching kind, and binds it;
-\item a dictionary, record or refinement with no pending arguments is the result, together with its
-  environments;
-\item anything else fails. This should not happen on a well-kinded schema, but nothing depends on
-  it: a failure only makes the check fail.
-\end{itemize}
-Each step uses one unit of fuel (see below). Each case is a rule of \code{Ty.Mem} read from left
-to right, so membership carries over from the start to the result:
-\begin{lean}
-theorem unfold_sound : ∀ (n : Nat) (σ : List SVal) (δ : List SClosure) (τ : Ty) (args : List SArg)
-    (σ' : List SVal) (δ' : List SClosure) (τ' : Ty) (I : Instance),
-    unfold n σ δ τ args = some (σ', δ', τ') →
-    Ty.Mem (σ.map (SVal.den η ts)) (SClosure.denList η ts δ) τ (args.map (SArg.den η ts)) I →
-    Ty.Mem (σ'.map (SVal.den η ts)) (SClosure.denList η ts δ') τ' [] I
-\end{lean}
-
-\begin{example}[unfolding \code{(Customer x)}]
-\label{ex:unfold-customer}
-The body of the e-commerce schema is three definitions around a record:
-$\letin{\code{Card}}{\ldots}{\letin{\code{Purchase}}{\ldots}{\letin{\code{Customer}}{\ldots}{\{\code{items}:\ldots\}}}}$.
-Unfolding the body binds the three type variables and stops at the record, with $\sigma_0$ and
-\[
-  \delta = [\,\code{Customer} \mapsto (\ldots, \sigma_0, [\code{Purchase}, \code{Card}]),\
-  \code{Purchase} \mapsto (\ldots, \sigma_0, [\code{Card}]),\
-  \code{Card} \mapsto (\ldots, \sigma_0, [\,])\,].
-\]
-Each closure keeps the type variables defined before it. Inside the dictionary \code{customers},
-the key is bound to $t_0$, so
-$\sigma = [t_0, \code{CardId}, \code{CardType}, \code{PurchaseId}, \code{CustId}, \code{ItemId}]$.
-The value type \code{(Customer x)} is $\db{0}$ (the type variable \code{Customer}) applied to $\db{0}$
-(the key). Unfolding it proceeds as follows.
-\begin{enumerate}
-\item The index application pushes $\sigma[0] = t_0$. The pending arguments are $[t_0]$.
-\item The head $\db{0}$ is \code{Customer}. Continue with its definition,
-  $\iabs{\code{cust}}{\str}{\pabs{\code{CustId(cust)}}{\{\ldots\}}}$, in its own environments,
-  $\sigma_0$ and $[\code{Purchase}, \code{Card}]$.
-\item The index abstraction binds \code{cust} to the pending $t_0$, so
-  $\sigma = [t_0, \code{CardId}, \ldots, \code{ItemId}]$.
-\item The proof abstraction is skipped.
-\item The record $\{\code{name}, \code{purchases}, \code{card}\}$ is the result, with this $\sigma$
-  and $\delta = [\code{Purchase}, \code{Card}]$.
-\end{enumerate}
-The customer's key has become the operator's parameter: inside \code{Customer}, \code{cust} is the
-component $t_0$. This is how the walk learns that the guard \code{CardId(cust, card)} is about the
-tuple.
-\end{example}
-
 \paragraph{Walking along a template.}
-\code{walk n σ δ τ π} follows the template $\pi$ from the type $\tau$. It unfolds $\tau$ and then
-does one of the following.
+The definition quantifies over every $\rho$ and every tuple, so the check cannot evaluate the
+schema on particular ones. It works on the tuple symbolically instead. Along a template, the
+dictionary at level $\ell$ is keyed by a component $t_{k_\ell}$ of the tuple, so a guard of the
+normal form, which mentions keys by level, becomes a statement about the tuple once each
+\code{key ℓ} is renamed to the component $k_\ell$. \code{walk n comps N π} follows the template
+$\pi$ through the normal form $N$, for a tuple of length $n$. \code{comps} are the components that
+key the dictionaries above.
 \begin{itemize}
-\item At a record, with $\pi = \code{field l} :: \pi'$, it continues with the type of field $l$.
+\item At a record, with $\pi = \code{field l} :: \pi'$, it continues with the field $l$.
 \item At a dictionary, with $\pi = \code{comp k} :: \pi'$, it records a \emph{level} for the
-  dictionary, whose key is the component $t_k$. If $\pi'$ is empty, it stops and returns the levels
-  and the dictionary's value type. Otherwise it continues with the value type, in an environment
-  where the key is bound to $t_k$.
+  dictionary, whose key is the component $t_k$, with its guards renamed to components. If $\pi'$ is
+  empty, it stops and returns the levels and the dictionary's value type. Otherwise it continues
+  with the value type.
 \item In any other case it fails, for example when a label is not a field of the record, or when
   the template ends at a record.
 \end{itemize}
@@ -447,176 +595,149 @@ structure Level where
   sort : StrSort
   mode : DictMode
   comp : Nat
-  guards : List Formula
-  env : List SVal
+  guards : List NApp
+  src : List String
 
-def walk : Nat → List SVal → List SClosure → Ty → List Seg →
-    Option (List Level × List SVal × List SClosure × Ty)
-  | 0, _, _, _, _ => none
-  | n + 1, σ, δ, τ, π =>
-    match unfold n σ δ τ [], π with
-    | some (σ', δ', .record fs), .field l :: π' =>
-      match findField l fs with
-      | some τ' => walk n σ' δ' τ' π'
-      | none => none
-    | some (σ', δ', .dict _ c m gs b), .comp k :: π' =>
-      match π' with
-      | [] => some ([⟨c, m, k, gs, .comp k :: σ'⟩], .comp k :: σ', δ', b)
-      | _ :: _ => (walk n (.comp k :: σ') δ' b π').map fun (lvs, fin) =>
-          (⟨c, m, k, gs, .comp k :: σ'⟩ :: lvs, fin)
-    | _, _ => none
+def walk (n : Nat) (comps : List Nat) : NTy → List Seg → Option (List Level × NTy)
+  | .record fs _, .field l :: π =>
+    match findField l fs with
+    | some N => walk n comps N π
+    | none => none
+  | .dict _ c m gs b src, .comp k :: π =>
+    let lv : Level := ⟨c, m, k, gs.map (renameApp (toComps (comps ++ [k]) n)), src⟩
+    match π with
+    | [] => some ([lv], b)
+    | _ :: _ => (walk n (comps ++ [k]) b π).map fun (lvs, N) => (lv :: lvs, N)
+  | _, _ => none
 \end{lean}
-A level records the dictionary's key sort, its mode, the component that is its key, its guards,
-and the environment of the guards, in which the key is $\db{0}$. Binding the key to
-\code{comp k} is the essential step: from then on, every guard and every type below the dictionary
-refers to the key as $t_k$.
+\code{toComps comps n} sends the level $\ell$ to the component \code{comps[ℓ]}, and a level beyond
+\code{comps} to $n$, which no component has. In the renamed guards, \code{key m} therefore means the
+component $t_m$. \code{renameApp\_holds} states that a renamed guard holds of the tuple exactly when
+the original holds of the keys \code{comps.map (ts.getD · "")}.
 
 \paragraph{The facts that a tuple provides.}
-Suppose that $\overline{t} \in \eta(P)$ and $\eta \models \Omega_S$. The relation $\eta(P)$ lies
-in the sort of $P$, \code{pred sig}. So each component $t_m$ is admitted by the sort of the $m$-th
-formal, and each requirement of the signature holds of $\overline{t}$. The check collects the
-facts it may use as symbolic applications, a head and a list of arguments:
+Suppose that $\overline{t} \in \rho(i)$ and $\rho \models \Delta_S$. Then $\rho(i)$ respects the
+signature of $P$ (\cref{sec:mumps-types}). So each component $t_m$ is admitted by the sort of the
+$m$-th formal, and each requirement of the signature holds of $\overline{t}$. The check collects the
+facts it may use as applications whose \code{key m} is the component $t_m$:
 \[
   E = [\,P(t_0, \ldots, t_{n-1})\,] \mathbin{+\!\!+} [\,\text{the requirements of } P \text{,
-  resolved in } \code{reqEnv k i n}\,].
+  resolved in } \code{formalEnv 0 n}\,].
 \]
 \begin{lean}
-def reqEnv (k i n : Nat) : List SVal :=
-  (List.range n).map .comp ++ (List.range (k - (i + 1))).map fun j => .decl (i + 1 + j)
-
-def predApp (i n : Nat) : SApp := ⟨.decl i, (List.range n).map .comp⟩
+def predApp (i n : Nat) : NApp := ⟨i, (List.range n).map .key⟩
 \end{lean}
-\code{reqEnv} is the environment of the requirements. It binds the formals to the components, and
-then the predicates declared before $P$, which are $i+1, \ldots, k-1$. For \code{CardId} ($i = 0$,
-$n = 2$, $k = 5$), \code{reqEnv} is
-$[t_0, t_1, \code{CardType}, \code{PurchaseId}, \code{CustId}, \code{ItemId}]$. The requirement
-$\db{4}(\db{0})$ resolves to $\code{CustId}(t_0)$, so
+\code{formalEnv 0 n} binds the formals of the signature to \code{key 0}, \ldots, \code{key (n-1)},
+as in \code{argOk} (\cref{sec:normal-forms}). A signature mentions no other index variable. For
+\code{CardId} ($i = 4$, $n = 2$), the requirement $\glob{1}(\db{0})$ resolves to $\code{CustId}(t_0)$,
+so
 \[
   E = [\,\code{CardId}(t_0, t_1),\ \code{CustId}(t_0)\,].
 \]
 The other four predicates have no requirements, so for each of them $E$ is just $[P(t_0)]$.
 
 \paragraph{Guards.}
-A guard is \code{true} or a predicate application. \code{resolve σ α} replaces the atoms of
-$\alpha$ by their symbolic values. A guard is \emph{justified} if it is \code{true} or if it
-resolves to one of the facts in $E$. It is the \emph{predicate guard} if it resolves to exactly
-$P(t_0, \ldots, t_{n-1})$:
-\begin{lean}
-def guardOk (E : List SApp) (env : List SVal) : Formula → Bool
-  | .true => true
-  | .app α =>
-    match resolve env α with
-    | some a => E.contains a
-    | none => false
-
-def isPredGuard (i n : Nat) (env : List SVal) : Formula → Bool
-  | .app α => resolve env α == some (predApp i n)
-  | .true => false
-\end{lean}
-Guards are compared with the facts by syntactic equality. This is enough because both are written
-in the same symbolic values. \code{resolve\_holds} shows that a guard and its resolution hold for
-the same $\eta$ and $\overline{t}$.
+A guard on the path is \emph{justified} if it is one of the facts in $E$, and it is the
+\emph{predicate guard} if it is exactly $P(t_0, \ldots, t_{n-1})$. Both are syntactic comparisons of
+\code{NApp}s. This is enough because the guards and the facts are written in the same terms: a
+declared predicate applied to components and literals. A guard \code{true} was dropped by the
+normalizer, so it needs no justification.
 
 \paragraph{Populated value types.}
 The value at the location must never be empty, because \code{\$DATA} sees only what is stored.
-\code{pop} decides symbolically that every member of a type is a nonempty instance:
+\code{pop} decides that every member of a normal form is a nonempty instance:
 \begin{lean}
-def pop : Nat → List SVal → List SClosure → Ty → Bool
-  | 0, _, _, _ => false
-  | n + 1, σ, δ, τ =>
-    match unfold n σ δ τ [] with
-    | some (_, _, .refine _ _ _) => true
-    | some (σ', δ', .record fs) => fs.any fun f => pop n σ' δ' f.2
-    | _ => false
+mutual
+def pop : NTy → Bool
+  | .refine .. => true
+  | .record fs _ => popFields fs
+  | .dict .. => false
+def popFields : List (String × NTy) → Bool
+  | [] => false
+  | (_, N) :: fs => pop N || popFields fs
+end
 \end{lean}
 A refinement denotes leaves, which hold a string. A record is nonempty if one of its fields is. A
 dictionary is never populated, because the empty instance is a member whenever no key is required.
-This is the kind $\populated$ of \cref{sec:kinds}, computed after evaluation, so that it sees
+This is the kind $\populated$ of \cref{sec:kinds}, computed on the normal form, so that it sees
 through type variables and applications. ``Populated'' does not mean that the type has members,
-only that every member stores something:
-\begin{lean}
-theorem pop_sound {η : Env} {ts : List String} : ∀ (n : Nat) (σ : List SVal) (δ : List SClosure)
-    (τ : Ty) (I : Instance), pop n σ δ τ = true →
-    Ty.Mem (σ.map (SVal.den η ts)) (SClosure.denList η ts δ) τ [] I → I.Nonempty
-\end{lean}
+only that every member stores something (\code{pop\_sound}).
 
 \paragraph{The conditions.}
 \code{locCheck} puts the pieces together:
 \begin{lean}
-def locCheck (S : Schema) (i : Nat) (π : List Seg) (fuel : Nat := defaultFuel) : Bool :=
-  match S.ctx[i]? with
-  | some (.var _ (.pred sig)) =>
-    let k := S.ctx.length
+def locCheck (Δ : PCtx) (N : NTy) (i : Nat) (π : List Seg) : Bool :=
+  match Δ[i]? with
+  | some (_, sig) =>
     let n := sig.arity
-    let E := predApp i n :: sig.reqs.filterMap (resolve (reqEnv k i n))
-    match walk fuel ((List.range k).map .decl) [] S.body π with
-    | some (lvs, σf, δf, τf) =>
-      lvs.any (fun lv => lv.guards.any (isPredGuard i n lv.env)) &&
+    let E := predApp i n :: sig.reqs.filterMap (resolveApp (formalEnv 0 n))
+    match walk n [] N π with
+    | some (lvs, Nf) =>
+      lvs.any (fun lv => lv.guards.contains (predApp i n)) &&
       (List.range n).all (fun m => lvs.any (·.comp == m)) &&
       lvs.all (fun lv => lv.mode == .total && decide (lv.comp < n) &&
-        StrSort.le (sig.sorts.getD lv.comp .str) lv.sort && lv.guards.all (guardOk E lv.env)) &&
-      pop fuel σf δf τf
+        StrSort.le (sig.sorts.getD lv.comp .str) lv.sort && lv.guards.all E.contains) &&
+      pop Nf
     | none => false
-  | _ => false
+  | none => false
 \end{lean}
-The walk starts from the body with $\sigma_0$ and $\delta_0$. If it fails, the template is
-rejected. Otherwise it returns the levels $\ell_1, \ldots, \ell_d$ and the value type $\tau_f$ at
-the end, and the template is accepted when the following four conditions hold.
+The walk starts at the root of the normal form with no components. If it fails, the template is
+rejected. Otherwise it returns the levels $\ell_1, \ldots, \ell_d$ and the value type $N_f$ at the
+end, and the template is accepted when the following four conditions hold.
 \begin{enumerate}
 \item \emph{Guarded}: some level has the predicate guard $P(t_0, \ldots, t_{n-1})$.
 \item \emph{Covered}: every component $t_m$ with $m < n$ is the key of some level.
 \item \emph{Open}: every level is total, and its key is a component $t_k$ with $k < n$ whose
   formal's sort is a subsort of the key sort. Every guard of the level is justified.
-\item \emph{Populated}: \code{pop} holds of $\tau_f$.
+\item \emph{Populated}: \code{pop} holds of $N_f$.
 \end{enumerate}
 
 \paragraph{Why the check is sound.}
 The two directions of the equivalence use different conditions.
 
-\emph{From the tuple to the data.} Suppose $\overline{t} \in \eta(P)$. By condition~3, every level
+\emph{From the tuple to the data.} Suppose $\overline{t} \in \rho(i)$. By condition~3, every level
 is \emph{open} for $\overline{t}$ (\code{Level.Open}). It is total. Its key sort admits its key,
 because the formal's sort admits $t_k$ and is a subsort of the key sort (\code{le\_admits}). Its
-guards hold, because each is \code{true} or a fact in $E$. A total dictionary maps every string
-that its key sort admits and that satisfies its guards to a value of its value type. Level by
-level, then, the sub-instance at the location belongs to $\tau_f$:
+guards hold, because each is a fact in $E$. A total dictionary maps every string that its key sort
+admits and that satisfies its guards to a value of its value type. Level by level, then, the
+sub-instance at the location belongs to $N_f$:
 \begin{lean}
-theorem walk_forward : ∀ (n : Nat) (σ : List SVal) (δ : List SClosure) (τ : Ty) (π : List Seg)
-    (lvs : List Level) (σf : List SVal) (δf : List SClosure) (τf : Ty) (I : Instance),
-    walk n σ δ τ π = some (lvs, σf, δf, τf) →
-    Ty.Mem (σ.map (SVal.den η ts)) (SClosure.denList η ts δ) τ [] I →
-    (∀ lv ∈ lvs, lv.Open η ts) →
-    Ty.Mem (σf.map (SVal.den η ts)) (SClosure.denList η ts δf) τf [] (I.subPath (Seg.inst ts π))
+theorem walk_forward (hn : ts.length = n) : ∀ (π : List Seg) (comps : List Nat) (N : NTy)
+    (lvs : List Level) (Nf : NTy) (I : Instance),
+    walk n comps N π = some (lvs, Nf) → NTy.Mem ρ (keysOf ts comps) N I →
+    (∀ lv ∈ lvs, lv.Open ρ ts) → ∃ keys, NTy.Mem ρ keys Nf (I.subPath (Seg.inst ts π))
 \end{lean}
 By condition~4 and \code{pop\_sound}, that sub-instance is nonempty, so $I$ is active at the
 location.
 
 \emph{From the data to the tuple.} Suppose $I$ is active at the location. Then every key along the
-location is present, and in both modes the keys present in a dictionary satisfy its guards:
+location is present. In both modes the keys present in a dictionary satisfy its guards, and are
+nonempty strings:
 \begin{lean}
-theorem walk_backward : ∀ (n : Nat) (σ : List SVal) (δ : List SClosure) (τ : Ty) (π : List Seg)
-    (lvs : List Level) (σf : List SVal) (δf : List SClosure) (τf : Ty) (I : Instance),
-    walk n σ δ τ π = some (lvs, σf, δf, τf) →
-    Ty.Mem (σ.map (SVal.den η ts)) (SClosure.denList η ts δ) τ [] I →
+theorem walk_backward (hn : ts.length = n) : ∀ (π : List Seg) (comps : List Nat) (N : NTy)
+    (lvs : List Level) (Nf : NTy) (I : Instance),
+    walk n comps N π = some (lvs, Nf) → NTy.Mem ρ (keysOf ts comps) N I →
     (I.subPath (Seg.inst ts π)).Nonempty →
-    ∀ lv ∈ lvs, ∀ φ ∈ lv.guards, φ.Holds (lv.env.map (SVal.den η ts))
+    ∀ lv ∈ lvs, (∀ a ∈ lv.guards, a.Holds ρ ts) ∧ ts.getD lv.comp "" ≠ ""
 \end{lean}
 By condition~1, one of these guards is $P(\overline{t})$. Conditions~3 and~4 are not needed in this
-direction. Condition~2 is needed in neither. It serves \code{observe\_nonempty}: a key that is
-present is never empty (\code{walk\_keys}), and every component is a key, so every component is
-nonempty.
+direction. Condition~2 is needed in neither. It serves \code{observe\_nonempty}: every component is
+a key, so every component is nonempty.
 
+The theorem \code{locCheck\_sound} combines the two directions for a database that belongs to the
+normal form. Then \code{Schema.conforms\_iff} transfers the result to the schema:
 \begin{theorem}[\code{locCheck\_sound}, \code{Schema.observe}]
-If \code{S.observable = true}, $\eta \models \Omega_S$ and $I \in \sem{S}_\eta$, then for every
-predicate $P$ of $S$ and every tuple $\overline{t}$ of its arity,
-$\overline{t} \in \eta(P)$ if and only if $I$ is active at the location of $\overline{t}$.
+If \code{S.observable = true}, $\rho \models \Delta_S$ and $I \in \sem{S}_\rho$, then for every
+predicate $i$ of $S$ and every tuple $\overline{t}$ of its arity,
+$\overline{t} \in \rho(i)$ if and only if $I$ is active at the location of $\overline{t}$.
 \end{theorem}
 In Lean:
 \begin{lean}
-theorem Schema.observe {S : Schema} (hS : S.observable = true) {η : Env} {I : Instance}
-    (hη : η.Sat S.ctx) (hI : S.Conforms η I) {i : Nat} {x : String} {sig : PredSig}
-    (hi : S.ctx[i]? = some (.var x (.pred sig))) {R : List String → Prop}
-    (hR : η[i]? = some (.rel R)) {ts : List String} (hts : ts.length = sig.arity) :
-    R ts ↔ I.Active (Seg.inst ts (S.locate i))
+theorem Schema.observe {S : Schema} (hS : S.observable = true)
+    {ρ : Interp} {I : Instance} (hρ : ρ.Sat S.preds) (hI : S.Conforms ρ I) {i : Nat} {P : String}
+    {sig : PredSig} (hi : S.preds[i]? = some (P, sig)) {ts : List String}
+    (hts : ts.length = sig.arity) :
+    ρ.get i ts ↔ I.Active (Seg.inst ts (S.locate i))
 \end{lean}
 
 \paragraph{Why each condition is needed.}
@@ -624,10 +745,10 @@ Each of conditions 1, 3 and 4 rules out a counterexample to the theorem. Each sc
 pinned in \code{Reject.lean}, with the message of \cref{tab:obs-messages}.
 \begin{itemize}
 \item \emph{Total.} In \code{subsetOnly}, \code{codes} is \code{\{ [c :\ str] in Code(c) :\ "*" \}}.
-  Take $\eta(\code{Code}) = \{\texttt{"A"}\}$ and $I = \emptyset$. A subset dictionary may be empty,
+  Take $\rho(\code{Code}) = \{\texttt{"A"}\}$ and $I = \emptyset$. A subset dictionary may be empty,
   so $I$ conforms. \code{Code("A")} holds, but \code{\$DATA(\textasciicircum{}codes("A"))} is 0.
 \item \emph{Key sort.} In \code{keySort}, \code{codes} is \code{\{ [c :\ str+] Code(c) :\ "*" \}},
-  but the formal of \code{Code} has sort \code{str}. Take $\eta(\code{Code}) = \{\texttt{""}\}$
+  but the formal of \code{Code} has sort \code{str}. Take $\rho(\code{Code}) = \{\texttt{""}\}$
   and $I = \emptyset$. The dictionary is total only over nonempty strings, so $I$ conforms, and
   \code{Code("")} holds with nothing stored. Declaring \code{Code(c :\ str+)} fixes it.
 \item \emph{Justified guards.} In \code{unjustifiedGuard},
@@ -636,17 +757,17 @@ predicates Region(r : str) Store(r : str, s : str) end
 in { regions : { [r : str] Region(r) :
        { name : str, stores : { [s : str] Store(r, s) : "*" } } } }
 \end{lean}
-  take $\eta(\code{Region}) = \emptyset$, $\eta(\code{Store}) = \{(\texttt{"r1"},
-  \texttt{"s1"})\}$ and $I = \emptyset$. This $\eta$ satisfies the context, and $I$ conforms,
+  take $\rho(\code{Region}) = \emptyset$, $\rho(\code{Store}) = \{(\texttt{"r1"},
+  \texttt{"s1"})\}$ and $I = \emptyset$. This $\rho$ satisfies $\Delta_S$, and $I$ conforms,
   because \code{regions} must have an entry only for each region. \code{Store("r1","s1")} holds
   with nothing stored. For \code{Store}, $E = [\code{Store}(t_0, t_1)]$, and the guard
   $\code{Region}(t_0)$ of the outer level is not in it. Declaring
   \code{Store(r :\ str, s :\ str | Region(r))} adds $\code{Region}(t_0)$ to $E$. Then
-  $\eta \models \Omega_S$ forces \code{Region("r1")}, so \code{regions} must have an entry at
+  $\rho \models \Delta_S$ forces \code{Region("r1")}, so \code{regions} must have an entry at
   \code{r1}, and its \code{stores} must have an entry at \code{s1}. The corrected schema is
   \code{Accept.regions}, where \code{Store} is at \code{\textasciicircum{}regions(r,"stores",s)}.
 \item \emph{Populated.} In \code{customersWithoutData}, a customer is
-  \code{\{ cards :\ \{ [k :\ str] :\ str \} \}}. Take $\eta(\code{CustId}) = \{\texttt{"C1"}\}$
+  \code{\{ cards :\ \{ [k :\ str] :\ str \} \}}. Take $\rho(\code{CustId}) = \{\texttt{"C1"}\}$
   and $I = \emptyset$. The entry for \code{C1} must be a record whose only field is a subset
   dictionary, and the empty instance is one, so \code{CustId("C1")} holds with nothing stored.
 \item \emph{Guarded.} Without a guard $P(\overline{t})$ on the path, a key may be present without
@@ -656,24 +777,20 @@ in { regions : { [r : str] Region(r) :
 
 \begin{example}[the location of \code{CardId}]
 \label{ex:cardid}
-The search proposes \code{[customers, comp 0, card, comp 1]}. The walk
-proceeds as follows.
+The search proposes \code{[customers, comp 0, card, comp 1]}. In the normal form
+(\cref{sec:normal-forms}) the walk proceeds as follows.
 \begin{enumerate}
-\item The body unfolds to the top-level record, as in \cref{ex:unfold-customer}. The segment
-  \code{customers} selects the field \code{customers}, a dictionary
-  $\gdict{x}{\str}{\code{CustId(x)}}{\code{(Customer x)}}$.
-\item The segment \code{comp 0} makes its key $t_0$. This gives the level $\ell_1$: key sort
-  \code{str}, total, key component 0, and the guard $\db{4}(\db{0})$ in
-  $[t_0, \code{CardId}, \ldots, \code{ItemId}]$, which resolves to $\code{CustId}(t_0)$. The walk
-  continues with \code{(Customer x)}.
-\item \code{(Customer x)} unfolds to the record $\{\code{name}, \code{purchases}, \code{card}\}$
-  (\cref{ex:unfold-customer}). The segment \code{card} selects the field \code{card}, a dictionary
-  $\gdict{\code{card}}{\str}{\code{CardId(cust, card)}}{\code{Card}}$.
-\item The segment \code{comp 1} makes its key $t_1$. This gives the level $\ell_2$: key sort
-  \code{str}, total, key component 1, and the guard $\db{2}(\db{1}, \db{0})$ in
-  $[t_1, t_0, \code{CardId}, \ldots, \code{ItemId}]$, which resolves to $\code{CardId}(t_0, t_1)$.
-  The template ends here. The value type is \code{Card}, which is $\db{1}$ in
-  $\delta = [\code{Purchase}, \code{Card}]$.
+\item The segment \code{customers} selects the field \code{customers} of the root record, a
+  dictionary with the guard $\code{CustId}(\code{key 0})$.
+\item The segment \code{comp 0} makes its key $t_0$, so \code{comps} is $[0]$. This gives the level
+  $\ell_1$: key sort \code{str}, total, key component 0, and the guard renamed to
+  $\code{CustId}(t_0)$. The walk continues with the value type, the record that \code{Customer}
+  describes.
+\item The segment \code{card} selects its field \code{card}, a dictionary with the guard
+  $\code{CardId}(\code{key 0}, \code{key 1})$.
+\item The segment \code{comp 1} makes its key $t_1$, so \code{comps} is $[0, 1]$. This gives the
+  level $\ell_2$: key sort \code{str}, total, key component 1, and the guard
+  $\code{CardId}(t_0, t_1)$. The template ends here, at the record that \code{Card} describes.
 \end{enumerate}
 With $E = [\code{CardId}(t_0, t_1), \code{CustId}(t_0)]$, the conditions hold.
 \begin{enumerate}
@@ -682,15 +799,17 @@ With $E = [\code{CardId}(t_0, t_1), \code{CustId}(t_0)]$, the conditions hold.
 \item Both levels are total, their keys are components 0 and 1, both less than 2, and both formals
   and both key sorts are \code{str}. The guard of $\ell_1$, $\code{CustId}(t_0)$, is the
   requirement of \code{CardId}, and the guard of $\ell_2$ is \code{CardId} itself. Both are in $E$.
-\item $\db{1}$ unfolds to the record
-  \code{\{ billingAddr :\ str, cardType :\ \{ x :\ str | CardType(x) \} \}}. Its field
-  \code{billingAddr} is populated, because \code{str} as a type is the refinement
-  $\refine{\_}{\str}{\true}$.
+\item The value type is the record \code{\{ billingAddr :\ str, cardType :\ \{ x :\ str |
+  CardType(x) \} \}}. Its field \code{billingAddr} is populated, because \code{str} as a type is a
+  refinement.
 \end{enumerate}
 So in every conforming database, $\code{CardId}(c, k)$ holds exactly when
 \code{\$DATA(\textasciicircum{}customers(c,"card",k))} is nonzero. The guard of $\ell_1$ is
 justified only by the requirement \code{| CustId(cust)} in the signature of \code{CardId}. Without
-it, \code{CardId} would fail as \code{Store} does in \code{unjustifiedGuard}.
+it, \code{CardId} would fail as \code{Store} does in \code{unjustifiedGuard}. In the schema, the
+guard of \code{card} is \code{CardId(cust, card)}, where \code{cust} is the parameter of
+\code{Customer}. The normalizer has already replaced the parameter by the key of \code{customers},
+so the check needs no environment to see that the guard is about $t_0$.
 \end{example}
 
 The other four predicates of the e-commerce schema each have a single level:
@@ -700,22 +819,23 @@ The other four predicates of the e-commerce schema each have a single level:
 \toprule
 Predicate & Location & Value type at the end & Why it is populated \\
 \midrule
-\code{CardType} & \code{\textasciicircum{}cardTypes(cardType)} & \code{"*"} & a refinement \\
-\code{PurchaseId} & \code{\textasciicircum{}purchaseIds(purchase)} & \code{"*"} & a refinement \\
-\code{CustId} & \code{\textasciicircum{}customers(cust)} & \code{(Customer x)} &
-  unfolds to a record with \code{name :\ str} \\
 \code{ItemId} & \code{\textasciicircum{}items(item)} & \code{\{ name, description :\ str \}} &
   a record of refinements \\
+\code{CustId} & \code{\textasciicircum{}customers(cust)} & the record of \code{Customer} &
+  its field \code{name :\ str} \\
+\code{PurchaseId} & \code{\textasciicircum{}purchaseIds(purchase)} & \code{"*"} & a refinement \\
+\code{CardType} & \code{\textasciicircum{}cardTypes(cardType)} & \code{"*"} & a refinement \\
 \bottomrule
 \end{tabular}
 \end{center}
 
 \paragraph{The search.}
-\code{explore} lists the dictionaries that are reachable from the body through records and
-dictionaries, unfolding types on the way. It gives the key of the dictionary at depth $\ell$,
-counting dictionaries only, the placeholder \code{comp ℓ}, written $k_\ell$ below. For each
-dictionary it returns the path, the names of the keys, the environment of the guards, and the
-guards. For the e-commerce schema it finds nine dictionaries:
+\code{explore} lists the dictionaries of the normal form, through records and dictionaries. In the
+path of each, the key of the dictionary at level $\ell$ is the placeholder \code{comp ℓ}, written
+$k_\ell$ below. Since the guards of the normal form already number the keys by level, a guard needs
+no renaming to be compared with the path. For each dictionary \code{explore} returns the path, the
+names of the keys, the guards and the provenance. For the e-commerce schema it finds nine
+dictionaries:
 \begin{center}
 \small
 \begin{tabular}{@{}lll@{}}
@@ -736,21 +856,22 @@ A guard $P(a_1, \ldots, a_n)$ of a dictionary yields a candidate for $P$ if its 
 of the path, distinct, and include every key of the path. The template then replaces each key
 placeholder by the position of that key among the arguments:
 \begin{lean}
-def template (path : List Seg) (args : List SVal) : Option (List Seg) :=
-  let keys := args.filterMap fun | .comp ℓ => some ℓ | _ => none
-  let levels := path.filterMap fun | .comp ℓ => some ℓ | _ => none
+def template (path : List Seg) (args : List NAtom) : Option (List Seg) :=
+  let keys := args.filterMap fun | .key ℓ => some ℓ | .lit _ => none
+  let levels := path.filterMap fun | .comp ℓ => some ℓ | .field _ => none
   if keys.length == args.length && keys.Nodup && levels.all (keys.contains ·) then
     some (path.map fun
       | .comp ℓ => .comp (keys.idxOf ℓ)
       | s => s)
   else none
 \end{lean}
-\code{candidates S i} lists the candidates for predicate $i$ in the order of \code{explore}, which
-is the order of the fields. \code{locate} takes the first one that passes the check, or the empty
-template if none does. The walk fails on the empty template, so the check then fails too:
+\code{candidates N i} lists the candidates for predicate $i$ in the order of \code{explore}, which
+is the order of the fields. \code{locateIn} takes the first one that passes the check, or the empty
+template if none does. The walk fails on the empty template, so the check then fails too.
+\code{Schema.locate S i} is \code{locateIn} on the normal form of \code{S}:
 \begin{lean}
-def _root_.SchemaTypes.Surface.Schema.locate (S : Schema) (i : Nat) : List Seg :=
-  ((candidates S i).find? (locCheck S i)).getD []
+def locateIn (Δ : PCtx) (N : NTy) (i : Nat) : List Seg :=
+  ((candidates N i).find? (locCheck Δ N i)).getD []
 \end{lean}
 Some examples:
 \begin{itemize}
@@ -777,15 +898,28 @@ example ones that continue into a total dictionary guarded by \code{true} and ke
 component. No schema needs these.
 
 \paragraph{Explaining a failure.}
-\code{observableCheck} checks the predicates in the order $0, \ldots, k-1$, that is, last-declared
-first, and reports the first that fails. If the search found a candidate, \code{explain} says why
-the first candidate fails. It reports the first level, in path order, that is not open, and
-otherwise the value type. If the search found no candidate, \code{unlocated} finds a dictionary
-guarded by $P$, if there is one, and says why it is not a candidate.
-\Cref{tab:obs-messages} lists the forms of the messages. In \code{explain}, the location is
-printed up to the offending dictionary, with the predicate's formals for the components. In
-\code{unlocated}, it is printed with the dictionary's own key names, since some of its keys are
-not components.
+\code{observableCheck} normalizes the schema, checks the predicates in declaration order, and
+reports the first that fails. If the search found a candidate, \code{explain} says why the first
+candidate fails. It reports the first level, in path order, that is not open, and otherwise the
+value type. If the search found no candidate, \code{unlocated} finds a dictionary guarded by $P$, if
+there is one, and says why it is not a candidate. \Cref{tab:obs-messages} lists the forms of the
+messages. In \code{explain}, the location is printed up to the offending dictionary, with the
+predicate's formals for the components. In \code{unlocated}, it is printed with the dictionary's own
+key names, since some of its keys are not components. If the dictionary was written in a type
+definition, the location is followed by ``\code{, written in type D,}''. For example, in
+\code{Reject.tagsInDefinition},
+\begin{lean}
+predicates Tag(t : str) end
+type Tagged = (P : pred (x : str)) => { tags : { [t : str] P(t) : "*" } }
+in { items : { [i : str] : (Tagged Tag) } }
+\end{lean}
+fails with
+\begin{leanout}
+Tag is not observable: the dictionary at ^items(i,"tags",t), written in type Tagged, is
+guarded by Tag, but its location also depends on i, which Tag does not determine
+\end{leanout}
+The guard is written \code{P(t)}, but the message names \code{Tag}, the predicate passed for
+\code{P}, because the normal form has already instantiated \code{P}.
 
 \begin{table}[tbp]
 \centering
@@ -795,19 +929,24 @@ not components.
 Cause & Message & Example \\
 \midrule
 \multicolumn{3}{@{}l}{\emph{The first candidate fails} (\code{explain})} \\
-subset dictionary & \code{the dictionary at L is a subset dictionary (written with `in`), so it need not have an entry for every tuple of P} & \code{subsetOnly} \\
+subset dictionary & \code{the dictionary at L is a subset dictionary (written with `in`), so it need not have an entry for every tuple of P} & \code{subsetOnly}, \code{keyedSubset} \\
 key sort & \code{the key sort of the dictionary at L does not admit every value of x} & \code{keySort} \\
 guard & \code{the guard G of the dictionary at L does not follow from P(…) and the requirements of P} & \code{unjustifiedGuard} \\
 value type & \code{the values of the dictionary at L are not populated, so an entry may store nothing} & \code{customersWithout\-Data} \\
 \midrule
 \multicolumn{3}{@{}l}{\emph{No candidate} (\code{unlocated})} \\
 no guard & \code{no dictionary is guarded by P} & \code{noDictionary} \\
-missing key & \code{the dictionary at L is guarded by P, but its location also depends on x, which P does not determine} & \code{tagsUnderItems} \\
+missing key & \code{the dictionary at L is guarded by P, but its location also depends on x, which P does not determine} & \code{tagsUnderItems}, \code{tagsInDefinition} \\
 other arguments & \code{the dictionary at L is guarded by P, but not with distinct keys as its arguments} & \code{literalArg} \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{No normal form} (\code{observableCheck})} \\
+fuel & \code{the body of the schema could not be normalized} & --- \\
 \bottomrule
 \end{tabularx}
-\caption{The forms of the observability messages. Each begins with
-  ``\code{P is not observable:}''. The examples are in \code{Examples/Reject.lean}.}
+\caption{The forms of the observability messages. Each but the last begins with
+  ``\code{P is not observable:}''. \code{L} is a location, followed by
+  ``\code{, written in type D,}'' if the dictionary was written in the definition \code{D}. The
+  examples are in \code{Examples/Reject.lean}.}
 \label{tab:obs-messages}
 \end{table}
 
@@ -824,23 +963,9 @@ distinct keys as its arguments
 \end{leanout}
 because a location cannot be computed from the second component: it is fixed to \code{"on"}.
 
-\paragraph{Fuel.}
-\code{unfold}, \code{walk}, \code{pop} and \code{explore} recurse on a natural number, the
-\emph{fuel}, rather than on the type. Lean must see that they terminate, and they do not recurse
-on subterms: a type variable continues with its definition. Type definitions are not recursive,
-since in $\letin{X}{\tau}{\sigma}$ the variable $X$ is bound in $\sigma$ only. For a well-kinded schema,
-evaluation terminates, since the type level is a simply kinded $\lambda$-calculus. This is not
-proven in Lean, and the fuel makes it unnecessary. The functions are defined on all types, including ill-kinded ones such as
-$(\tabs{X}{\kappa}{X\,X})\,(\tabs{X}{\kappa}{X\,X})$, on which evaluation does not terminate.
-\code{walk} passes its remaining fuel to \code{unfold} at each level, so the fuel bounds both the
-number of steps of each unfolding and the depth of the walk. The default is 10{,}000
-(\code{defaultFuel}). When the fuel runs out, the result is \code{none} or \code{false}, so the
-check fails. The fuel can only make the check more conservative, never wrong. The \code{schema}
-command runs the kind checker first, so the check meets only well-kinded schemas.
-
 \paragraph{The \code{schema} command.}
-The command runs \code{observableCheck} after the kind checker, and adds the theorem
-\code{N.observable :\ N.observable = true}, proven by \code{Eq.refl true} like
+The command runs \code{observableCheck} after the kind checker and the normalizer, and adds the
+theorem \code{N.observable :\ N.observable = true}, proven by \code{Eq.refl true} like
 \code{N.isSchema}. With \code{Schema.observe}, this theorem lets a proof turn any predicate
 condition of a specification into a \code{\$DATA} test. Several of the F\# tests are not
 observable, because they test the kind checker on schemas that store nothing at all. They are
@@ -886,21 +1011,20 @@ transactions are not modeled.
 
 \paragraph{The statement.}
 The predicates of a schema $S$ are its parameters (\cref{sec:schema-judgment}). They form the
-context $\Omega_S = P_1 : \pred{S_1}, \ldots, P_n : \pred{S_n}$, and the body $\tau_S$ is a proper
-type in $\Omega_S$. For each $\eta \models \Omega_S$, write $\sem{S}_\eta$ for
-$\sem{\tau_S}_\eta$. Preservation quantifies the predicates \emph{outside} the program. An
-environment $\eta \models \Omega_S$ is fixed before the command runs, and the same $\eta$ is used
+predicate context $\Delta_S = P_1 : \pred{S_1}, \ldots, P_n : \pred{S_n}$, and the body $\tau_S$ is
+a proper type in $\Delta_S$. Preservation quantifies the predicates \emph{outside} the program. An
+interpretation $\rho \models \Delta_S$ is fixed before the command runs, and the same $\rho$ is used
 for the instance before and after:
 \[
-  \forall \eta \models \Omega_S.\ \forall I\ L.\quad
-  I \in \sem{S}_\eta \ \Longrightarrow\ I' \in \sem{S}_\eta,
+  \forall \rho \models \Delta_S.\ \forall I\ L.\quad
+  I \in \sem{S}_\rho \ \Longrightarrow\ I' \in \sem{S}_\rho,
 \]
 where $I'$ is the database after running $c$ from the database $I$ and the local variables $L$.
 A command that changes what the predicates must denote, such as a routine that adds a customer,
-satisfies the same statement with an incremental update of $\eta$ in the conclusion. The update is
-computed from $\eta$ and the inputs of the command, for example
-$\eta' = \eta[\mathit{CustId} \mapsto \eta(\mathit{CustId}) \cup \{L(\code{c})\}]$. The proof
-then also shows $\eta' \models \Omega_S$. Since $\tau_S$ contains no unions, nothing else in the
+satisfies the same statement with an incremental update of $\rho$ in the conclusion. The update is
+computed from $\rho$ and the inputs of the command, for example
+$\rho' = \rho[\mathit{CustId} \mapsto \rho(\mathit{CustId}) \cup \{L(\code{c})\}]$. The proof
+then also shows $\rho' \models \Delta_S$. Since $\tau_S$ contains no unions, nothing else in the
 conformance of the database is chosen existentially: a routine that adds a purchase to a customer
 changes no predicate, because the customer's purchases form a subset dictionary.
 
@@ -908,12 +1032,12 @@ Keeping the predicates outside means the interpretation of the predicates stays 
 sequence of MUMPS operations, or changes only by the explicit updates of the operations that
 change it. A proof never has to construct a new witness for the whole database, and sequential
 composition composes the updates. The statement also implies the existential one,
-$I \in \sem{S} \Rightarrow I' \in \sem{S}$, where $\sem{S} = \bigcup_{\eta \models \Omega_S}
-\sem{S}_\eta$ is the set of instances that conform to $S$ under some interpretation of its
+$I \in \sem{S} \Rightarrow I' \in \sem{S}$, where $\sem{S} = \bigcup_{\rho \models \Delta_S}
+\sem{S}_\rho$ is the set of instances that conform to $S$ under some interpretation of its
 predicates. This is also what the specification's reading of the \code{predicates} block as
 nested unions gives. The converse fails. The existential statement accepts a routine that replaces every
 customer key, since some new interpretation of \code{CustId} fits the result. The statement with
-the predicates outside makes such a change visible as an update of $\eta$.
+the predicates outside makes such a change visible as an update of $\rho$.
 
 The statement above is about a command run from arbitrary local variables. In practice the unit
 of specification is a \emph{function}, and the statement is made precise in the next subsection.
@@ -954,17 +1078,19 @@ function's parameters and literals.
 A case is a triple in the sense of Hoare logic, with the schema built in:
 \[
 \begin{array}{l}
-  \forall \overline{v}\ \eta\ I\ L.\quad
+  \forall \overline{v}\ \rho\ I\ L.\quad
   \overline{v} \in \sem{\overline{c}} \ \wedge\
-  \eta \models \Omega_S \ \wedge\ I \in \sem{S}_\eta \ \wedge\ \mathit{requires}(\overline{v}, \eta, I)
+  \rho \models \Delta_S \ \wedge\ I \in \sem{S}_\rho \ \wedge\ \mathit{requires}(\overline{v}, \rho, I)
   \ \Longrightarrow \\
-  \qquad \exists I'.\ \mathit{call}(\overline{v}, I, L) = \ok{I'} \ \wedge\ \eta' \models \Omega_S \ \wedge\
-  I' \in \sem{S}_{\eta'} \ \wedge\ \mathit{ensures}(\overline{v}, \eta', I'),
+  \qquad \exists I'.\ \mathit{call}(\overline{v}, I, L) = \ok{I'} \ \wedge\ \rho' \models \Delta_S \ \wedge\
+  I' \in \sem{S}_{\rho'} \ \wedge\ \mathit{ensures}(\overline{v}, \rho', I'),
 \end{array}
 \]
 where $\overline{v}$ are the arguments, $\overline{c}$ the sorts of the parameters,
-$L$ are the caller's local variables, and $\eta'$ is $\eta$
-with the case's tuples added and removed (\code{Case.Holds}). The call must complete without an
+$L$ are the caller's local variables, and $\rho'$ is $\rho$
+with the case's tuples added and removed (\code{Case.Holds}). A predicate \code{P} of a condition or
+an effect is the declared predicate \code{S.predIdx P}, its position in declaration order, so it
+is read and updated in $\rho$ at that position. The call must complete without an
 error. A function meets a specification when it meets every case (\code{Func.Meets}). Cases need
 not be exclusive or exhaustive: a call that matches no case has no guarantee.
 
@@ -1092,6 +1218,7 @@ files with several labels, no \code{DO} blocks, and no \code{QUIT} inside an \co
 \code{.m} files from disk would be a small addition to the commands.
 
 \subsection{An example: adding a card}
+\label{sec:addcard}
 
 \code{Examples/AddCard.lean} defines the function below with \code{mumps\_func}:
 \begin{leanout}
@@ -1118,15 +1245,15 @@ specification speaks only of predicates, while the function tests the database. 
 the schema is observable. \code{Examples/AddCard.lean} specializes \code{Schema.observe} to the
 three predicates involved:
 \begin{lean}
-theorem cardId_iff (hR : η[0]? = some (.rel R)) (c k : String) :
-    R [c, k] ↔ glo.Active ["customers", c, "card", k]
-theorem cardType_iff (hR : η[1]? = some (.rel R)) (t : String) :
-    R [t] ↔ glo.Active ["cardTypes", t]
-theorem custId_iff (hR : η[3]? = some (.rel R)) (c : String) :
-    R [c] ↔ glo.Active ["customers", c]
+theorem custId_iff (c : String) : ρ.get 1 [c] ↔ glo.Active ["customers", c]
+theorem cardType_iff (t : String) : ρ.get 3 [t] ↔ glo.Active ["cardTypes", t]
+theorem cardId_iff (c k : String) :
+    ρ.get 4 [c, k] ↔ glo.Active ["customers", c, "card", k]
 \end{lean}
-Each is proven in two lines, from \code{ECommerce.observable} and the locations
-\code{ECommerce.locate i}, which \code{decide} computes.
+for every $\rho \models \Delta_{\mathit{ECommerce}}$ and every conforming database \code{glo}.
+Each is proven in two lines, from the theorem \code{ECommerce.observable} and the locations
+\code{ECommerce.locate i}, which \code{decide} computes. The numbers 1, 3 and 4 are the positions of the predicates in declaration
+order, so they can be read off the \code{predicates} block.
 
 \paragraph{The case \code{present}.}
 If the card is already there, the call changes nothing, so the database still conforms under the
@@ -1148,9 +1275,18 @@ An earlier version of the case required \code{\$DATA(\textasciicircum{}customers
 \code{CustId(c)} did not imply it, and derived the other two facts by unfolding the schema. All
 three are now instances of one theorem.
 The database after the two \code{SET}s is then shown to conform once $(\code{c}, \code{k})$ is
-added to $\mathit{CardId}$, by unfolding the schema. Adding the tuple respects the signature of
-$\mathit{CardId}$, because \code{CustId(c)} holds, and the new key \code{k} is nonempty, because
-of its sort. The \code{ENSURES} conditions follow from the two \code{SET}s.
+added to $\mathit{CardId}$. Adding the tuple respects the signature of $\mathit{CardId}$, because
+\code{CustId(c)} holds, and the new key \code{k} is nonempty, because of its sort. The \code{ENSURES}
+conditions follow from the two \code{SET}s.
+
+Conformance is unfolded through the normal form (\cref{sec:normal-forms}). The proof rewrites the
+hypothesis \code{ECommerce.Conforms ρ glo} with the theorem
+\code{ECommerce.conforms\_iff ECommerce.normalize\_eq hρ}. The result is
+\code{NTy.Mem ρ [] ECommerce.normalForm glo}, and \code{simp} unfolds it one node at a time,
+without evaluating the type definitions \code{Customer}, \code{Purchase} and \code{Card}. The
+conformance of the final database is shown the same way, in the other direction. That direction
+needs $\rho' \models \Delta$ for the updated interpretation $\rho'$, so the proof establishes it
+first.
 
 \paragraph{A wrong specification.}
 The sorts of \code{c} and \code{t} are not needed, since \code{CustId(c)}, \code{CardId(c,k)} and
@@ -1175,9 +1311,9 @@ commands, which the statement does not cover.
 The following steps would extend the prototype.
 \begin{enumerate}
 \item \emph{Lemmas about the semantics.} Observability turns the preconditions of the add-card
-  proof into \code{\$DATA} tests, but the proof still unfolds the whole schema to show that the
-  final database conforms. Reusable lemmas would make such proofs shorter: locality (instances that agree below a location agree on
-  the clauses for the dictionaries and records along it), and the effect on $\sem{S}_\eta$ of adding
+  proof into \code{\$DATA} tests, but the proof still unfolds the whole normal form to show that
+  the final database conforms. Reusable lemmas would make such proofs shorter: locality (instances that agree below a location agree on
+  the clauses for the dictionaries and records along it), and the effect on $\sem{S}_\rho$ of adding
   a tuple to one predicate.
 \item \emph{Loops.} \code{FOR} loops over \code{\$ORDER}, with a semantics that allows
   non-termination (fuel, or a relational semantics). Preservation by a loop needs an invariant. A
@@ -1195,9 +1331,12 @@ The following steps would extend the prototype.
 \item \emph{Metatheory of kinding.} Substitution on types; weakening; substitution, in the form
   ``if $\kinding{\Omega, a : q}{\Gamma\shiftop}{\tau}{\kappa}$ and $\Omega \vdash e : q'$ with
   $q' \leq q$, then $\tau[e]$ has a subkind of $\kappa[e]$''; regularity (``$\Omega \vdash$ and
-  $\kinding{\Omega}{\Gamma}{\tau}{\kappa}$ imply $\Omega \vdash \kappa$''); and a semantics of kinds
+  $\kinding{\Omega}{\Gamma}{\tau}{\kappa}$ imply $\Omega \vdash \kappa$'', all relative to a fixed
+  $\Delta$); and a semantics of kinds
   with the soundness of $\populated$. The semantics of types does not depend on these, because it
-  uses closures instead of substitution.
+  uses closures instead of substitution. The soundness of kinding with respect to the semantics
+  would also prove that every schema normalizes, which the \code{schema} command now checks
+  (\cref{sec:normal-forms}).
 \end{enumerate}
 Readable schemas also make for readable theorems. \code{addCard.Meets ECommerce addCardSpec}
 refers to a schema written in the schema language, whose well-formedness is already a theorem, and

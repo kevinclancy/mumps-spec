@@ -3,9 +3,12 @@ import SchemaTypes.Surface.Syntax
 /-!
 # Contexts
 
+A predicate context `Δ` (`PCtx`) lists the declared predicates of a schema, in declaration order.
+It is fixed for a whole schema, and no binder changes it.
+
 A sort context `Ω` is a single list of entries, innermost first. An entry either binds an index
 variable (`Entry.var`) or records a hypothesis (`Entry.hyp`). Only `var` entries occupy de Bruijn
-slots. Each entry is in the scope of the entries after it in the list.
+slots. Each entry is in the scope of the entries after it in the list, and of `Δ`.
 
 A kind context `Γ` is a list of type variables and their kinds, innermost first. The kinds in `Γ`
 are in the scope of the current sort context, so `Γ` is shifted whenever an index variable is
@@ -67,15 +70,18 @@ instance (Ω : Ctx) (φ : Formula) : Decidable (Ω.Entails φ) :=
 
 end Ctx
 
-/-- The sort of an atom (rules `A-Var` and `A-Lit`). -/
-def Atom.sortIn (Ω : Ctx) : Atom → Option IdxSort
-  | .var i => Ω.lookup i
-  | .lit s => some (.str (.lit s))
+/-- The signature of the declared predicate `i`. -/
+def PCtx.sig? (Δ : PCtx) (i : Nat) : Option PredSig := Δ[i]?.map Prod.snd
 
-/-- The sort context declared by the `predicates` block of a schema. The last predicate declared is
-the innermost entry. -/
-def Schema.ctx (S : Schema) : Ctx :=
-  (S.preds.map fun (P, Sg) => Entry.var P (.pred Sg)).reverse
+/-- The names of the declared predicates, in declaration order. Used for printing. -/
+def PCtx.names (Δ : PCtx) : List String := Δ.map Prod.fst
+
+/-- The sort of an atom (rules `A-Var`, `A-Glob` and `A-Lit`). The signature of a declared
+predicate is closed, so it needs no shifting. -/
+def Atom.sortIn (Δ : PCtx) (Ω : Ctx) : Atom → Option IdxSort
+  | .var i => Ω.lookup i
+  | .glob i => (Δ.sig? i).map .pred
+  | .lit s => some (.str (.lit s))
 
 /-- Shift a kind context past one new index binder. -/
 def KCtx.shift (Γ : KCtx) : KCtx := Γ.map fun (X, κ) => (X, κ.shift)

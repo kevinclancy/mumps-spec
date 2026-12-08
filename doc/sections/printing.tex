@@ -9,8 +9,9 @@ the elaborator expanded.
 
 \subsection{Choosing names}
 
-The printer takes the list of names in scope, innermost first, and prints $\db{i}$ as the $i$-th
-name. Name hints are only hints: two binders may carry the same hint, and the inner one then
+The printer takes the names of the declared predicates, in declaration order, and the list of
+names in scope, innermost first. It prints $\glob{i}$ as the name of the $i$-th declared predicate
+and $\db{i}$ as the $i$-th name in scope. Name hints are only hints: two binders may carry the same hint, and the inner one then
 shadows the outer one. The printer handles shadowing in two ways.
 
 \paragraph{Binders in printed terms are renamed.}
@@ -28,13 +29,20 @@ predicates P(a : str) Q(a : str) end { d : { [x : str] P(x) : { [x' : str] Q(x')
 \end{leanout}
 The inner $x$ becomes $x'$, and the reference to it in $P(x')$ is printed accordingly. The anonymous
 hint \code{\_} is never renamed. Renaming is conservative: a binder is renamed even when the outer
-variable of the same name is not used inside it.
+variable of the same name is not used inside it. A binder is also renamed when its hint is the name
+of a declared predicate, so that the predicate keeps its name. In \code{Accept.shadowedPredicate}
+the parameter of
+\begin{lean}
+type Keyed = (P : pred (x : str)) => { [k : str] P(k) : … }
+\end{lean}
+is printed as \code{P'}, and the argument of \code{(Keyed P)}, the declared predicate, as \code{P}.
 
 \paragraph{Context variables in error messages are marked.}
 An error message prints formulas and kinds in a context whose binders the user has already seen,
 so renaming them would be confusing. Instead the innermost variable with a given name keeps its name,
 and each outer variable that it shadows gets a \code{✝} suffix (\code{displayNames}). This is the
-convention Lean uses for inaccessible hypotheses. In the message of \cref{sec:checker},
+convention Lean uses for inaccessible hypotheses. A declared predicate whose name is shadowed by a
+variable in scope is marked in the same way. In the message of \cref{sec:checker},
 \begin{leanout}
 ... (the context contains proofs of Q(x), P(x✝))
 \end{leanout}

@@ -7,6 +7,14 @@ proposition defined in \code{Context.lean} (\cref{fig:ctx}). Every rule is a con
 the rule of the specification. The documentation comment of each constructor gives the rule's name,
 for example \code{/-- `K-IndApp` -/} on \code{HasKind.iapp}.
 
+Every judgment except subsorting and subkinding is relative to the predicate context $\Delta$ of the
+schema (\cref{sec:globals}). It is fixed for a whole derivation, so every inductive judgment takes it
+as a parameter, as in \code{HasKind (Δ : PCtx) : Ctx → KCtx → Ty → Kind → Prop}, and no rule
+changes it. The table shows it; the rules leave it implicit, writing $\Omega \vdash \varphi \isprop$
+for $\Delta; \Omega \vdash \varphi \isprop$. Only rule \rulename{A-Glob} (\cref{fig:ctx}) and the
+formation of $\Delta$ itself look at it. Entailment and proof discharge do not need it, and do not
+take it.
+
 \begin{table}[htbp]
 \centering
 \begin{tabular}{lll}
@@ -14,18 +22,19 @@ for example \code{/-- `K-IndApp` -/} on \code{HasKind.iapp}.
 Judgment & Meaning & Lean \\
 \midrule
 $c \leq d$ & string subsorting & \code{StrSort.Le} \\
-$\Omega \vdash e : q$ & atom sorting & \code{Atom.sortIn} (a function) \\
+$\Delta; \Omega \vdash e : q$ & atom sorting & \code{Atom.sortIn} (a function) \\
 $\Omega \proves \varphi$ & entailment & \code{Ctx.Entails} \\
-$\Omega \vdash \varphi \isprop$ & formula formation & \code{WfFormula} \\
-$\Omega \vdash \varphi_1, \ldots, \varphi_k \ishyps$ & a sequence of hypotheses & \code{WfHyps} \\
-$\Omega \vdash q$ & sort formation & \code{WfSort} \\
-$\Omega \vdash$ & sort context formation & \code{WfCtx} \\
+$\Delta; \Omega \vdash \varphi \isprop$ & formula formation & \code{WfFormula} \\
+$\Delta; \Omega \vdash \varphi_1, \ldots, \varphi_k \ishyps$ & a sequence of hypotheses & \code{WfHyps} \\
+$\Delta; \Omega \vdash q$ & sort formation & \code{WfSort} \\
+$\Delta \vdash \Omega$ & sort context formation & \code{WfCtx} \\
+$\vdash \Delta$ & predicate context formation & \code{WfPCtx} \\
 $q \leq q'$ & subsorting & \code{IdxSort.Le} \\
-$\Omega \vdash \kappa$ & kind formation & \code{WfKind} \\
+$\Delta; \Omega \vdash \kappa$ & kind formation & \code{WfKind} \\
 $\kappa \leq \kappa'$ & subkinding & \code{Kind.Le} \\
 $\discharge{\Omega}{\kappa}{\kappa'}$ & proof discharge & \code{Discharge} \\
-$\kinding{\Omega}{\Gamma}{\tau}{\kappa}$ & kinding & \code{HasKind} \\
-$S$ schema & $\Omega_S \vdash {} \wedge \exists \kappa.\ \kinding{\Omega_S}{\emptyctx}{\tau_S}{\kappa}
+$\Delta; \kinding{\Omega}{\Gamma}{\tau}{\kappa}$ & kinding & \code{HasKind} \\
+$S$ schema & $\vdash \Delta_S \wedge \exists \kappa.\ \Delta_S; \kinding{\emptyctx}{\emptyctx}{\tau_S}{\kappa}
   \wedge \kappa \leq \proper$ & \code{IsSchema} \\
 \bottomrule
 \end{tabular}
@@ -103,6 +112,13 @@ $\lit{\texttt{""}} \leq \str$ only.
 \and
 \inferrule*[right=\rulename{Ctx-Hyp}]{\Omega \vdash \\ \Omega \vdash \varphi \isprop}{\Omega, \varphi \vdash}
 \end{mathpar}
+
+\judgmentbox{\vdash \Delta}{Predicate context formation}
+\begin{mathpar}
+\inferrule*[right=\rulename{PCtx-Empty}]{ }{\vdash \emptyctx}
+\and
+\inferrule*[right=\rulename{PCtx-Ext}]{\vdash \Delta \\ \Delta; \emptyctx \vdash \pred{S}}{\vdash \Delta, P : \pred{S}}
+\end{mathpar}
 \caption{Index-level rules. In \rulename{F-App} the sorts $d_i$ are string sorts, and
 $[e_1, \ldots, e_n]$ instantiates the formals of the signature (\cref{sec:subst}). In
 \rulename{S-Pred}, $\Omega, \overline{a : c}$ binds the formals with $a_1$ innermost.}
@@ -110,16 +126,17 @@ $[e_1, \ldots, e_n]$ instantiates the formals of the signature (\cref{sec:subst}
 \end{figure}
 
 \paragraph{Formulas.}
-In \rulename{F-App}, the head must have a predicate sort. Each argument must have a \emph{string}
-sort that is a subsort of the formal's sort. Each requirement, instantiated with the arguments,
-must be entailed. Because $\Omega(i)$ is already shifted to be valid in all of $\Omega$, the
-requirements of the signature it returns can be instantiated directly. The Lean constructor reads
-almost exactly like the rule:
+In \rulename{F-App}, the head must have a predicate sort: it is a declared predicate $\glob{i}$, or a
+predicate variable $\db{i}$. Each argument must have a \emph{string} sort that is a subsort of the
+formal's sort. Each requirement, instantiated with the arguments, must be entailed. The signature
+of a declared predicate is closed, and the sort $\Omega(i)$ of a variable is already shifted to be
+valid in all of $\Omega$, so in both cases the requirements of the signature can be instantiated
+directly. The Lean constructor reads almost exactly like the rule:
 \begin{lean}
-  | app : α.head.sortIn Ω = some (.pred S) →
-      Forall₂ (fun e c => ∃ d, e.sortIn Ω = some (.str d) ∧ d ≤ c) α.args S.sorts →
+  | app : α.head.sortIn Δ Ω = some (.pred S) →
+      Forall₂ (fun e c => ∃ d, e.sortIn Δ Ω = some (.str d) ∧ d ≤ c) α.args S.sorts →
       (∀ r ∈ S.reqs, Ω.Entails (.app (r.inst α.args))) →
-      WfFormula Ω (.app α)
+      WfFormula Δ Ω (.app α)
 \end{lean}
 \code{Forall₂ R as bs} is the pointwise lifting of a relation to two lists of the same length, so
 the second premise also fixes the arity.
@@ -131,7 +148,8 @@ also requires the formals to be distinct. With de Bruijn indices distinctness is
 soundness, and the elaborator enforces it for the names a user writes (\cref{sec:scopes}).
 Rule \rulename{Q-Pred} is contravariant in the string sorts: a predicate on all strings may be
 passed where a predicate on the literal \code{"a"} is expected (test \code{predicateSubsort} in
-\cref{sec:testing}). The two proof sections must be equal as sets. Because both signatures bind the
+\cref{sec:testing}). The semantics reads the string sorts of a predicate sort as its domain,
+which makes this sound (\cref{sec:mumps}). The two proof sections must be equal as sets. Because both signatures bind the
 same number of formals, at the same indices, their requirements can be compared directly. The paper
 must first rename the formals of one signature to those of the other. Subsorting does not compare
 name hints. Subsorting also includes string subsorting, on string sorts (the constructor
@@ -145,6 +163,21 @@ condition, because there are no names. As in the paper (and the F\# implementati
 rule has $\Omega \vdash$ as a premise. Starting from the empty context, a derivation extends the
 context only with sorts and formulas that it has just checked. \code{WfCtx} is defined for the
 metatheory: the regularity lemmas of \cref{sec:mumps-roadmap} will need it.
+
+\paragraph{Predicate contexts.}
+$\vdash \Delta$ checks each declared signature in the empty sort context and the predicates declared
+before it. A requirement can therefore mention only an earlier predicate; the elaborator reports a
+later one as unbound (\cref{sec:testing}). In Lean the judgment is stated from the front of the list,
+\begin{lean}
+inductive WfDecls : PCtx → PCtx → Prop
+  | nil : WfDecls Δ []
+  | cons : WfSort Δ [] (.pred S) → WfDecls (Δ ++ [(P, S)]) ds → WfDecls Δ ((P, S) :: ds)
+
+def WfPCtx (Δ : PCtx) : Prop := WfDecls [] Δ
+\end{lean}
+where \code{WfDecls Δ ds} says that the declarations \code{ds} may follow \code{Δ}. This is the same
+judgment as the rules, read from the first declaration instead of the last, and it lets the checker
+recurse structurally on \code{ds}.
 
 \subsection{Kinds}
 
@@ -263,9 +296,10 @@ $\populated$, and $\proper$ otherwise (\code{Kind.join}).}
 \end{figure}
 
 \paragraph{Shifting the kind context.}
-The kinds in $\Gamma$ may mention index variables. For example, the kind of \code{Customer}
-mentions \code{CustId}. When a rule binds an index variable it shifts $\Gamma$, as in
-\rulename{K-Dict} and \rulename{K-IndAbs}. A hypothesis binds nothing, so \rulename{K-PrfAbs} does
+The kinds in $\Gamma$ may mention index variables, when a type definition is under an index
+binder. When a rule binds an index variable it shifts $\Gamma$, as in
+\rulename{K-Dict} and \rulename{K-IndAbs}. A kind that mentions only declared predicates, such as
+the kind of \code{Customer}, which mentions \code{CustId}, is unchanged by the shift. A hypothesis binds nothing, so \rulename{K-PrfAbs} does
 not shift. In \rulename{K-Dict}, $\Gamma$ is shifted exactly once, however many guards the
 dictionary has.
 
@@ -291,15 +325,15 @@ so a type of kind $\populated$ can be passed where $\proper$ is expected
 \label{sec:schema-judgment}
 
 A schema $S$ is not a type. It consists of the predicates declared by its \code{predicates} block,
-$P_1 : \pred{S_1}, \ldots, P_n : \pred{S_n}$, and a body $\tau_S$ (\cref{sec:schemas-elab}). The
-declarations form a sort context $\Omega_S$, and $S$ is a schema when $\Omega_S$ is well formed and
-the body is a proper type in it:
+$\Delta_S = P_1 : \pred{S_1}, \ldots, P_n : \pred{S_n}$, and a body $\tau_S$
+(\cref{sec:schemas-elab}). $S$ is a schema when $\Delta_S$ is well formed and the body is a proper
+type in it, with empty sort and kind contexts:
 \begin{lean}
 def IsSchema (S : Schema) : Prop :=
-  WfCtx S.ctx ∧ ∃ κ, HasKind S.ctx [] S.body κ ∧ κ ≤ .star
+  WfPCtx S.preds ∧ ∃ κ, HasKind S.preds [] [] S.body κ ∧ κ ≤ .star
 \end{lean}
-The body may mention the predicates, but no type variables. No rule binds the predicates: they are
-the parameters of the schema, and the body is open in them.
+The body may mention the predicates, but no index or type variables. No rule binds the
+predicates: they are the parameters of the schema, and the body is open in them.
 
 The specification instead translates a \code{predicates} block into nested unions,
 \[
@@ -307,7 +341,7 @@ The specification instead translates a \code{predicates} block into nested union
 \]
 and asks that the result be a closed type of a subkind of $\proper$. The specification's rule for
 unions, together with \rulename{K-IndAbs}, then checks the signatures and extends the context with
-the predicates in the same order as $\Omega_S \vdash$ does, so the two definitions accept the same
+the predicates in the same order as $\vdash \Delta_S$ does, so the two definitions accept the same
 schemas. They differ in meaning. A union quantifies its predicate existentially inside the type.
 This embedding has no unions at all (\cref{sec:dict-modes}). A parameter is interpreted from
 outside, which is what a statement that a program preserves a schema needs (\cref{sec:mumps}).
@@ -315,15 +349,15 @@ outside, which is what a statement that a program preserves a schema needs (\cre
 \subsection{A worked example}
 \label{sec:worked}
 
-Consider the field \code{customers} of \cref{fig:ecommerce}. Let $\Omega_P$ be the context
-$\Omega_{\mathit{ECommerce}}$ that binds the five predicates, and let
+Consider the field \code{customers} of \cref{fig:ecommerce}, in the predicate context
+$\Delta_{\mathit{ECommerce}}$ of its five predicates, and let
 \[
   \kappa_C = \kall{c}{\str}{\ \kimp{\mathit{CustId}(c)}{\proper}}
 \]
 be the kind of \code{Customer}, which \rulename{K-Let} put into $\Gamma$. The dictionary
 $\gdict{x}{\str}{\mathit{CustId}(x)}{\iapp{\mathit{Customer}}{x}}$ is checked by \rulename{K-Dict}.
-Its guard is a proposition in $\Omega_P, x : \str$, by \rulename{F-App}. Its value type is checked
-in $\Omega = \Omega_P, x : \str, \mathit{CustId}(x)$:
+Its guard is a proposition in $x : \str$, by \rulename{F-App}. Its value type is checked
+in $\Omega = x : \str, \mathit{CustId}(x)$:
 \[
 \inferrule*[right=\rulename{K-IndApp}]
   {\inferrule*[right=\rulename{K-Var}]{(\Gamma\shiftop)(\mathit{Customer}) = \kappa_C\shiftop}
@@ -335,14 +369,14 @@ in $\Omega = \Omega_P, x : \str, \mathit{CustId}(x)$:
      {\discharge{\Omega}{\kimp{\mathit{CustId}(x)}{\proper}}{\proper}}}
   {\kinding{\Omega}{\Gamma\shiftop}{\iapp{\mathit{Customer}}{x}}{\proper}}
 \]
-In de Bruijn form, suppose \code{CustId} is $\db{3}$ in $\Omega_P$. Then
-$\kappa_C = \kall{c}{\str}{\kimp{\db{4}(\db{0})}{\proper}}$, because \code{CustId} is one binder
-further out under $c$. Shifting $\Gamma$ past the key $x$ gives
-$\kappa_C\shiftop = \kall{c}{\str}{\kimp{\db{5}(\db{0})}{\proper}}$. Instantiating its body with
-$x = \db{0}$ by $[\db{0}]$ sends $\db{0}$ to $\db{0}$ and $\db{5}$ to $\db{4}$, giving
-$\kimp{\db{4}(\db{0})}{\proper}$. The guard was checked in $\Omega_P, x : \str$, where
-\code{CustId} is $\db{4}$ and $x$ is $\db{0}$, so the hypothesis is literally $\db{4}(\db{0})$ and
-syntactic entailment succeeds. The shifts and the instantiation cancel out, as they must.
+In de Bruijn form, \code{CustId} is $\glob{1}$, and
+$\kappa_C = \kall{c}{\str}{\kimp{\glob{1}(\db{0})}{\proper}}$. Shifting $\Gamma$ past the key $x$
+leaves $\kappa_C$ unchanged, since it has no free index variable: $\kappa_C\shiftop = \kappa_C$.
+Instantiating its body with $x = \db{0}$ by $[\db{0}]$ gives $\kimp{\glob{1}(\db{0})}{\proper}$. The
+guard was checked in $x : \str$, where $x$ is $\db{0}$, so the hypothesis is literally
+$\glob{1}(\db{0})$ and syntactic entailment succeeds. When the declared predicates were index
+variables (\cref{sec:globals}), \code{CustId} was a different variable in each of the three places,
+and the check relied on two shifts and an instantiation cancelling out.
 
 \subsection{Encoding the rules in Lean}
 
@@ -352,23 +386,23 @@ implicit, so a constructor reads like the rule:
 \begin{lean}
   /-- `K-Dict`: each guard is checked under the guards before it, and the value type under all of
   them. -/
-  | dict : WfHyps (.var x (.str c) :: Ω) gs →
-      HasKind (Ctx.assume (.var x (.str c) :: Ω) gs) Γ.shift τ κ → κ ≤ .star →
-      HasKind Ω Γ (.dict x c m gs τ) .star
+  | dict : WfHyps Δ (.var x (.str c) :: Ω) gs →
+      HasKind Δ (Ctx.assume (.var x (.str c) :: Ω) gs) Γ.shift τ κ → κ ≤ .star →
+      HasKind Δ Ω Γ (.dict x c m gs τ) .star
 \end{lean}
 Two rules needed more thought.
 
 \paragraph{Records.}
 The premise ``$\kinding{\Omega}{\Gamma}{\tau_i}{\kappa_i}$ for each $i$'' relates a list of fields to
-a list of kinds. Writing it as \code{Forall₂ (fun f κ => HasKind Ω Γ f.2 κ) fs κs} would make
+a list of kinds. Writing it as \code{Forall₂ (fun f κ => HasKind Δ Ω Γ f.2 κ) fs κs} would make
 \code{HasKind} occur nested inside an application of another inductive type, to an argument that
 is a $\lambda$-abstraction, which Lean's nested inductive types do not support. Instead the
 constructor quantifies over a function $k$ that assigns a kind to each field:
 \begin{lean}
   | record {k : String × Ty → Kind} :
       fs ≠ [] → (fs.map Prod.fst).Nodup →
-      (∀ f ∈ fs, HasKind Ω Γ f.2 (k f)) → (∀ f ∈ fs, k f ≤ .star) →
-      HasKind Ω Γ (.record fs) (Kind.join (fs.map k))
+      (∀ f ∈ fs, HasKind Δ Ω Γ f.2 (k f)) → (∀ f ∈ fs, k f ≤ .star) →
+      HasKind Δ Ω Γ (.record fs) (Kind.join (fs.map k))
 \end{lean}
 The recursive occurrence is under a $\forall$, which is strictly positive. The function $k$ is
 only constrained on the fields of the record. Kinds are unique (\cref{thm:unique}), so $k$ is

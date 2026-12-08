@@ -10,6 +10,7 @@ import SchemaTypes.Surface.DSL.Syntax
 import SchemaTypes.Surface.DSL.Elab
 import SchemaTypes.Semantics.Instance
 import SchemaTypes.Semantics.Types
+import SchemaTypes.Semantics.Normal
 import SchemaTypes.Semantics.Observable
 import SchemaTypes.MUMPS.Basic
 import SchemaTypes.MUMPS.Spec

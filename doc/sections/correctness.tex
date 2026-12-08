@@ -20,15 +20,16 @@ Lemma & Statement \\
 \code{IdxSort.le\_iff} & $\code{q.le q'} = \true \iff q \leq q'$ \\
 \code{Kind.le\_iff} & $\code{κ.le κ'} = \true \iff \kappa \leq \kappa'$ \\
 \code{Ctx.entails\_iff} & $\code{Ω.entails φ} = \true \iff \Omega \proves \varphi$ \\
-\code{checkFormula\_ok\_iff} & $\code{checkFormula Ω φ} = \ok{()} \iff \Omega \vdash \varphi \isprop$ \\
-\code{checkHyps\_ok\_iff} & $\code{checkHyps Ω φs} = \ok{()} \iff \Omega \vdash \overline{\varphi} \ishyps$ \\
-\code{checkSort\_ok\_iff} & $\code{checkSort Ω q} = \ok{()} \iff \Omega \vdash q$ \\
-\code{checkCtx\_ok\_iff} & $\code{checkCtx Ω} = \ok{()} \iff \Omega \vdash$ \\
-\code{checkKind\_ok\_iff} & $\code{checkKind Ω κ} = \ok{()} \iff \Omega \vdash \kappa$ \\
-\code{discharge\_ok\_iff} & $\code{discharge Ω κ} = \ok{\kappa'} \iff \discharge{\Omega}{\kappa}{\kappa'}$ \\
-\code{kindOf\_ok\_iff} & $\code{kindOf Ω Γ τ} = \ok{\kappa} \iff \kinding{\Omega}{\Gamma}{\tau}{\kappa}$ \\
+\code{checkFormula\_ok\_iff} & $\code{checkFormula Δ Ω φ} = \ok{()} \iff \Delta; \Omega \vdash \varphi \isprop$ \\
+\code{checkHyps\_ok\_iff} & $\code{checkHyps Δ Ω φs} = \ok{()} \iff \Delta; \Omega \vdash \overline{\varphi} \ishyps$ \\
+\code{checkSort\_ok\_iff} & $\code{checkSort Δ Ω q} = \ok{()} \iff \Delta; \Omega \vdash q$ \\
+\code{checkCtx\_ok\_iff} & $\code{checkCtx Δ Ω} = \ok{()} \iff \Delta \vdash \Omega$ \\
+\code{checkPCtx\_ok\_iff} & $\code{checkPCtx Δ} = \ok{()} \iff {} \vdash \Delta$ \\
+\code{checkKind\_ok\_iff} & $\code{checkKind Δ Ω κ} = \ok{()} \iff \Delta; \Omega \vdash \kappa$ \\
+\code{discharge\_ok\_iff} & $\code{discharge Δ Ω κ} = \ok{\kappa'} \iff \discharge{\Omega}{\kappa}{\kappa'}$ \\
+\code{kindOf\_ok\_iff} & $\code{kindOf Δ Ω Γ τ} = \ok{\kappa} \iff \Delta; \kinding{\Omega}{\Gamma}{\tau}{\kappa}$ \\
 \code{checkSchema\_ok\_iff} & $\code{checkSchema S} = \ok{\kappa} \iff
-  \Omega_S \vdash {} \wedge \kinding{\Omega_S}{\emptyctx}{\tau_S}{\kappa} \wedge \kappa \leq \proper$ \\
+  {} \vdash \Delta_S \wedge \Delta_S; \kinding{\emptyctx}{\emptyctx}{\tau_S}{\kappa} \wedge \kappa \leq \proper$ \\
 \code{isSchema\_iff} & $\code{isSchema S} = \true \iff S \text{ is a schema}$ \\
 \bottomrule
 \end{tabular}
@@ -38,9 +39,9 @@ Lemma & Statement \\
 
 \begin{theorem}[Soundness and completeness; \code{kindOf\_ok\_iff}]
 \label{thm:main}
-For all $\Omega$, $\Gamma$, $\tau$ and $\kappa$,
+For all $\Delta$, $\Omega$, $\Gamma$, $\tau$ and $\kappa$,
 \[
-  \code{kindOf}\ \Omega\ \Gamma\ \tau = \ok{\kappa} \iff \kinding{\Omega}{\Gamma}{\tau}{\kappa}.
+  \code{kindOf}\ \Delta\ \Omega\ \Gamma\ \tau = \ok{\kappa} \iff \Delta; \kinding{\Omega}{\Gamma}{\tau}{\kappa}.
 \]
 \end{theorem}
 
@@ -57,7 +58,7 @@ $\kappa_1 = \kappa_2$.
 \end{corollary}
 
 \begin{corollary}[Decidability]
-\code{WfFormula}, \code{WfSort}, \code{WfCtx}, \code{WfKind}, \code{HasKind}, \code{IsSchema} and the three
+\code{WfFormula}, \code{WfSort}, \code{WfCtx}, \code{WfPCtx}, \code{WfKind}, \code{HasKind}, \code{IsSchema} and the three
 subsorting and subkinding relations have \code{Decidable} instances, built from the checker with
 \code{decidable\_of\_iff}.
 \end{corollary}
@@ -101,7 +102,7 @@ For applications the checker matches on the kind of the operator. The proof intr
 the existential witness for that kind, does \code{cases} on its constructor, and simplifies the
 remaining \code{match}. In the cases that do not fit, the \code{match} reduces to \code{throw}, and
 simp closes the goal. For \rulename{K-IndApp} the proof also does \code{cases} on the result of
-\code{e.sortIn Ω}, which the checker matches on too.
+\code{e.sortIn Δ Ω}, which the checker matches on too.
 
 \paragraph{Mutual structural recursion in proofs.}
 \Cref{thm:main} is proven by mutual structural recursion on $\tau$, together with a lemma
@@ -115,7 +116,7 @@ The record case is the only one where the checker and the rule are structured di
 checker produces a list of kinds through \code{kindOfFields}, and the rule quantifies over a
 function $k$ from fields to kinds. For soundness the proof takes
 \[
-  k(f) = \begin{cases} \kappa & \text{if } \code{kindOf Ω Γ f.2} = \ok{\kappa} \\
+  k(f) = \begin{cases} \kappa & \text{if } \code{kindOf Δ Ω Γ f.2} = \ok{\kappa} \\
   \proper & \text{otherwise} \end{cases}
   \qquad (\code{fieldKind})
 \]
@@ -152,7 +153,10 @@ $\kappa_2'$ applies in either order.
 
 \paragraph{What is not proven yet.}
 The development has no weakening or substitution lemmas for kinding, and no regularity lemma
-(``if $\Omega \vdash$ and $\kinding{\Omega}{\Gamma}{\tau}{\kappa}$ then $\Omega \vdash \kappa$'').
+(``if $\Delta \vdash \Omega$ and $\Delta; \kinding{\Omega}{\Gamma}{\tau}{\kappa}$ then
+$\Delta; \Omega \vdash \kappa$''). Weakening the predicate context, which a system of schema modules
+would need, is simpler than weakening the sort context: appending declarations to $\Delta$ changes no
+existing $\glob{i}$, so it needs no shifting at all.
 These are not needed to decide kinding, nor by the semantics of types, which uses closures
 instead of substitution (\cref{sec:mumps}). They will be needed for a semantics of kinds and for
 general lemmas about preservation, and \cref{sec:mumps-roadmap} lists them.

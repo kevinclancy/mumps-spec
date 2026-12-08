@@ -14,6 +14,14 @@ convention as Lean's own `Expr`.
 Type variables live in a separate namespace and are also represented by de Bruijn indices,
 into the kind context `Γ`.
 
+## Declared predicates are global
+
+The predicates declared in the `predicates` block of a schema are not index variables. They live in
+their own context `Δ` (see `PCtx`), in declaration order, and an atom refers to the `i`-th of them
+as `Atom.glob i`. Substitution leaves `glob` alone, so a declared predicate has the same number
+everywhere in a schema, and nothing about it shifts when a binder is crossed. Predicate variables
+bound by an index abstraction `(P : pred S) => τ` are ordinary index variables.
+
 ## Proofs are hypotheses, not variables
 
 In the paper presentation, a proof parameter `b : prf φ` is an ordinary index variable. Proofs are
@@ -36,11 +44,13 @@ the argument of an index application. Such applications are never needed, becaus
 
 namespace SchemaTypes.Surface
 
-/-- An atom is an index variable or a string literal. Atoms are the only indices that can be
-passed as arguments. -/
+/-- An atom is an index variable, a declared predicate, or a string literal. Atoms are the only
+indices that can be passed as arguments. -/
 inductive Atom where
   /-- An index variable, as a de Bruijn index. -/
   | var (i : Nat)
+  /-- The declared predicate `i` of the schema, counting from `0` in declaration order. -/
+  | glob (i : Nat)
   /-- A string literal. -/
   | lit (s : String)
   deriving DecidableEq, Repr, Inhabited
@@ -74,8 +84,8 @@ inductive StrSort where
 /-- The signature of an `n`-ary predicate, `(a₁ : c₁, …, aₙ : cₙ | α₁, …, αₘ)`.
 
 The requirements `reqs` (the *proof section*) are in the scope of the formals: inside a
-requirement, `Atom.var i` with `i < n` refers to the formal `aᵢ₊₁`, and `Atom.var (n + j)` refers
-to the variable `j` of the enclosing context. -/
+requirement, `Atom.var i` with `i < n` refers to the formal `aᵢ₊₁`, `Atom.var (n + j)` refers
+to the variable `j` of the enclosing context, and `Atom.glob j` to a declared predicate. -/
 structure PredSig where
   /-- The string section: name hints and string sorts of the formals, in order. -/
   formals : List (String × StrSort)
@@ -150,15 +160,21 @@ inductive Ty where
   | tlet (X : String) (τ σ : Ty)
   deriving Repr, Inhabited
 
+/-- A predicate context `Δ`: the declared predicates of a schema, with their names and signatures,
+in declaration order. `Atom.glob i` refers to `Δ[i]`. The signature of `Δ[i]` may mention only
+the predicates declared before it, so a signature is closed: it mentions no index variable other
+than its own formals. -/
+abbrev PCtx := List (String × PredSig)
+
 /-- A schema `predicates P₁ S₁ … Pₙ Sₙ end τ`: the predicates it declares, and its body.
 
 The predicates are the parameters of the schema, not part of a type. The body is a type in the
-scope of all of them: inside `body`, `Atom.var 0` refers to `Pₙ` and `Atom.var (n - 1)` to `P₁`.
+scope of all of them: inside `body`, `Atom.glob 0` refers to `P₁` and `Atom.glob (n - 1)` to `Pₙ`.
 Each signature `Sᵢ` is in the scope of `P₁, …, Pᵢ₋₁`. A schema without a `predicates` block has
 `preds = []`. -/
 structure Schema where
-  /-- The declared predicates, outermost (first declared) first. -/
-  preds : List (String × PredSig)
+  /-- The declared predicates, in declaration order. -/
+  preds : PCtx
   /-- The body. -/
   body : Ty
   deriving Repr, Inhabited
@@ -170,6 +186,8 @@ abbrev Subst := Nat → Atom
 
 namespace Subst
 
+/-! A substitution acts only on index variables: declared predicates and literals are left alone. -/
+
 /-- The substitution that shifts every variable up by `k`. -/
 def shift (k : Nat := 1) : Subst := fun i => .var (i + k)
 
@@ -179,7 +197,7 @@ def liftN (n : Nat) (σ : Subst) : Subst := fun i =>
   if i < n then .var i
   else match σ (i - n) with
     | .var j => .var (j + n)
-    | .lit s => .lit s
+    | e => e
 
 /-- `single e` instantiates the innermost binder with `e` and shifts the other variables down. -/
 def single (e : Atom) : Subst
@@ -196,6 +214,7 @@ end Subst
 
 def Atom.subst (σ : Subst) : Atom → Atom
   | .var i => σ i
+  | .glob i => .glob i
   | .lit s => .lit s
 
 def PredApp.subst (σ : Subst) (α : PredApp) : PredApp :=

@@ -26,6 +26,11 @@ follow from the conditions of the cases. The sort of `k` does not, since `'CardI
 nothing about `k`, and `not_added_untypedKey` shows that the case `added` is false without it.
 
 `addCard_meets` proves both cases.
+
+The proofs reason about the normal form of the schema, `ECommerce.normalForm`, a first-order tree
+of dictionaries, records and refinements. `Schema.conforms_iff` says that a database conforms to
+`ECommerce` exactly when it belongs to the normal form, and `simp` unfolds membership in the normal
+form one node at a time.
 -/
 
 namespace Examples.AddCard
@@ -56,43 +61,43 @@ open addCardSpec
 
 /-- The empty database conforms to the schema when every predicate is empty, so the hypotheses of
 a case can be met. -/
-theorem empty_conforms : ECommerce.Conforms (List.replicate 5 (.rel fun _ => False)) Instance.empty := by
-  simp [Schema.Conforms, ECommerce]
+theorem empty_conforms :
+    ECommerce.Conforms (List.replicate 5 fun _ => False) Instance.empty := by
+  rw [ECommerce.conforms_iff ECommerce.normalize_eq (by simp [Interp.Sat, ECommerce])]
+  simp [ECommerce.normalForm, Interp.get]
 
 /-! ## Reading the predicates off the database -/
 
-/-- The indices of the predicates in the context of the schema. -/
-theorem idx_cardId : ECommerce.predIdx "CardId" = some 0 := by decide
-theorem idx_cardType : ECommerce.predIdx "CardType" = some 1 := by decide
-theorem idx_custId : ECommerce.predIdx "CustId" = some 3 := by decide
+/-- The numbers of the predicates, in declaration order (`Atom.glob`). -/
+theorem idx_custId : ECommerce.predIdx "CustId" = some 1 := by decide
+theorem idx_cardType : ECommerce.predIdx "CardType" = some 3 := by decide
+theorem idx_cardId : ECommerce.predIdx "CardId" = some 4 := by decide
 
 /-- The locations of the predicates that `ECommerce.observable` found. -/
+theorem loc_custId : ECommerce.locate 1 = [.field "customers", .comp 0] := by decide
+theorem loc_cardType : ECommerce.locate 3 = [.field "cardTypes", .comp 0] := by decide
 theorem loc_cardId :
-    ECommerce.locate 0 = [.field "customers", .comp 0, .field "card", .comp 1] := by decide
-theorem loc_cardType : ECommerce.locate 1 = [.field "cardTypes", .comp 0] := by decide
-theorem loc_custId : ECommerce.locate 3 = [.field "customers", .comp 0] := by decide
+    ECommerce.locate 4 = [.field "customers", .comp 0, .field "card", .comp 1] := by decide
 
 section Observe
 
-variable {η : Env} {glo : Instance} (hη : η.Sat ECommerce.ctx) (hI : ECommerce.Conforms η glo)
-  {R : List String → Prop}
+variable {ρ : Interp} {glo : Instance} (hρ : ρ.Sat ECommerce.preds)
+  (hI : ECommerce.Conforms ρ glo)
 
-include hη hI
+include hρ hI
 
-theorem cardId_iff (hR : η[0]? = some (.rel R)) (c k : String) :
-    R [c, k] ↔ glo.Active ["customers", c, "card", k] := by
-  simpa [loc_cardId, Obs.Seg.inst] using
-    ECommerce.observe ECommerce.observable hη hI (i := 0) rfl hR (ts := [c, k]) rfl
-
-theorem cardType_iff (hR : η[1]? = some (.rel R)) (t : String) :
-    R [t] ↔ glo.Active ["cardTypes", t] := by
-  simpa [loc_cardType, Obs.Seg.inst] using
-    ECommerce.observe ECommerce.observable hη hI (i := 1) rfl hR (ts := [t]) rfl
-
-theorem custId_iff (hR : η[3]? = some (.rel R)) (c : String) :
-    R [c] ↔ glo.Active ["customers", c] := by
+theorem custId_iff (c : String) : ρ.get 1 [c] ↔ glo.Active ["customers", c] := by
   simpa [loc_custId, Obs.Seg.inst] using
-    ECommerce.observe ECommerce.observable hη hI (i := 3) rfl hR (ts := [c]) rfl
+    ECommerce.observe ECommerce.observable hρ hI (i := 1) rfl (ts := [c]) rfl
+
+theorem cardType_iff (t : String) : ρ.get 3 [t] ↔ glo.Active ["cardTypes", t] := by
+  simpa [loc_cardType, Obs.Seg.inst] using
+    ECommerce.observe ECommerce.observable hρ hI (i := 3) rfl (ts := [t]) rfl
+
+theorem cardId_iff (c k : String) :
+    ρ.get 4 [c, k] ↔ glo.Active ["customers", c, "card", k] := by
+  simpa [loc_cardId, Obs.Seg.inst] using
+    ECommerce.observe ECommerce.observable hρ hI (i := 4) rfl (ts := [c, k]) rfl
 
 end Observe
 
@@ -107,61 +112,59 @@ theorem args_nonempty {c k a t : String} (h : ArgsAdmitted addCard addCardSpec.s
 
 /-- The case in which the card is already there: nothing changes. -/
 theorem present_holds : present.Holds ECommerce addCard addCardSpec.sorts := by
-  intro args η glo L hlen hsorts hη hI hreq
+  intro args ρ glo L hlen hsorts hρ hI hreq
   match args, hlen with
   | [c, k, a, t], _ =>
-  have hη₀ := hη
-  simp [Schema.ctx, ECommerce, PredSig.sorts] at hη
-  obtain ⟨_, _, rfl, ⟨_, _, rfl, ⟨_, _, rfl, ⟨_, _, rfl, ⟨_, _, rfl, rfl, R4, rfl, hR4⟩, R3, rfl,
-    hR3⟩, R2, rfl, hR2⟩, R1, rfl, hR1⟩, R0, rfl, hR0⟩ := hη
   simp [present, Cond.Holds, Func.argVals, addCard, bindArgs, Expr.evalList,
     Expr.eval, idx_cardId] at hreq
   -- The card is in the database.
   obtain ⟨hc0, hk0, -⟩ := args_nonempty hsorts
-  have hcard := (cardId_iff hη₀ hI rfl c k).mp hreq
+  have hcard := (cardId_iff hρ hI c k).mp hreq
   have hcu : glo.Active ["customers", c] := by
     simp only [Instance.active_cons, Instance.active_nil] at hcard ⊢
     exact Instance.Nonempty.of_sub (Instance.Nonempty.of_sub hcard)
   -- So the routine does nothing.
   simp [Case.apply, present, Effect.apply, Func.call, addCard, exec, evalConds, Cond.eval,
     GRef.path, evalSubs, Expr.eval, bindArgs, hc0, hk0, hcu, hcard]
-  exact ⟨hη₀, hI⟩
+  exact ⟨hρ, hI⟩
 
 /-- The case in which the card is added. -/
 theorem added_holds : added.Holds ECommerce addCard addCardSpec.sorts := by
-  intro args η glo L hlen hsorts hη hI hreq
+  intro args ρ glo L hlen hsorts hρ hI hreq
   match args, hlen with
   | [c, k, a, t], _ =>
-  have hη₀ := hη
-  simp [Schema.ctx, ECommerce, PredSig.sorts] at hη
-  obtain ⟨_, _, rfl, ⟨_, _, rfl, ⟨_, _, rfl, ⟨_, _, rfl, ⟨_, _, rfl, rfl, R4, rfl, hR4⟩, R3, rfl,
-    hR3⟩, R2, rfl, hR2⟩, R1, rfl, hR1⟩, R0, rfl, hR0⟩ := hη
   simp [added, Cond.Holds, Func.argVals, addCard, bindArgs, Expr.evalList,
     Expr.eval, idx_cardId, idx_cardType, idx_custId] at hreq
   obtain ⟨hcust, hnck, htype⟩ := hreq
   obtain ⟨hc0, hk0, ht0⟩ := args_nonempty hsorts
   -- Read the predicates off the database.
-  have h1 := (custId_iff hη₀ hI rfl c).mp hcust
+  have h1 := (custId_iff hρ hI c).mp hcust
   have h2 : ¬ glo.Active ["customers", c, "card", k] := fun h =>
-    hnck ((cardId_iff hη₀ hI rfl c k).mpr h)
-  have h3 := (cardType_iff hη₀ hI rfl t).mp htype
-  have hI' := hI
-  simp [Schema.Conforms, ECommerce] at hI'
+    hnck ((cardId_iff hρ hI c k).mpr h)
+  have h3 := (cardType_iff hρ hI t).mp htype
+  -- Name the five relations.
+  have hρ₀ := hρ
+  simp only [Interp.Sat, ECommerce, Forall₂.right_cons_iff, Forall₂.right_nil_iff] at hρ₀
+  obtain ⟨R0, _, rfl, -, R1, _, rfl, -, R2, _, rfl, -, R3, _, rfl, -, R4, _, rfl, -, rfl⟩ := hρ₀
+  have hI' := (ECommerce.conforms_iff ECommerce.normalize_eq hρ glo).mp hI
+  simp [ECommerce.normalForm] at hI'
   obtain ⟨hroot, hkeys, hitems, hct, ⟨hcu0, hcuKeys, hcuAll⟩, hpids, hanon⟩ := hI'
   simp only [Instance.active_cons, Instance.active_nil] at h1 h2 h3
   simp [Case.apply, added, Func.call, Func.argVals, addCard, exec, evalConds, Cond.eval, GRef.path,
     evalSubs, Expr.eval, Expr.evalList, bindArgs, Effect.apply, idx_cardId, Cond.Holds, Term.val,
-    hc0, hk0, ht0, h1, h2, h3, Env.addTuple]
-  constructor
-  · -- `(c, k)` satisfies the requirement of `CardId`, because `c` is a customer
-    have h := hη₀
-    simp [Schema.ctx, ECommerce, PredSig.sorts] at h ⊢
-    refine ⟨h.1, ?_⟩
+    hc0, hk0, ht0, h1, h2, h3, Interp.addTuple]
+  -- `(c, k)` satisfies the requirement of `CardId`, because `c` is a customer
+  have hsat : Interp.Sat [R0, R1, R2, R3, fun us => R4 us ∨ us = [c, k]] ECommerce.preds := by
+    have h := hρ
+    simp [Interp.Sat, ECommerce, PredSig.sorts] at h ⊢
+    refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, ?_⟩
     rintro ts (hts | rfl)
-    · exact h.2 ts hts
+    · exact h.2.2.2.2 ts hts
     · simpa using hcust
+  refine ⟨hsat, ?_⟩
   · -- Only the customer `c` changes; the other top-level dictionaries do not.
-    simp [Schema.Conforms, ECommerce]
+    rw [ECommerce.conforms_iff ECommerce.normalize_eq hsat]
+    simp [ECommerce.normalForm]
     refine ⟨hroot, ?_, hitems, hct, ⟨hcu0, ?_, ?_⟩, hpids, hanon⟩
     · intro u hu
       by_cases hu' : u = "customers"
@@ -211,7 +214,7 @@ theorem added_holds : added.Holds ECommerce addCard addCardSpec.sorts := by
             · exact .inl hf₂
             simp [hf₁, hf₂] at hf
           · -- the other cards are unchanged
-            have hw₀ : R0 [u, w] := hw.resolve_right hw'
+            have hw₀ : R4 [u, w] := hw.resolve_right hw'
             simpa [hw'] using hcardAll w hw₀
       · -- the other customers are unchanged, and `CardId` is unchanged for them
         simpa [hu'] using hcuAll u hu3
@@ -233,14 +236,14 @@ theorem not_added_untypedKey :
     ¬ added.Holds ECommerce addCard [("c", .strPlus), ("t", .strPlus)] := by
   intro h
   -- One customer `c` named `n`, one card type `t`, and no cards.
-  let η : Env := [.rel fun _ => False, .rel (· = ["t"]), .rel fun _ => False, .rel (· = ["c"]),
-    .rel fun _ => False]
+  let ρ : Interp := [fun _ => False, (· = ["c"]), fun _ => False, (· = ["t"]), fun _ => False]
   let glo : Instance :=
     (Instance.empty.set ["cardTypes", "t"] "*").set ["customers", "c", "name"] "n"
-  have hη : η.Sat ECommerce.ctx := by
-    simp [η, Schema.ctx, ECommerce, PredSig.sorts]
-  have hI : ECommerce.Conforms η glo := by
-    simp [η, glo, Schema.Conforms, ECommerce]
+  have hρ : ρ.Sat ECommerce.preds := by
+    simp [ρ, Interp.Sat, ECommerce, PredSig.sorts]
+  have hI : ECommerce.Conforms ρ glo := by
+    rw [ECommerce.conforms_iff ECommerce.normalize_eq hρ]
+    simp [ρ, glo, ECommerce.normalForm]
     refine ⟨fun u hu => ?_, fun u hu => ?_, fun u hu => ?_, fun u hu => ?_, ⟨"n", rfl⟩⟩
     · by_cases h₁ : u = "cardTypes"
       · simp [h₁]
@@ -261,10 +264,10 @@ theorem not_added_untypedKey :
     rintro x c (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩) v hv <;> simp [Func.argVals, addCard, bindArgs] at hv <;>
       simp [← hv]
   have hreq : ∀ φ ∈ added.requires,
-      φ.Holds ECommerce (addCard.argVals ["c", "", "a", "t"]) η glo := by
+      φ.Holds ECommerce (addCard.argVals ["c", "", "a", "t"]) ρ glo := by
     simp [added, Cond.Holds, Func.argVals, addCard, bindArgs,
-      Expr.evalList, Expr.eval, idx_cardId, idx_cardType, idx_custId, η]
-  obtain ⟨s', hcall, -⟩ := h ["c", "", "a", "t"] η glo (fun _ => none) rfl hsorts hη hI hreq
+      Expr.evalList, Expr.eval, idx_cardId, idx_cardType, idx_custId, ρ]
+  obtain ⟨s', hcall, -⟩ := h ["c", "", "a", "t"] ρ glo (fun _ => none) rfl hsorts hρ hI hreq
   simp [Func.call, addCard, exec, evalConds, Cond.eval, GRef.path, evalSubs, Expr.eval, bindArgs,
     glo] at hcall
 

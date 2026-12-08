@@ -112,12 +112,16 @@ inductive Binder where
   | prf (x : String)   -- a named proof parameter, which occupies no slot
 
 structure Scope where
+  globs : List String := []
   idx : List Binder := []
   tys : List String := []
 \end{lean}
-To resolve an index variable, the elaborator walks the binders from the innermost, counting only
-\code{var} binders. If the first binder with the right name is a \code{prf} binder, the program is
-trying to pass a proof explicitly, and the elaborator reports
+\code{globs} lists the declared predicates in scope, in declaration order. To resolve an index
+variable, the elaborator walks the binders from the innermost, counting only \code{var} binders. If
+no binder has the name, it looks the name up in \code{globs}, and resolves the $i$-th declared
+predicate to \code{Atom.glob i} (\cref{sec:globals}). A local binder thus shadows a declared
+predicate of the same name. If the first binder with the right name is a \code{prf} binder, the
+program is trying to pass a proof explicitly, and the elaborator reports
 \begin{leanout}
 'x' names a proof. Proofs cannot be passed explicitly: proof parameters are discharged
 automatically when an index is applied
@@ -223,15 +227,16 @@ A schema is not a type, and is not expanded into one. The elaborator translates
 to a value of the structure
 \begin{lean}
 structure Schema where
-  preds : List (String × PredSig)
+  preds : PCtx
   body : Ty
 \end{lean}
 with \code{preds} $= [(P_1, S_1), \ldots, (P_n, S_n)]$ and \code{body} $= \sem{\tau}$. Each $P_i$ is
 in scope in the signatures after it and in the body, so $S_i$ is elaborated with $P_1, \ldots,
-P_{i-1}$ in scope, and $\tau$ with all of them. The names $P_1, \ldots, P_n$ must be distinct. A
-schema without a \code{predicates} block has \code{preds} $= []$. The predicates of a schema are
-its parameters. \code{S.ctx} is the sort context $\Omega_S = P_1 : \pred{S_1}, \ldots, P_n :
-\pred{S_n}$ that they form, and the body is checked in it (\cref{sec:schema-judgment}).
+P_{i-1}$ in \code{globs}, and $\tau$ with all of them. A reference to $P_i$ becomes
+$\glob{(i-1)}$, and a reference in $S_i$ to a later predicate is reported as unbound. The names
+$P_1, \ldots, P_n$ must be distinct. A schema without a \code{predicates} block has \code{preds}
+$= []$. The predicates of a schema are its parameters: \code{S.preds} is the predicate context
+$\Delta_S$, and the body is checked in it (\cref{sec:schema-judgment}).
 
 \subsection{The \code{schema} command}
 \label{sec:schema-cmd}
@@ -242,43 +247,47 @@ The command
 schema N := S
 \end{lean}
 performs the following steps. The variant \code{schema (unobservable) N := S} skips the
-observability check of step~3 and the theorem \code{N.observable}.
+observability check of step~4 and the theorem \code{N.observable}.
 \begin{enumerate}
 \item Elaborate $S$ to a term \code{s : Schema}. Scope errors stop here.
 \item Run \code{checkSchema s}, compiled, to obtain the kind \code{κ} of the body. On failure,
   report the error message on the syntax of $S$.
+\item Compute the normal form \code{s.normalize} of the body (\cref{sec:normal-forms}), compiled.
+  If it fails, report that the body could not be normalized.
 \item Run \code{Obs.observableCheck s}, compiled. If some predicate is not observable
   (\cref{sec:observability}), report which one and why on the syntax of $S$.
 \item Add the definition \code{N : Schema := s}, where \code{s} is embedded as a Lean expression
   by a derived \code{ToExpr} instance. Attach the documentation comment, the declaration ranges, and
   term information for the identifier \code{N}. With these, hovering over \code{N} shows the
   documentation, and go-to-definition jumps to the schema.
-\item Add the theorems
+\item Add the definition \code{N.normalForm :\ NTy}, the normal form embedded in the same way,
+  and the theorems
 \begin{lean}
-theorem N.hasKind : HasKind N.ctx [] N.body κ := HasKind.of_check (Eq.refl true)
+theorem N.hasKind : HasKind N.preds [] [] N.body κ := HasKind.of_check (Eq.refl true)
 theorem N.isSchema : IsSchema N :=
   IsSchema.of_hasKind (Eq.refl true) N.hasKind (Eq.refl true)
+theorem N.normalize_eq : N.normalize = some N.normalForm := Eq.refl _
 theorem N.observable : N.observable = true := Eq.refl true
 \end{lean}
   where
 \begin{lean}
-theorem HasKind.of_check (h : hasKind Ω Γ τ κ = true) : HasKind Ω Γ τ κ
-theorem IsSchema.of_hasKind (hctx : (checkCtx S.ctx).isOk = true)
-    (h : HasKind S.ctx [] S.body κ) (hle : κ.le .star = true) : IsSchema S
+theorem HasKind.of_check (h : hasKind Δ Ω Γ τ κ = true) : HasKind Δ Ω Γ τ κ
+theorem IsSchema.of_hasKind (hctx : (checkPCtx S.preds).isOk = true)
+    (h : HasKind S.preds [] [] S.body κ) (hle : κ.le .star = true) : IsSchema S
 \end{lean}
-  and \code{hasKind Ω Γ τ κ} is \code{true} when \code{kindOf Ω Γ τ = .ok κ}.
+  and \code{hasKind Δ Ω Γ τ κ} is \code{true} when \code{kindOf Δ Ω Γ τ = .ok κ}.
 \end{enumerate}
 
 \subsection{Proof by kernel evaluation}
 \label{sec:kernel-eval}
 
 The proof term \code{Eq.refl true} has type \code{true = true}. The kernel accepts it as a proof of
-\code{hasKind N.ctx [] N.body κ = true} only if the two types are definitionally equal. To decide
-that, it unfolds \code{N}, then \code{Schema.ctx}, \code{hasKind}, \code{kindOf}, and every checking function and decider, until
+\code{hasKind N.preds [] [] N.body κ = true} only if the two types are definitionally equal. To
+decide that, it unfolds \code{N}, then \code{hasKind}, \code{kindOf}, and every checking function and decider, until
 the left-hand side reduces to \code{true}. In effect, the kernel runs the verified checker on the
 schema. Its result is then turned into a derivation of \code{HasKind} by \code{hasKind\_iff}, which
 rests on \cref{thm:main}. The first premise of \code{IsSchema.of\_hasKind} makes the kernel run
-\code{checkCtx} on the predicate declarations in the same way.
+\code{checkPCtx} on the predicate declarations in the same way.
 
 This is why every function in \code{Check.lean} is defined by structural recursion. Lean compiles
 structural recursion to the type's recursor, which the kernel reduces directly. Well-founded
@@ -291,7 +300,7 @@ over the nested type \code{Ty} exist for this reason.
 The cost is small. According to Lean's profiler, elaborating the e-commerce schema of
 \cref{fig:ecommerce} takes about 6.5\,ms on an Apple M1 Pro. Type-checking the generated
 declarations, including the kernel evaluation, takes about 33\,ms. Loading the library takes about
-0.8\,s. Each example file, including \code{Accept.lean} with its seventeen schemas, is processed within
+0.8\,s. Each example file, including \code{Accept.lean} with its eighteen schemas, is processed within
 about 0.05\,s of an empty file that only imports the library.
 
 The checker runs twice: once compiled, during elaboration, to produce the kind and good error

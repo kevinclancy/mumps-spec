@@ -7,7 +7,8 @@ import SchemaTypes.Surface.DSL.Syntax
 # Elaboration of the concrete syntax
 
 This file turns the concrete syntax of `SchemaTypes.Surface.DSL.Syntax` into the abstract syntax
-of `SchemaTypes.Surface.Syntax`. It resolves names to de Bruijn indices, expands the derived forms
+of `SchemaTypes.Surface.Syntax`. It resolves names to de Bruijn indices or declared predicates
+(a local binder shadows a declared predicate of the same name), expands the derived forms
 (section "Concrete syntax and derived forms" of `doc/surface-and-core.tex`), and reports scope
 errors at the identifier that caused them.
 
@@ -15,7 +16,7 @@ It provides the following commands:
 
 * `schema Name := S` (after `open SchemaTypes.Surface.DSL`) checks that `S` is a schema whose
   predicates are all observable, and defines `Name : Schema` along with the theorems
-  `Name.hasKind : HasKind Name.ctx [] Name.body κ`, `Name.isSchema : IsSchema Name` and
+  `Name.hasKind : HasKind Name.preds [] [] Name.body κ`, `Name.isSchema : IsSchema Name` and
   `Name.observable : Name.observable = true`. The kernel checks these theorems by evaluating the
   checkers, so they do not depend on the elaborator. `schema (unobservable) Name := S` skips the
   observability check, for schemas kept to test the kind checker.
@@ -32,10 +33,14 @@ deriving instance Lean.ToExpr for Formula
 deriving instance Lean.ToExpr for StrSort
 deriving instance Lean.ToExpr for PredSig
 deriving instance Lean.ToExpr for IdxSort
+deriving instance Lean.ToExpr for Entry
 deriving instance Lean.ToExpr for Kind
 deriving instance Lean.ToExpr for DictMode
 deriving instance Lean.ToExpr for Ty
 deriving instance Lean.ToExpr for Schema
+deriving instance Lean.ToExpr for NAtom
+deriving instance Lean.ToExpr for NApp
+deriving instance Lean.ToExpr for NTy
 
 namespace DSL
 
@@ -50,8 +55,10 @@ inductive Binder where
   /-- A named proof parameter, which occupies no slot. -/
   | prf (x : String)
 
-/-- The variables in scope, innermost first. -/
+/-- The names in scope: the declared predicates, in declaration order, and the index and type
+variables, innermost first. -/
 structure Scope where
+  globs : List String := []
   idx : List Binder := []
   tys : List String := []
 
@@ -64,14 +71,16 @@ def Scope.pushVar (sc : Scope) (x : String) : Scope := { sc with idx := .var x :
 def Scope.pushPrf (sc : Scope) (x : String) : Scope := { sc with idx := .prf x :: sc.idx }
 def Scope.pushTy (sc : Scope) (X : String) : Scope := { sc with tys := X :: sc.tys }
 
-/-- The de Bruijn index of the index variable `x`. -/
-def Scope.resolveIdx (sc : Scope) (x : Ident) : CoreM Nat :=
+/-- The atom that the name `x` refers to: an index variable, or else a declared predicate. -/
+def Scope.resolveIdx (sc : Scope) (x : Ident) : CoreM Atom :=
   go sc.idx 0
 where
-  go : List Binder → Nat → CoreM Nat
+  go : List Binder → Nat → CoreM Atom
     | [], _ =>
-      throwErrorAt x "unbound index variable '{identName x}'"
-    | .var y :: bs, n => if y == identName x then pure n else go bs (n + 1)
+      match sc.globs.idxOf? (identName x) with
+      | some i => pure (.glob i)
+      | none => throwErrorAt x "unbound index variable '{identName x}'"
+    | .var y :: bs, n => if y == identName x then pure (.var n) else go bs (n + 1)
     | .prf y :: bs, n =>
       if y == identName x then
         throwErrorAt x "'{identName x}' names a proof. Proofs cannot be passed explicitly: \
@@ -83,7 +92,7 @@ def Scope.resolveTy (sc : Scope) (X : Ident) : CoreM Nat :=
   match sc.tys.idxOf? (identName X) with
   | some n => pure n
   | none =>
-    if sc.idx.any (fun | .var y | .prf y => y == identName X) then
+    if sc.idx.any (fun | .var y | .prf y => y == identName X) || identName X ∈ sc.globs then
       throwErrorAt X "'{identName X}' is an index variable, not a type. An index-to-type operator \
         is applied to an index by writing (T {identName X})"
     else
@@ -98,13 +107,13 @@ def elabStrSort : TSyntax `st_strsort → CoreM StrSort
   | stx => throwErrorAt stx "unexpected string sort"
 
 def elabAtom (sc : Scope) : TSyntax `st_atom → CoreM Atom
-  | `(st_atom| $x:ident) => return .var (← sc.resolveIdx x)
+  | `(st_atom| $x:ident) => sc.resolveIdx x
   | `(st_atom| $s:str) => pure (.lit s.getString)
   | stx => throwErrorAt stx "unexpected atom"
 
 def elabPredApp (sc : Scope) : TSyntax `st_predapp → CoreM PredApp
   | `(st_predapp| $P:ident ( $es,* )) => do
-    return ⟨.var (← sc.resolveIdx P), ← es.getElems.toList.mapM (elabAtom sc)⟩
+    return ⟨← sc.resolveIdx P, ← es.getElems.toList.mapM (elabAtom sc)⟩
   | stx => throwErrorAt stx "unexpected predicate application"
 
 def elabFormula (sc : Scope) : TSyntax `st_formula → CoreM Formula
@@ -269,7 +278,7 @@ def elabSchema : TSyntax `st_schema → CoreM Schema
     let mut preds := #[]
     for (P, S) in defs do
       preds := preds.push (identName P, ← elabSig sc S)
-      sc := sc.pushVar (identName P)
+      sc := { sc with globs := sc.globs ++ [identName P] }
     return ⟨preds.toList, ← elabTy sc τ⟩
   | `(st_schema| $τ:st_ty) => return ⟨[], ← elabTy {} τ⟩
   | stx => throwErrorAt stx "unexpected schema"
@@ -284,24 +293,29 @@ elab "st% " τ:st_ty : term => do
 /-- `#kind τ` prints the kind of the closed type `τ`, or explains why it has none. -/
 elab "#kind " τ:st_ty : command => do
   let ty ← liftCoreM (elabTy {} τ)
-  match kindOf [] [] ty with
-  | .ok κ => logInfoAt τ m!"{Pretty.ppKind [] κ}"
+  match kindOf [] [] [] ty with
+  | .ok κ => logInfoAt τ m!"{Pretty.ppKind [] [] κ}"
   | .error msg => throwErrorAt τ msg
 
 /-- `#check_schema S` checks that `S` is a schema and prints the kind of its body. -/
 elab "#check_schema " stx:st_schema : command => do
   let S ← liftCoreM (elabSchema stx)
   match checkSchema S with
-  | .ok κ => logInfoAt stx m!"schema of kind {S.ctx.ppKind κ}"
+  | .ok κ => logInfoAt stx m!"schema of kind {Ctx.ppKind [] S.preds κ}"
   | .error msg => throwErrorAt stx msg
 
 /-- `schema Name := S` checks that `S` is a schema whose predicates are all observable
 (`SchemaTypes.Surface.Obs`), and defines
 
 * `Name : SchemaTypes.Surface.Schema`, the abstract syntax of `S`;
-* `Name.hasKind : HasKind Name.ctx [] Name.body κ`, where `κ` is the kind of the body;
+* `Name.hasKind : HasKind Name.preds [] [] Name.body κ`, where `κ` is the kind of the body;
 * `Name.isSchema : IsSchema Name`;
+* `Name.normalForm : NTy`, the normal form of the body (`SchemaTypes.Semantics.Normal`);
+* `Name.normalize_eq : Name.normalize = some Name.normalForm`;
 * `Name.observable : Name.observable = true`.
+
+A schema whose body cannot be normalized is rejected. The kind checker ensures that the body of a
+schema can be normalized, so this happens only if the evaluation runs out of fuel.
 
 The kernel checks the theorems by evaluating the checkers. `schema (unobservable) Name := S` does
 not check observability and does not define `Name.observable`; it is meant for schemas that only
@@ -319,6 +333,8 @@ scoped syntax (name := schemaCmd) (docComment)? "schema " ("(" &"unobservable" "
   let κ ← match checkSchema S with
     | .ok κ => pure κ
     | .error msg => throwErrorAt body msg
+  let some N := S.normalize
+    | throwErrorAt body "the body of the schema could not be normalized"
   let checkObs := unobs?.isNone
   if checkObs then
     if let .error msg := Obs.observableCheck S then throwErrorAt body msg
@@ -328,14 +344,16 @@ scoped syntax (name := schemaCmd) (docComment)? "schema " ("(" &"unobservable" "
     addAndCompile <| .defnDecl {
       name := declName, levelParams := [], type := mkConst ``Schema, value := toExpr S,
       hints := .regular 0, safety := .safe }
+    enableRealizationsForConst declName
     if let some doc := doc? then
       addDocString declName (mkNullNode #[]) doc
     addDeclarationRangesFromSyntax declName stx name
     addTermInfo' name (mkConst declName) (isBinder := true)
     let reflTrue := mkApp2 (mkConst ``Eq.refl [Level.one]) (mkConst ``Bool) (mkConst ``Bool.true)
-    -- theorem Name.hasKind : HasKind Name.ctx [] Name.body κ := HasKind.of_check (Eq.refl true)
+    -- theorem Name.hasKind : HasKind Name.preds [] [] Name.body κ :=
+    --   HasKind.of_check (Eq.refl true)
     let hasKindVal := mkAppN (mkConst ``HasKind.of_check)
-      #[mkApp (mkConst ``Schema.ctx) (mkConst declName), toExpr ([] : KCtx),
+      #[mkApp (mkConst ``Schema.preds) (mkConst declName), toExpr ([] : Ctx), toExpr ([] : KCtx),
         mkApp (mkConst ``Schema.body) (mkConst declName), toExpr κ, reflTrue]
     let hasKindName := declName ++ `hasKind
     addDecl <| .thmDecl {
@@ -348,6 +366,20 @@ scoped syntax (name := schemaCmd) (docComment)? "schema " ("(" &"unobservable" "
     addDecl <| .thmDecl {
       name := declName ++ `isSchema, levelParams := [],
       type := mkApp (mkConst ``IsSchema) (mkConst declName), value := isSchemaVal }
+    -- def Name.normalForm : NTy := …
+    let nfName := declName ++ `normalForm
+    addAndCompile <| .defnDecl {
+      name := nfName, levelParams := [], type := mkConst ``NTy, value := toExpr N,
+      hints := .regular 0, safety := .safe }
+    enableRealizationsForConst nfName
+    -- theorem Name.normalize_eq : Name.normalize = some Name.normalForm := Eq.refl _
+    let optNTy := mkApp (mkConst ``Option [Level.zero]) (mkConst ``NTy)
+    let someN := mkApp2 (mkConst ``Option.some [Level.zero]) (mkConst ``NTy) (mkConst nfName)
+    addDecl <| .thmDecl {
+      name := declName ++ `normalize_eq, levelParams := [],
+      type := mkApp3 (mkConst ``Eq [Level.one]) optNTy
+        (mkApp2 (mkConst ``Schema.normalize) (mkConst declName) (mkConst ``defaultFuel)) someN,
+      value := mkApp2 (mkConst ``Eq.refl [Level.one]) optNTy someN }
     -- theorem Name.observable : Name.observable = true := Eq.refl true
     if checkObs then
       addDecl <| .thmDecl {

@@ -61,6 +61,7 @@ elab "#test_roundtrip " c:ident : command => do
 #test_roundtrip Accept.multipleGuards
 #test_roundtrip Accept.nullaryPredicate
 #test_roundtrip Accept.predicateArgument
+#test_roundtrip Accept.shadowedPredicate
 #test_roundtrip Accept.typeApplication
 #test_roundtrip Accept.noDecisionProcedure
 #test_roundtrip Accept.unconstrainedKey

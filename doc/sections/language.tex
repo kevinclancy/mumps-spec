@@ -164,12 +164,12 @@ When the schema of \cref{fig:ecommerce} is well kinded and observable, the \code
 defines four constants:
 \begin{leanout}
 ECommerce            : Schema
-ECommerce.hasKind    : HasKind ECommerce.ctx [] ECommerce.body Kind.star
+ECommerce.hasKind    : HasKind ECommerce.preds [] [] ECommerce.body Kind.star
 ECommerce.isSchema   : IsSchema ECommerce
 ECommerce.observable : ECommerce.observable = true
 \end{leanout}
 \code{ECommerce} is the abstract syntax: the list of predicate declarations and the body. The
-first two theorems state that the body is well kinded in the context of the predicates, and that
+first two theorems state that the body is well kinded in the predicate context of the schema, and that
 \code{ECommerce} is a schema. The third states that every predicate can be read off a conforming
 database at a fixed location (\cref{sec:observability}). The next sections describe the abstract syntax, the judgment \code{HasKind}, and how these
 theorems are proven.

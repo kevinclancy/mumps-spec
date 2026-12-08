@@ -64,6 +64,11 @@ The core language and the translation to it are also out of scope for now.
   that the tuple determines. A verified check finds the locations, and the \code{schema} command
   proves \code{N.observable} by kernel evaluation. In proofs about MUMPS functions,
   \code{Schema.observe} then turns each predicate condition into a \code{\$DATA} test.
+\item \emph{Normal forms} (\cref{sec:normal-forms}). The body of a schema evaluates to a
+  first-order tree of dictionaries, records and refinements, in which every guard is a declared
+  predicate applied to keys. A verified normalizer computes it, and a theorem shows that a database
+  conforms to the schema exactly when it belongs to the normal form. The observability check and
+  the proofs about MUMPS functions work on normal forms.
 \item \emph{A pretty printer} (\cref{sec:printing}) that turns nameless terms back into the
   concrete syntax and recovers the derived forms. Shadowed names are renamed in printed types and
   marked in error messages.
@@ -71,7 +76,7 @@ The core language and the translation to it are also out of scope for now.
   the F\# implementation, with pinned error messages, and round-trip tests for the printer.
 \end{itemize}
 
-The development has 5{,}911 lines of Lean in 25 files, including the examples and tests. It
+The development has 6{,}610 lines of Lean in 26 files, including the examples and tests. It
 requires Lean \code{v4.36.0} and nothing else; in particular it does not use Mathlib. It contains no
 \code{sorry}, and it does not use \code{native\_decide}. \Cref{sec:appendix} lists the modules.
 

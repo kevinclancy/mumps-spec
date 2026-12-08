@@ -79,6 +79,21 @@ schema predicateArgument :=
   type Keyed = (P : pred (x : str)) => { [k : str] P(k) : { other : { o : str | P(o) } } }
   in { d : (Keyed Q) }
 
+/-- A predicate parameter may have the name of a declared predicate, which it shadows. The printer
+renames the parameter, since `P` already names the declared predicate. -/
+schema shadowedPredicate :=
+  predicates
+    P(a : str)
+  end
+  type Keyed = (P : pred (x : str)) => { [k : str] P(k) : { other : { o : str | P(o) } } }
+  in { d : (Keyed P) }
+
+/--
+info: predicates P(a : str) end type Keyed = (P' : pred (x : str)) => { [k : str] P'(k) : { other : { o : str | P'(o) } } } in { d : (Keyed P) }
+-/
+#guard_msgs in
+#eval IO.println (toString shadowedPredicate)
+
 /-- Type-to-type functions applied with `!`. -/
 schema typeApplication :=
   predicates
@@ -132,6 +147,16 @@ schema (unobservable) predicateSubsort :=
   type Keyed = (P : pred (x : "a")) => { [k : "a"] P(k) : str }
   in { d : (Keyed Q) }
 
+/-- The sorts of a predicate parameter are its *domain*: `Keyed` applies `P` only to `"a"`, so `Q`
+may hold of other strings too. The database with an empty dictionary `d` conforms when `Q` holds
+of `"b"` alone. (Before the domain reading, a predicate passed for `P` had to hold of `"a"` only,
+and this theorem was false.) -/
+theorem predicateSubsort_wider :
+    predicateSubsort.Conforms [(· = ["b"])] SchemaTypes.Instance.empty := by
+  rw [predicateSubsort.conforms_iff predicateSubsort.normalize_eq
+    (by simp [Interp.Sat, predicateSubsort, PredSig.sorts])]
+  simp [predicateSubsort.normalForm]
+
 /-- Populated types (`**`) may be passed where proper types (`*`) are expected. -/
 schema populatedSubkind :=
   type Wrap = (V :: *) => { v : V }
@@ -174,8 +199,8 @@ schema regions :=
   in { regions : { [r : str] Region(r) : { name : str, stores : { [s : str] Store(r, s) : "*" } } } }
 
 /--
-info: Store at ^regions(r,"stores",s)
-Region at ^regions(r)
+info: Region at ^regions(r)
+Store at ^regions(r,"stores",s)
 -/
 #guard_msgs in
 #eval (List.range 2).forM fun i => IO.println (regions.showLocation i)
@@ -191,7 +216,7 @@ schema permutedKeys :=
 
 /-- info: Owns at ^customers(c,"cards",k) -/
 #guard_msgs in
-#eval IO.println (permutedKeys.showLocation 0)
+#eval IO.println (permutedKeys.showLocation 1)
 
 /--
 info: [SchemaTypes.Surface.Obs.Seg.field "customers",
@@ -200,7 +225,7 @@ info: [SchemaTypes.Surface.Obs.Seg.field "customers",
  SchemaTypes.Surface.Obs.Seg.comp 0]
 -/
 #guard_msgs in
-#eval permutedKeys.locate 0
+#eval permutedKeys.locate 1
 
 /-- The first dictionary guarded by `Code` is a subset dictionary, which cannot be its location; the
 search moves on to the second. -/

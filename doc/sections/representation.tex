@@ -43,15 +43,18 @@ relative to a second context. It keeps guards in the order written, so no rule n
 \subsection{Abstract syntax}
 
 \Cref{fig:syntax} gives the abstract syntax, with the Lean constructor that represents each form.
-It follows the specification, with two changes. Variables are de Bruijn indices
-(\cref{sec:debruijn}), and there are no proof sorts: the paper's $\prf{\varphi}$ binders become the
-non-binding formers $\kimp{\varphi}{\kappa}$ and $\pabs{\varphi}{\tau}$ (\cref{sec:hyps}).
+It follows the specification, with three changes. Variables are de Bruijn indices
+(\cref{sec:debruijn}); the predicates that a schema declares are not variables but entries of a
+separate predicate context, which an atom $\glob{i}$ refers to (\cref{sec:globals}); and there are
+no proof sorts: the paper's $\prf{\varphi}$ binders become the non-binding formers
+$\kimp{\varphi}{\kappa}$ and $\pabs{\varphi}{\tau}$ (\cref{sec:hyps}).
 
 \begin{figure}[tbp]
 \small
 \[
 \begin{array}{llcll}
-\text{atom} & e & ::= & \db{i} \;\mid\; s & \code{Atom.var i}, \code{Atom.lit s} \\[3pt]
+\text{atom} & e & ::= & \db{i} \;\mid\; \glob{i} \;\mid\; s
+  & \code{Atom.var i}, \code{Atom.glob i}, \code{Atom.lit s} \\[3pt]
 \text{predicate application} & \alpha & ::= & e_0(e_1, \ldots, e_n)
   & \code{PredApp}\ \langle\code{head}, \code{args}\rangle \\[3pt]
 \text{formula} & \varphi, \psi & ::= & \true \;\mid\; \alpha & \code{Formula} \\[3pt]
@@ -74,7 +77,9 @@ non-binding formers $\kimp{\varphi}{\kappa}$ and $\pabs{\varphi}{\tau}$ (\cref{s
   & & \mid & \tau\;\sigma & \code{tapp τ σ} \\
   & & \mid & \iapp{\tau}{e} & \code{iapp τ e} \\
   & & \mid & \letin{X}{\tau}{\sigma} & \code{tlet X τ σ} \\[3pt]
-\text{schema} & S & ::= & (P_1 : \pred{S_1}, \ldots, P_n : \pred{S_n};\ \tau)
+\text{predicate context} & \Delta & ::= & \emptyctx \;\mid\; \Delta, P : \pred{S}
+  & \code{PCtx := List (String × PredSig)} \\[3pt]
+\text{schema} & & ::= & (\Delta;\ \tau)
   & \code{Schema}\ \langle\code{preds}, \code{body}\rangle \\[3pt]
 \text{context entry} & & ::= & a : q \;\mid\; \varphi & \code{Entry.var a q}, \code{Entry.hyp φ} \\
 \text{sort context} & \Omega & ::= & \emptyctx \;\mid\; \Omega, a : q \;\mid\; \Omega, \varphi
@@ -84,7 +89,8 @@ non-binding formers $\kimp{\varphi}{\kappa}$ and $\pabs{\varphi}{\tau}$ (\cref{s
 \end{array}
 \]
 \caption{Abstract syntax. Binders carry name hints ($a$, $X$, and the formals $a_i$). Occurrences
-of variables are de Bruijn indices $\db{i}$.}
+of variables are de Bruijn indices $\db{i}$; the declared predicate $i$ of a schema, counting from
+$0$ in declaration order, is $\glob{i}$.}
 \label{fig:syntax}
 \end{figure}
 
@@ -141,6 +147,51 @@ construction. The price is the casts seen in \cref{sec:old}, and harder evaluati
 (\cref{sec:kernel-eval}). In the extrinsic representation an unbound index is just an error that
 the checker reports. A well-kinded term is well scoped, because lookup must succeed for every
 variable the checker meets.
+
+\subsection{Declared predicates are global}
+\label{sec:globals}
+
+The predicates that a schema declares in its \code{predicates} block are its parameters. They are
+in scope in the whole body, no binder in the body can bind them, and their interpretation is fixed
+from outside (\cref{sec:mumps}). They are therefore not index variables, but the entries of a
+separate \emph{predicate context} $\Delta$, kept in declaration order. The atom $\glob{i}$
+(\code{Atom.glob i}) refers to the $i$-th of them, counting from $0$:
+\begin{lean}
+abbrev PCtx := List (String × PredSig)
+
+structure Schema where
+  preds : PCtx
+  body : Ty
+\end{lean}
+The signature of a declared predicate may mention only the predicates declared before it, so it is
+\emph{closed}: it mentions no index variable other than its own formals.
+
+This has three consequences.
+\begin{itemize}
+\item \emph{One number per predicate.} Substitution leaves $\glob{i}$ alone (\cref{sec:subst}),
+  so a declared predicate is written the same way under every binder. In \cref{fig:ecommerce},
+  \code{CustId} is $\glob{1}$ in the signature of \code{CardId}, in the guard of the
+  \code{customers} dictionary, and in the proof parameter of \code{Customer}.
+\item \emph{Nothing about a declared predicate shifts.} Looking up $\glob{i}$ returns its
+  signature as it is, since the signature is closed (\cref{fig:ctx}). Only the sorts of index
+  variables and the hypotheses are shifted, past the index variables bound after them.
+\item \emph{Two environments in the semantics.} A schema's predicates are interpreted by a list of
+  relations $\rho$, fixed for the whole schema, and its index variables by an environment $\eta$
+  that grows as binders are crossed (\cref{sec:mumps}).
+\end{itemize}
+Predicate \emph{variables} remain: an index abstraction $\iabs{P}{\pred{S}}{\tau}$ binds one, and it
+is an ordinary index variable $\db{i}$. A declared predicate can be passed to it, as in
+$\iapp{\mathit{Keyed}}{\glob{0}}$; the substitution then replaces the variable by the atom
+$\glob{0}$. A local binder may have the name of a declared predicate, which it shadows
+(\code{Accept.shadowedPredicate}).
+
+An earlier version of this development put the declared predicates at the start of the sort context,
+as index variables, so that the body of a schema with $n$ predicates was checked in the context
+$P_1 : \pred{S_1}, \ldots, P_n : \pred{S_n}$. Each binder then renumbered every declared predicate
+below it, and code that needed to know which predicate an atom named had to undo the numbering: the
+observability check (\cref{sec:obs-check}) and the specifications of MUMPS functions
+(\cref{sec:specs}) both reversed the list of declarations and did index arithmetic. The
+separate context removes both.
 
 \subsection{Proofs are hypotheses, not variables}
 \label{sec:hyps}
@@ -212,8 +263,8 @@ dictionary (\cref{sec:dict-modes}), which denotes the same instances.
 \label{sec:subst}
 
 A substitution is a function $\sigma : \mathbb{N} \to \mathrm{Atom}$, applied to an atom by
-$\db{i}\,\sigma = \sigma(i)$ and $s\,\sigma = s$, and lifted to the other categories in
-\cref{fig:subst}. Three operations build substitutions:
+$\db{i}\,\sigma = \sigma(i)$, $\glob{i}\,\sigma = \glob{i}$ and $s\,\sigma = s$, and lifted to the
+other categories in \cref{fig:subst}. A substitution acts only on index variables. Three operations build substitutions:
 \[
 \begin{array}{lcl@{\qquad}l}
 \shiftop^{k} & = & i \mapsto \db{(i + k)} & \code{Subst.shift k} \\[2pt]
@@ -228,7 +279,7 @@ and one operation pushes a substitution under $n$ binders:
 \begin{cases}
   \db{i} & i < n \\
   \db{(j + n)} & i \geq n,\ \sigma(i - n) = \db{j} \\
-  s & i \geq n,\ \sigma(i - n) = s
+  e & i \geq n,\ \sigma(i - n) = e \text{ for } e = \glob{j} \text{ or } e = s
 \end{cases}
 \qquad (\code{Subst.liftN n σ})
 \]
@@ -262,9 +313,10 @@ $a_1$ as $\db{0}$ and to $a_n$ as $\db{(n-1)}$. With this numbering,
 $\alpha[e_1, \ldots, e_n]$ sends $a_i$ to $e_i$, and $[\overline{e}]$ is just indexing into the
 list of arguments. For example, the signature of \code{CardId} in \cref{fig:ecommerce} is
 \[
-  (\mathit{cust} : \str,\ \mathit{card} : \str \mid \db{2}(\db{0}))
+  (\mathit{cust} : \str,\ \mathit{card} : \str \mid \glob{1}(\db{0}))
 \]
-where $\db{2}$ is \code{CustId}, two binders out because of the two formals.
+where $\glob{1}$ is \code{CustId}, the second predicate declared, and $\db{0}$ is the formal
+\code{cust}. The test in \code{ECommerce.lean} pins this term.
 
 Substitution is defined on atoms, formulas, signatures, sorts and kinds, but not on types. Kinding
 never substitutes into a type, because the kind of an application is computed from the kind of the
@@ -273,6 +325,10 @@ for evaluation (\cref{sec:mumps}).
 
 \subsection{Contexts}
 \label{sec:contexts}
+
+A predicate context $\Delta$ is fixed for a whole schema, and every judgment takes it as a
+parameter (\cref{sec:judgments}). We write $\Delta(i) = P : \pred{S}$ for its $i$-th entry,
+counting from $0$ in declaration order (\code{PCtx.sig?}).
 
 A sort context is a list of entries, stored innermost first, so that extending a context is
 consing an entry. We write contexts left to right, outermost first, as the paper does: $\Omega, a :
@@ -305,16 +361,18 @@ hypotheses of a context are likewise shifted past the variables bound after them
 \end{array}
 \]
 \[
-\begin{array}{lcl@{\qquad}l}
+\begin{array}{lcl@{\quad}l}
 \Omega \proves \varphi & \iff & \varphi = \true \ \vee\ \varphi \in \hyps(\Omega)
   & \text{(\rulename{E-True}, \rulename{E-Hyp}; \code{Ctx.Entails})} \\[2pt]
 \Omega, \overline{a : c} & = & \Omega, a_n : c_n, \ldots, a_1 : c_1
   & \text{(\code{Ctx.bindStrs}; $a_1$ is $\db{0}$)} \\[2pt]
 \Omega, \varphi_1, \ldots, \varphi_k & = & ((\Omega, \varphi_1), \ldots), \varphi_k
   & \text{(\code{Ctx.assume})} \\[2pt]
-\Omega \vdash \db{i} : q & \iff & \Omega(i) = q
+\Delta; \Omega \vdash \db{i} : q & \iff & \Omega(i) = q
   & \text{(\rulename{A-Var}; \code{Atom.sortIn})} \\[2pt]
-\Omega \vdash s : \lit{s} & & & \text{(\rulename{A-Lit})} \\[2pt]
+\Delta; \Omega \vdash \glob{i} : \pred{S} & \iff & \Delta(i) = P : \pred{S}
+  & \text{(\rulename{A-Glob})} \\[2pt]
+\Delta; \Omega \vdash s : \lit{s} & & & \text{(\rulename{A-Lit})} \\[2pt]
 \Gamma(X) & = & \kappa \text{ if the $X$-th entry (from the right) is } Y : \kappa
   & \text{(\code{KCtx.lookup})}
 \end{array}
@@ -323,8 +381,8 @@ hypotheses of a context are likewise shifted past the variables bound after them
 \label{fig:ctx}
 \end{figure}
 
-Atom sorting is a partial function, $\code{Atom.sortIn} : \mathrm{Ctx} \to \mathrm{Atom} \to
-\code{Option IdxSort}$, rather than a relation: an atom has at most one sort, and subsumption
+Atom sorting is a partial function, $\code{Atom.sortIn} : \mathrm{PCtx} \to \mathrm{Ctx} \to
+\mathrm{Atom} \to \code{Option IdxSort}$, rather than a relation: an atom has at most one sort, and subsumption
 appears only as explicit premises. Entailment is a proposition with a \code{Decidable} instance.
 Propositions are compared syntactically, as in the paper. Because formulas contain no names,
 syntactic equality is exactly $\alpha$-equivalence.
