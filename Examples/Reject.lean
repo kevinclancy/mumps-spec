@@ -307,4 +307,55 @@ it. -/
 #guard_msgs in
 #eval (Schema.mk [] (st% (((x : "a") => { v : str }) "a"))).normalize.isSome
 
+/-! ## Functional dependencies -/
+
+-- A functional dependency relates the formals of its own predicate.
+/-- error: 'x' is not a formal of the signature; a functional dependency relates the formals of its own predicate -/
+#guard_msgs in
+#check_schema
+  predicates
+    P(a : str, b : str) where a -> x
+  end
+  in { d : { [a, b : str] P(a, b) : "*" } }
+
+-- Keyed expects a predicate in which the first formal determines the second; Q has no dependency.
+/-- error: in field d: in (Keyed Q): Q has sort pred (a : str, b : str), which is not a subsort of pred (x : str, y : str) where x -> y -/
+#guard_msgs in
+#check_schema
+  predicates
+    Q(a : str, b : str)
+  end
+  type Keyed = (P : pred (x : str, y : str) where x -> y) => { [k, v : str] P(k, v) : "*" }
+  in { d : (Keyed Q) }
+
+-- A dependency in the other direction does not do.
+/-- error: in field d: in (Keyed Q): Q has sort pred (a : str, b : str) where b -> a, which is not a subsort of pred (x : str, y : str) where x -> y -/
+#guard_msgs in
+#check_schema
+  predicates
+    Q(a : str, b : str) where b -> a
+  end
+  type Keyed = (P : pred (x : str, y : str) where x -> y) => { [k, v : str] P(k, v) : "*" }
+  in { d : (Keyed Q) }
+
+-- `a, b -> c` does not give `a -> c`: the left-hand side needs both formals.
+/-- error: in field d: in (Keyed Q): Q has sort pred (a : str, b : str, c : str) where a, b -> c, which is not a subsort of pred (x : str, y : str, z : str) where x -> z -/
+#guard_msgs in
+#check_schema
+  predicates
+    Q(a : str, b : str, c : str) where a, b -> c
+  end
+  type Keyed = (P : pred (x : str, y : str, z : str) where x -> z) =>
+    { [x, y, z : str] P(x, y, z) : "*" }
+  in { d : (Keyed Q) }
+
+-- The elaborator never produces a dependency with an empty side, but the abstract syntax can.
+/-- info: in the declaration of P: in the signature pred (a : str) where  -> a: a functional dependency must have formals on both sides of the arrow, and only formals -/
+#guard_msgs in
+#eval match checkSchema
+    { preds := [("P", { formals := [("a", .str)], reqs := [], fds := [⟨[], [0]⟩] })],
+      body := .record [("d", .dict "a" .str .total [.app ⟨.glob 0, [.var 0]⟩] (.refine "_" .str .true))] } with
+  | .ok _ => IO.println "ok"
+  | .error e => IO.println e
+
 end Examples.Reject

@@ -77,7 +77,10 @@ def ppSig (G names : List String) (S : PredSig) : String :=
     (fs.zip S.formals).map fun (x, (_, c)) => s!"{x} : {ppStrSort c}"
   -- the first formal is variable 0
   let reqs := ", ".intercalate (S.reqs.map (ppPredApp G (fs ++ names)))
-  if S.reqs.isEmpty then s!"({formals})" else s!"({formals} | {reqs})"
+  let sig := if S.reqs.isEmpty then s!"({formals})" else s!"({formals} | {reqs})"
+  let side (is : List Nat) := ", ".intercalate (is.map fun i => fs.getD i s!"#{i}")
+  let fds := "; ".intercalate (S.fds.map fun fd => s!"{side fd.lhs} -> {side fd.rhs}")
+  if S.fds.isEmpty then sig else s!"{sig} where {fds}"
 
 def ppIdxSort (G names : List String) : IdxSort → String
   | .str c => ppStrSort c

@@ -151,6 +151,13 @@ $\kappa_3' \leq \kappa_2'$ for the domains, which must be composed in the order 
 induction hypothesis's. With induction on the middle kind, the hypothesis for the middle domain
 $\kappa_2'$ applies in either order.
 
+For predicate sorts, reflexivity and transitivity of subsorting need the same properties of the
+derivation of functional dependencies in \rulename{Q-Pred}: a signature's dependencies derive each
+of themselves (\code{FunDep.derives\_of\_mem}), and if $\mathit{fds}_1$ derives each dependency of
+$\mathit{fds}_2$, it derives whatever $\mathit{fds}_2$ derives (\code{FunDep.derives\_trans}). Both
+follow from the theorem that the attribute closure computed in a bounded number of passes is the
+least closed set (\cref{sec:fundeps}).
+
 \paragraph{What is not proven yet.}
 The development has no weakening or substitution lemmas for kinding, and no regularity lemma
 (``if $\Delta \vdash \Omega$ and $\Delta; \kinding{\Omega}{\Gamma}{\tau}{\kappa}$ then

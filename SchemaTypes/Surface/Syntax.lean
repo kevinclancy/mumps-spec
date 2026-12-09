@@ -81,16 +81,32 @@ inductive StrSort where
   | lit (s : String)
   deriving DecidableEq, Repr, Inhabited
 
-/-- The signature of an `n`-ary predicate, `(a₁ : c₁, …, aₙ : cₙ | α₁, …, αₘ)`.
+/-- A functional dependency `x₁, …, xₘ -> y₁, …, yₖ` among the formals of a predicate signature:
+any two tuples of the predicate that agree on the formals `lhs` agree on the formals `rhs`. Formals
+are given by position, counting from `0`, so a dependency is unaffected by substitution. -/
+structure FunDep where
+  /-- The determining formals. -/
+  lhs : List Nat
+  /-- The determined formals. -/
+  rhs : List Nat
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The signature of an `n`-ary predicate,
+`(a₁ : c₁, …, aₙ : cₙ | α₁, …, αₘ) where X₁ -> Y₁; …; Xₖ -> Yₖ`.
 
 The requirements `reqs` (the *proof section*) are in the scope of the formals: inside a
 requirement, `Atom.var i` with `i < n` refers to the formal `aᵢ₊₁`, `Atom.var (n + j)` refers
-to the variable `j` of the enclosing context, and `Atom.glob j` to a declared predicate. -/
+to the variable `j` of the enclosing context, and `Atom.glob j` to a declared predicate.
+
+The functional dependencies `fds` bound the predicate from above: they say which of its formals
+determine which others. -/
 structure PredSig where
   /-- The string section: name hints and string sorts of the formals, in order. -/
   formals : List (String × StrSort)
   /-- The proof section: propositions that must hold wherever the predicate is applied. -/
   reqs : List PredApp
+  /-- The functional dependencies among the formals. -/
+  fds : List FunDep := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- The string sorts of the formals of a signature. -/
@@ -225,7 +241,7 @@ def Formula.subst (σ : Subst) : Formula → Formula
   | .app α => .app (α.subst σ)
 
 def PredSig.subst (σ : Subst) (S : PredSig) : PredSig :=
-  ⟨S.formals, S.reqs.map (PredApp.subst (σ.liftN S.formals.length))⟩
+  { S with reqs := S.reqs.map (PredApp.subst (σ.liftN S.formals.length)) }
 
 def IdxSort.subst (σ : Subst) : IdxSort → IdxSort
   | .str c => .str c

@@ -31,6 +31,7 @@ deriving instance Lean.ToExpr for Atom
 deriving instance Lean.ToExpr for PredApp
 deriving instance Lean.ToExpr for Formula
 deriving instance Lean.ToExpr for StrSort
+deriving instance Lean.ToExpr for FunDep
 deriving instance Lean.ToExpr for PredSig
 deriving instance Lean.ToExpr for IdxSort
 deriving instance Lean.ToExpr for Entry
@@ -133,8 +134,19 @@ def elabFormal : TSyntax `st_formal → CoreM (Ident × StrSort)
   | `(st_formal| $x:ident : $c) => return (x, ← elabStrSort c)
   | stx => throwErrorAt stx "unexpected formal"
 
+/-- A functional dependency among the formals `names`: each side becomes a list of positions. -/
+def elabFunDep (names : List String) : TSyntax `st_fundep → CoreM FunDep
+  | `(st_fundep| $xs:ident,* -> $ys:ident,*) => do
+    let pos (x : Ident) : CoreM Nat :=
+      match names.idxOf? (identName x) with
+      | some i => pure i
+      | none => throwErrorAt x "'{identName x}' is not a formal of the signature; a functional \
+          dependency relates the formals of its own predicate"
+    return ⟨← xs.getElems.toList.mapM pos, ← ys.getElems.toList.mapM pos⟩
+  | stx => throwErrorAt stx "unexpected functional dependency"
+
 def elabSig (sc : Scope) : TSyntax `st_sig → CoreM PredSig
-  | `(st_sig| ( $fs,* $[| $rs?,*]? )) => do
+  | `(st_sig| ( $fs,* $[| $rs?,*]? ) $[where $fds?;*]?) => do
     let formals ← fs.getElems.toList.mapM elabFormal
     checkDistinct "formal" (formals.map Prod.fst)
     -- the first formal is variable 0
@@ -142,7 +154,11 @@ def elabSig (sc : Scope) : TSyntax `st_sig → CoreM PredSig
     let reqs ← match rs? with
       | some rs => rs.getElems.toList.mapM (elabPredApp sc')
       | none => pure []
-    return ⟨formals.map fun (x, c) => (identName x, c), reqs⟩
+    let names := formals.map fun (x, _) => identName x
+    let fds ← match fds? with
+      | some fds => fds.getElems.toList.mapM (elabFunDep names)
+      | none => pure []
+    return { formals := formals.map fun (x, c) => (identName x, c), reqs, fds }
   | stx => throwErrorAt stx "unexpected signature"
 
 /-- A sort as written: either the sort of an index variable, or a proof sort. -/

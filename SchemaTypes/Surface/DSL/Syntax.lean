@@ -11,6 +11,8 @@ The grammar follows `Parser.fsy` of the F# implementation (and Table 2 of
 * a kind may have an anonymous index parameter, `q -> κ`, mirroring the anonymous abstraction
   `q => τ` of types. The pretty printer uses this form for proof parameters, `prf φ -> κ`;
 * a predicate signature may have an empty string section and a nonempty proof section;
+* a predicate signature may end with functional dependencies among its formals,
+  `where x₁, …, xₘ -> y₁, …, yₖ; …`, which the F# implementation does not have;
 * a dictionary may be written `{ [x₁ : c₁, …, xₙ : cₙ] in φ₁, …, φₖ : τ }`, a *subset*
   dictionary, whose keys are some of the strings that satisfy the guards. The F# implementation
   expresses this with a nested `predicates` block instead;
@@ -33,7 +35,9 @@ declare_syntax_cat st_predapp (behavior := symbol)
 declare_syntax_cat st_formula (behavior := symbol)
 /-- String formals of a predicate signature, `x : c`. -/
 declare_syntax_cat st_formal (behavior := symbol)
-/-- Predicate signatures `(a₁ : c₁, …, aₙ : cₙ | α₁, …, αₘ)`. -/
+/-- Functional dependencies `x₁, …, xₘ -> y₁, …, yₖ` among the formals of a signature. -/
+declare_syntax_cat st_fundep (behavior := symbol)
+/-- Predicate signatures `(a₁ : c₁, …, aₙ : cₙ | α₁, …, αₘ) where X₁ -> Y₁; …; Xₖ -> Yₖ`. -/
 declare_syntax_cat st_sig (behavior := symbol)
 /-- Sorts: string sorts, `prf φ`, `pred S`. -/
 declare_syntax_cat st_sort (behavior := symbol)
@@ -69,7 +73,9 @@ syntax st_predapp : st_formula
 
 syntax ident " : " st_strsort : st_formal
 
-syntax "(" st_formal,* (" | " st_predapp,+)? ")" : st_sig
+syntax ident,+ " -> " ident,+ : st_fundep
+
+syntax "(" st_formal,* (" | " st_predapp,+)? ")" (" where " sepBy1(st_fundep, "; "))? : st_sig
 
 syntax st_strsort : st_sort
 syntax "prf " st_formula : st_sort

@@ -69,6 +69,12 @@ The core language and the translation to it are also out of scope for now.
   predicate applied to keys. A verified normalizer computes it, and a theorem shows that a database
   conforms to the schema exactly when it belongs to the normal form. The observability check and
   the proofs about MUMPS functions work on normal forms.
+\item \emph{Functional dependencies} (\cref{sec:fundeps}). A predicate signature may say that
+  some of its formals determine others, as in \code{OrderCust(o :\ str, c :\ str) where o -> c}.
+  Rule \rulename{Q-Pred} compares dependencies by attribute closure, proven to compute the least
+  closed set, and the semantics reads them as constraints on the interpretation. With them a
+  secondary index provably agrees with the records it indexes, and a function that moves an order
+  to another customer is proven to maintain the index.
 \item \emph{A pretty printer} (\cref{sec:printing}) that turns nameless terms back into the
   concrete syntax and recovers the derived forms. Shadowed names are renamed in printed types and
   marked in error messages.
@@ -76,7 +82,7 @@ The core language and the translation to it are also out of scope for now.
   the F\# implementation, with pinned error messages, and round-trip tests for the printer.
 \end{itemize}
 
-The development has 6{,}610 lines of Lean in 26 files, including the examples and tests. It
+The development has 7{,}548 lines of Lean in 28 files, including the examples and tests. It
 requires Lean \code{v4.36.0} and nothing else; in particular it does not use Mathlib. It contains no
 \code{sorry}, and it does not use \code{native\_decide}. \Cref{sec:appendix} lists the modules.
 

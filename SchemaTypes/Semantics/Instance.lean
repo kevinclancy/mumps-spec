@@ -120,6 +120,14 @@ theorem sub_kill_cons (I : Instance) (t u : String) (p : List String) :
 @[simp] theorem sub_kill_cons_of_ne (I : Instance) {t u : String} (p : List String) (h : u ≠ t) :
     (I.kill (t :: p)).sub u = I.sub u := by simp [sub_kill_cons, h]
 
+/-- `KILL` only removes values. -/
+theorem apply_of_kill_apply {I : Instance} {p l : List String} {v : String}
+    (h : I.kill p l = some v) : I l = some v := by
+  simp only [kill] at h
+  split at h
+  · cases h
+  · exact h
+
 /-! ## `leaf` -/
 
 @[simp] theorem leaf_apply_nil (s : String) : leaf s [] = some s := rfl
@@ -127,6 +135,9 @@ theorem sub_kill_cons (I : Instance) (t u : String) (p : List String) :
   simp [leaf]
 
 @[simp] theorem empty_set_nil (s : String) : empty.set [] s = leaf s := rfl
+
+@[simp] theorem leaf_set_nil (s v : String) : (leaf s).set [] v = leaf v := by
+  apply ext; intro l; cases l <;> simp [leaf, set]
 
 /-! ## `Nonempty` and `Active` -/
 

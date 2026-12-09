@@ -44,7 +44,8 @@ def IdxSort.le : IdxSort → IdxSort → Bool
   | .pred S₁, .pred S₂ =>
     all₂ StrSort.le S₂.sorts S₁.sorts &&
       S₁.reqs.all (fun α => decide (α ∈ S₂.reqs)) &&
-      S₂.reqs.all (fun α => decide (α ∈ S₁.reqs))
+      S₂.reqs.all (fun α => decide (α ∈ S₁.reqs)) &&
+      S₂.fds.all (FunDep.derives S₁.fds)
   | _, _ => false
 
 mutual
@@ -157,8 +158,10 @@ def checkHyps (Δ : PCtx) (Ω : Ctx) : List Formula → Except String Unit
 /-- Decides `Δ; Ω ⊢ q`. -/
 def checkSort (Δ : PCtx) (Ω : Ctx) : IdxSort → Except String Unit
   | .str _ => pure ()
-  | .pred S => within s!"in the signature {Ω.ppIdxSort Δ (.pred S)}" <|
+  | .pred S => within s!"in the signature {Ω.ppIdxSort Δ (.pred S)}" do
     checkHyps Δ (Ω.bindStrs S.formals) (S.reqs.map .app)
+    ensure (S.fds.all (FunDep.wf S.arity)) "a functional dependency must have formals on both \
+      sides of the arrow, and only formals"
 
 /-- Decides `Δ ⊢ Ω`. Each entry is checked against the entries after it. -/
 def checkCtx (Δ : PCtx) : Ctx → Except String Unit

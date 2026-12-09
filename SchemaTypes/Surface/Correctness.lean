@@ -82,11 +82,11 @@ theorem IdxSort.le_iff : ∀ {q₁ q₂ : IdxSort}, q₁.le q₂ = true ↔ q₁
     simp only [IdxSort.le, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq,
       all₂_iff (fun _ _ => StrSort.le_iff)]
     constructor
-    · rintro ⟨⟨h₁, h₂⟩, h₃⟩
-      exact .pred h₁ fun α => ⟨h₂ α, h₃ α⟩
+    · rintro ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩
+      exact .pred h₁ (fun α => ⟨h₂ α, h₃ α⟩) h₄
     · intro h
       cases h with
-      | pred h₁ h₂ => exact ⟨⟨h₁, fun α hα => (h₂ α).1 hα⟩, fun α hα => (h₂ α).2 hα⟩
+      | pred h₁ h₂ h₄ => exact ⟨⟨⟨h₁, fun α hα => (h₂ α).1 hα⟩, fun α hα => (h₂ α).2 hα⟩, h₄⟩
   | .str _, .pred _ => by simp only [IdxSort.le, Bool.false_eq_true, false_iff]; nofun
   | .pred _, .str _ => by simp only [IdxSort.le, Bool.false_eq_true, false_iff]; nofun
 
@@ -219,10 +219,11 @@ theorem checkSort_ok_iff {Δ : PCtx} {Ω : Ctx} :
     ∀ {q : IdxSort}, checkSort Δ Ω q = .ok () ↔ WfSort Δ Ω q
   | .str _ => by simp only [checkSort, Except.pure_eq_ok, true_iff]; exact .str
   | .pred S => by
-    simp only [checkSort, within_eq_ok, checkHyps_ok_iff]
+    simp only [checkSort, within_eq_ok, Except.bind_eq_ok, exists_unit, checkHyps_ok_iff,
+      ensure_eq_ok]
     constructor
-    · exact .pred
-    · intro h; cases h; assumption
+    · rintro ⟨h₁, h₂⟩; exact .pred h₁ h₂
+    · intro h; cases h with | pred h₁ h₂ => exact ⟨h₁, h₂⟩
 
 theorem checkCtx_ok_iff {Δ : PCtx} : ∀ {Ω : Ctx}, checkCtx Δ Ω = .ok () ↔ WfCtx Δ Ω
   | [] => by simp only [checkCtx, Except.pure_eq_ok, true_iff]; exact .nil

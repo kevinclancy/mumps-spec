@@ -240,4 +240,58 @@ schema secondCandidate :=
 #guard_msgs in
 #eval IO.println (secondCandidate.showLocation 0)
 
+/-! ## Functional dependencies -/
+
+/-- Keys relative to an enclosing dictionary, as in XML Schema. A card number is unique within a
+customer, so the customer and the number determine the card; and `Email` is one-to-one. -/
+schema relativeKeys :=
+  predicates
+    Cust(c : str)
+    Card(c : str, n : str, id : str | Cust(c)) where c, n -> id
+    Email(c : str, e : str | Cust(c)) where c -> e; e -> c
+  end
+  in {
+    customers : { [c : str] Cust(c) : {
+      name : str,
+      cards : { [n, id : str] Card(c, n, id) : "*" },
+      email : { [e : str] Email(c, e) : "*" }
+    } }
+  }
+
+/--
+info: predicates Cust(c : str) Card(c : str, n : str, id : str | Cust(c)) where c, n -> id Email(c : str, e : str | Cust(c)) where c -> e; e -> c end { customers : { [c : str] Cust(c) : { name : str, cards : { [n : str, id : str] Card(c, n, id) : "*" }, email : { [e : str] Email(c, e) : "*" } } } }
+-/
+#guard_msgs in
+#eval IO.println (toString relativeKeys)
+
+/-- `Q-Pred` accepts a predicate whose dependencies *derive* the expected ones: `a -> b` and
+`b -> c` give `a -> c` (compare `Reject`, where they do not). -/
+schema derivedDependency :=
+  predicates
+    Link(a : str, b : str, c : str) where a -> b; b -> c
+  end
+  type Index = (P : pred (x : str, y : str, z : str) where x -> z) =>
+    { [x, y, z : str] P(x, y, z) : "*" }
+  in { links : (Index Link) }
+
+/-- info: (P : pred (x : str, y : str) where x -> y) -> * -/
+#guard_msgs in
+#kind (P : pred (x : str, y : str) where x -> y) => { [k, v : str] P(k, v) : "*" }
+
+-- Derivation by attribute closure: transitivity, augmentation, and a composite left-hand side.
+example : FunDep.derives [⟨[0], [1]⟩, ⟨[1], [2]⟩] ⟨[0], [2]⟩ = true := by decide
+example : FunDep.derives [⟨[0], [1]⟩] ⟨[0, 2], [1, 2]⟩ = true := by decide
+example : FunDep.derives [⟨[0, 1], [2]⟩, ⟨[2], [3]⟩] ⟨[1, 0], [3]⟩ = true := by decide
+example : FunDep.derives [⟨[0], [1]⟩] ⟨[1], [0]⟩ = false := by decide
+example : FunDep.derives [⟨[0, 1], [2]⟩] ⟨[0], [2]⟩ = false := by decide
+
+/-- A declared predicate with a dependency: two of its tuples that agree on the left-hand side agree
+on the right-hand side (`Interp.Sat.funDep`). Here the dependency `a -> c` is derived. -/
+theorem link_derived {ρ : Interp} (hρ : ρ.Sat derivedDependency.preds) {a b c b' c' : String}
+    (h₁ : ρ.get 0 [a, b, c]) (h₂ : ρ.get 0 [a, b', c']) : c = c' := by
+  have hb : b = b' := by
+    simpa using hρ.funDep (i := 0) rfl (fd := ⟨[0], [1]⟩) (by decide) h₁ h₂ (by simp)
+  subst hb
+  simpa using hρ.funDep (i := 0) rfl (fd := ⟨[1], [2]⟩) (by decide) h₁ h₂ (by simp)
+
 end Examples.Accept

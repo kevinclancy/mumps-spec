@@ -74,6 +74,9 @@ shapes.
   \code{prf φ => τ} and \code{prf φ -> κ}.
 \item Nested applications print as one application with several arguments, with \code{!} before
   type arguments. Nested type definitions print as one sequence of \code{type} definitions.
+\item The functional dependencies of a signature print after it, with the names chosen for its
+  formals: \code{where c, n -> id; id -> c}. A position outside the formals, which only a hand-built
+  signature can have, prints as \code{\#i}.
 \end{itemize}
 A schema prints as its \code{predicates} block, if it declares predicates, followed by its body
 (\code{ppSchema}). The type printer, \code{ppTy} and its helpers, is a family of mutually recursive \code{partial}

@@ -3,7 +3,8 @@ import SchemaTypes.Surface.Judgments
 /-!
 # Basic metatheory
 
-Subsorting and subkinding are preorders.
+Subsorting and subkinding are preorders. For predicate sorts this rests on derivation of
+functional dependencies being a preorder (`FunDep.derives_of_mem`, `FunDep.derives_trans`).
 -/
 
 namespace SchemaTypes.Surface
@@ -35,16 +36,18 @@ theorem StrSort.Le.trans {c₁ c₂ c₃ : StrSort} (h₁ : c₁ ≤ c₂) (h₂
 
 theorem IdxSort.Le.refl : ∀ (q : IdxSort), q ≤ q
   | .str c => .str (StrSort.Le.refl c)
-  | .pred _ => .pred (Forall₂.refl fun c _ => StrSort.Le.refl c) fun _ => Iff.rfl
+  | .pred _ => .pred (Forall₂.refl fun c _ => StrSort.Le.refl c) (fun _ => Iff.rfl)
+      fun _ => FunDep.derives_of_mem
 
 theorem IdxSort.Le.trans {q₁ q₂ q₃ : IdxSort} (h₁ : q₁ ≤ q₂) (h₂ : q₂ ≤ q₃) : q₁ ≤ q₃ := by
   cases h₁ with
   | str h₁ => cases h₂ with | str h₂ => exact .str (h₁.trans h₂)
-  | pred h₁ h₁' =>
+  | pred h₁ h₁' h₁'' =>
     cases h₂ with
-    | pred h₂ h₂' =>
-      refine .pred (Forall₂.trans (R := (· ≤ ·)) (fun _ _ _ => StrSort.Le.trans) h₂ h₁) ?_
-      exact fun α => (h₁' α).trans (h₂' α)
+    | pred h₂ h₂' h₂'' =>
+      refine .pred (Forall₂.trans (R := (· ≤ ·)) (fun _ _ _ => StrSort.Le.trans) h₂ h₁)
+        (fun α => (h₁' α).trans (h₂' α)) ?_
+      exact fun fd hfd => FunDep.derives_trans h₁'' (h₂'' fd hfd)
 
 theorem Kind.Le.refl : ∀ (κ : Kind), κ ≤ κ
   | .star => .star

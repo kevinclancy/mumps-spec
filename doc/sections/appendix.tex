@@ -10,34 +10,36 @@
 \toprule
 File & Lines & Contents \\
 \midrule
-\code{SchemaTypes.lean} & 19 & root module; imports everything below \\
+\code{SchemaTypes.lean} & 20 & root module; imports everything below \\
 \code{SchemaTypes/Util.lean} & 38 & \code{Forall₂}, \code{all₂} and their correspondence \\
-\code{SchemaTypes/Surface/Syntax.lean} & 262 & abstract syntax, schemas, substitution \\
+\code{SchemaTypes/Surface/Syntax.lean} & 278 & abstract syntax, schemas, substitution \\
+\code{SchemaTypes/Surface/FunDep.lean} & 220 & functional dependencies, attribute closure \\
 \code{SchemaTypes/Surface/Context.lean} & 92 & predicate, sort and kind contexts, lookup, entailment \\
-\code{SchemaTypes/Surface/Judgments.lean} & 190 & the rules, as inductive propositions \\
-\code{SchemaTypes/Surface/Pretty.lean} & 206 & printing in the concrete syntax \\
-\code{SchemaTypes/Surface/Check.lean} & 300 & the kind checker \\
-\code{SchemaTypes/Surface/Correctness.lean} & 521 & the checker decides the judgments \\
-\code{SchemaTypes/Surface/Metatheory.lean} & 74 & subsorting and subkinding are preorders \\
-\code{SchemaTypes/Surface/DSL/Syntax.lean} & 132 & concrete syntax (syntax categories) \\
-\code{SchemaTypes/Surface/DSL/Elab.lean} & 393 & elaboration; \code{schema}, \code{\#kind}, \code{\#check\_schema}, \code{st\%} \\
-\code{SchemaTypes/Semantics/Instance.lean} & 182 & database instances, \code{SET}, \code{KILL} \\
-\code{SchemaTypes/Semantics/Types.lean} & 416 & semantics of types and schemas \\
-\code{SchemaTypes/Semantics/Normal.lean} & 757 & normal forms, the normalizer and its correctness \\
-\code{SchemaTypes/Semantics/Observable.lean} & 582 & observability on normal forms, and its soundness \\
+\code{SchemaTypes/Surface/Judgments.lean} & 196 & the rules, as inductive propositions \\
+\code{SchemaTypes/Surface/Pretty.lean} & 209 & printing in the concrete syntax \\
+\code{SchemaTypes/Surface/Check.lean} & 303 & the kind checker \\
+\code{SchemaTypes/Surface/Correctness.lean} & 522 & the checker decides the judgments \\
+\code{SchemaTypes/Surface/Metatheory.lean} & 77 & subsorting and subkinding are preorders \\
+\code{SchemaTypes/Surface/DSL/Syntax.lean} & 138 & concrete syntax (syntax categories) \\
+\code{SchemaTypes/Surface/DSL/Elab.lean} & 409 & elaboration; \code{schema}, \code{\#kind}, \code{\#check\_schema}, \code{st\%} \\
+\code{SchemaTypes/Semantics/Instance.lean} & 193 & database instances, \code{SET}, \code{KILL} \\
+\code{SchemaTypes/Semantics/Types.lean} & 501 & semantics of types and schemas \\
+\code{SchemaTypes/Semantics/Normal.lean} & 762 & normal forms, the normalizer and its correctness \\
+\code{SchemaTypes/Semantics/Observable.lean} & 580 & observability on normal forms, and its soundness \\
 \code{SchemaTypes/MUMPS/Basic.lean} & 162 & a MUMPS fragment and its semantics \\
 \code{SchemaTypes/MUMPS/Spec.lean} & 257 & functions and their specifications \\
 \code{SchemaTypes/MUMPS/Print.lean} & 108 & printing functions and specifications \\
 \code{SchemaTypes/MUMPS/Parse.lean} & 405 & parsing functions and specifications \\
 \code{SchemaTypes/MUMPS/Elab.lean} & 146 & \code{mumps\_func}, \code{mumps\_spec} \\
-\code{Examples/ECommerce.lean} & 146 & the e-commerce schema \\
-\code{Examples/Accept.lean} & 243 & accepted schemas \\
-\code{Examples/Reject.lean} & 310 & rejected schemas with pinned messages \\
-\code{Examples/RoundTrip.lean} & 120 & printer round-trip tests \\
+\code{Examples/ECommerce.lean} & 148 & the e-commerce schema \\
+\code{Examples/Accept.lean} & 297 & accepted schemas \\
+\code{Examples/Reject.lean} & 361 & rejected schemas with pinned messages \\
+\code{Examples/RoundTrip.lean} & 140 & printer round-trip tests \\
 \code{Examples/AddCard.lean} & 330 & \code{ADDCARD} meets its specification \\
+\code{Examples/OrderIndex.lean} & 437 & a secondary index; \code{REASSIGN} meets its specification \\
 \code{Examples/MUMPSNotation.lean} & 219 & MUMPS notation: round trips, errors \\
 \midrule
-Total & 6{,}610 & \\
+Total & 7{,}548 & \\
 \bottomrule
 \end{tabular}
 \caption{Modules of the development}

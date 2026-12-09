@@ -1,4 +1,4 @@
-import SchemaTypes.Surface.Syntax
+import SchemaTypes.Surface.FunDep
 
 /-!
 # Contexts

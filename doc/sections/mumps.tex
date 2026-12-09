@@ -4,8 +4,9 @@
 \begin{proposalbox}
 \textbf{A first prototype.} Instances, the semantics of types and schemas, verified normal forms
 of schemas, a verified check that every predicate can be read off the database, a small fragment of
-MUMPS, and specifications of functions are implemented, and one function is proven to meet a
-specification with two cases (\code{Examples/AddCard.lean}). The code is in the files
+MUMPS, and specifications of functions are implemented. Two functions are proven to meet their
+specifications: one adds a card (\code{Examples/AddCard.lean}), and one maintains a secondary index
+whose consistency rests on a functional dependency (\code{Examples/OrderIndex.lean}). The code is in the files
 \code{Instance}, \code{Types}, \code{Normal} and \code{Observable} of \code{Semantics/}, and \code{Basic}, \code{Spec}, \code{Print}, \code{Parse}
 and \code{Elab} of \code{MUMPS/}. The specification does not define a semantics of
 types, so the semantics below is not taken from it. The semantics of kinds and the metatheory are
@@ -67,6 +68,8 @@ Sorts are interpreted as sets:
   \{ R \mid \forall \overline{t} \in \textstyle\prod_i \sem{c_i}.\ \ \overline{t} \in R \Rightarrow \rho; \eta, \overline{t} \models \overline{\alpha} \}
 \end{array}
 \]
+A signature with functional dependencies adds a condition: $R$ satisfies them on the domain
+(\cref{sec:fundeps}).
 The sorts of the formals of a predicate sort are its \emph{domain}: the strings that the predicate
 may be applied to. The requirements restrict the relation on its domain: a tuple can satisfy
 \code{CardId} only if its first component satisfies \code{CustId}. Outside its domain a predicate
@@ -86,7 +89,8 @@ when \code{Q} holds of \code{"b"} alone.
 The declared predicates are read more strongly. An interpretation \emph{satisfies} a predicate
 context, $\rho \models \Delta$ (\code{Interp.Sat}), when each $\rho(i)$ \emph{respects} $S_i$
 (\code{PredSig.Respects}), where $\Delta(i) = P_i : \pred{S_i}$: every tuple of $\rho(i)$ lies in the
-domain of $S_i$ and satisfies its requirements. A declared predicate is a relation that the database
+domain of $S_i$ and satisfies its requirements, and $\rho(i)$ satisfies the functional dependencies
+of $S_i$. A declared predicate is a relation that the database
 stores, and its signature describes its tuples. The observability theorems rely on this: a tuple of
 a declared predicate has the arity of its signature. The signature $S_i$ mentions only predicates
 declared before $P_i$, so reading it in $\rho$ itself is not circular. An environment
@@ -329,12 +333,15 @@ more members than the type. \code{argOk Δ ks σ q v} checks it symbolically:
 \item For a predicate sort $S$, the argument is a declared predicate $P$, and each requirement of
   $S$ is a requirement of $P$, instantiated with the same formals. The formals are represented by
   the keys $d, \ldots, d + n - 1$, beyond the $d$ keys of the enclosing dictionaries. A requirement
-  of $S$ may also mention the variables in $\sigma$.
+  of $S$ may also mention the variables in $\sigma$. The functional dependencies of $P$ must derive
+  those of $S$ (\cref{sec:fundeps}).
 \end{itemize}
 The sorts of the formals of $P$ and $S$ are not compared. A requirement of $S$ only needs to hold on
 the domain of $S$, and $\rho \models \Delta$ makes every requirement of $P$ hold on every tuple of
-$\rho(P)$. The kind checker ensures both conditions: \rulename{Q-Pred} requires the two proof
-sections to be equal, and string arguments are checked against the string sorts. This is not
+$\rho(P)$. Likewise, $\rho \models \Delta$ makes $\rho(P)$ satisfy the dependencies of $P$ on all its
+tuples, hence every dependency they derive on the domain of $S$. The kind checker ensures these
+conditions: \rulename{Q-Pred} requires the two proof sections to be equal and the dependencies of
+$P$ to derive those of $S$, and string arguments are checked against the string sorts. This is not
 proven in Lean, since it would need the soundness of kinding with respect to the semantics. Instead
 the \code{schema} command rejects a schema that does not normalize (below), and every accepted test
 schema normalizes. \code{Reject.lean} pins that \code{nf} rejects the unchecked application
@@ -462,7 +469,8 @@ PurchaseId, but its location also depends on x, which PurchaseId does not determ
 The schema of \cref{fig:ecommerce} fixes them: \code{Customer} has a field \code{name}, and the
 top-level dictionary \code{purchaseIds} stores every purchase identifier. The second fix is the
 smallest one that makes \code{PurchaseId} observable. The schema still does not say that a
-purchase belongs to at most one customer.
+purchase belongs to at most one customer. A predicate \code{Owns(c, p) where p -> c}, guarding the
+purchases of each customer, could say it (\cref{sec:fundeps}).
 
 \paragraph{Empty keys.}
 MUMPS forbids the empty string as a subscript. In the semantics, every key present in a dictionary
@@ -1304,6 +1312,170 @@ hypotheses of a case can be met. The call's intermediate state, between the two 
 conforms to the schema under no interpretation: the card exists but has no type. A direct proof
 never mentions that state. It does matter when another process reads the database between the two
 commands, which the statement does not cover.
+
+\subsection{Functional dependencies and secondary indexes}
+\label{sec:fundeps}
+
+MUMPS applications keep \emph{secondary indexes}: a global that lists records by one of their
+fields, maintained together with the records. The total reading of guards
+(\cref{sec:mumps-types}) makes an index list exactly the tuples of a predicate, and a refinement
+makes a record store one of them. Neither says that a record stores the \emph{only} one. A
+\emph{functional dependency} says it.
+
+\paragraph{Notation.}
+A predicate signature may end with functional dependencies among its formals.
+\code{Examples/OrderIndex.lean} declares
+\begin{lean}
+schema Orders :=
+  predicates
+    OrderId(o : str)
+    OrderCust(o : str, c : str | OrderId(o)) where o -> c
+  end
+  in {
+    orders : { [o : str] OrderId(o) : { cust : { c : str | OrderCust(o, c) } } },
+    ordersByCust : { [c, o : str] OrderId(o), OrderCust(o, c) : "*" }
+  }
+\end{lean}
+The dependency \code{o -> c} says that two tuples of \code{OrderCust} that agree on \code{o} agree
+on \code{c}: an order has at most one customer. In general a signature ends with
+\code{where $X_1$ -> $Y_1$; \ldots; $X_k$ -> $Y_k$}, where each side is a nonempty, comma-separated
+list of formals. The notation is Haskell's, from functional dependencies on multi-parameter type
+classes (\code{class Collection c e | c -> e}). The use is that of keys in relational and XML
+schemas. A dependency whose left-hand side includes the keys of an enclosing dictionary is a key
+relative to that dictionary, as an XML key is relative to an element. In the accepted schema
+\code{relativeKeys}, a card number is unique within a customer, and an email address belongs to
+one customer:
+\begin{lean}
+    Card(c : str, n : str, id : str | Cust(c)) where c, n -> id
+    Email(c : str, e : str | Cust(c)) where c -> e; e -> c
+\end{lean}
+Dependencies are upper bounds only. \code{o -> c} does not say that every order has a customer;
+in \code{Orders} the required field \code{cust} says that. Lower bounds, such as Alloy's
+multiplicities \code{one} and \code{some}, are not in the language. Every predicate is observable,
+so its interpretation is finite, and \code{one} over the sort \code{str} could never hold.
+
+\paragraph{Representation.}
+A dependency names formals by position, counting from 0:
+\begin{lean}
+structure FunDep where
+  lhs : List Nat
+  rhs : List Nat
+\end{lean}
+and \code{PredSig} has a third field, \code{fds :\ List FunDep}, which defaults to the empty list.
+Positions are not atoms, so substitution leaves dependencies alone. Rule \rulename{S-Pred} checks
+that both sides are nonempty and name formals (\code{FunDep.wf}). The elaborator resolves the names
+and reports, at the identifier, a name that is not a formal of the signature.
+
+\paragraph{Semantics.}
+A relation $R$ satisfies $X \to Y$ on a domain $D$ (\code{FunDep.Holds D R fd}) when
+\[
+  \forall \overline{t}, \overline{u} \in D.\quad
+  \overline{t} \in R \wedge \overline{u} \in R \wedge \overline{t}|_X = \overline{u}|_X
+  \;\Rightarrow\; \overline{t}|_Y = \overline{u}|_Y,
+\]
+where $\overline{t}|_X = \overline{u}|_X$ (\code{Agree}) compares the components at the positions
+in $X$. \code{PredSig.Functional S R} says that $R$ satisfies every dependency of $S$ on the
+domain of $S$. It is a new conjunct both of \code{PredSig.Respects}, the reading of declared
+predicates, and of the clause for predicate sorts in \code{IdxSort.Sem}, so a predicate variable
+too is read with its dependencies on its domain. For the declared predicates, the conjunct gives
+the lemma that proofs use:
+\begin{lean}
+theorem Interp.Sat.funDep (h : ρ.Sat Δ) (hi : Δ[i]? = some (P, S)) (hfd : fd ∈ S.fds)
+    (hts : ρ.get i ts) (hus : ρ.get i us) (hag : Agree fd.lhs ts us) :
+    Agree fd.rhs ts us
+\end{lean}
+Nothing else changes. \code{Schema.conforms\_iff} and the observability theorems already assume
+$\rho \models \Delta$, and the dependencies only restrict the interpretations that it admits. The
+meaning of a case of a specification requires $\rho' \models \Delta$ of the updated
+interpretation, so the \code{ADDS} and \code{REMOVES} of a case must preserve the dependencies.
+
+\paragraph{Derivation.}
+Rule \rulename{Q-Pred} lets a predicate be passed where a predicate with other dependencies is
+expected if its own dependencies \emph{derive} the expected ones: \code{a -> b} and
+\code{b -> c} derive \code{a -> c} (test \code{derivedDependency}). \code{FunDep.derives fds fd}
+decides derivation with the textbook algorithm, the \emph{attribute closure}. One pass
+(\code{FunDep.step}) adds to a set of formals $A$ the right-hand side of every dependency whose
+left-hand side is included in $A$; \code{FunDep.closure fds A} makes \code{fds.length + 1} passes
+from $A$; and $X \to Y$ is derived when the closure of $X$ includes $Y$. \code{Surface/FunDep.lean}
+proves that this bounded iteration computes the least set that includes $A$ and is closed under
+\code{fds}:
+\begin{lean}
+theorem closure_least (hA : A ⊆ C) (hC : Closed fds C) : closure fds A ⊆ C
+theorem closure_closed : Closed fds (closure fds A)
+\end{lean}
+where \code{Closed fds C} says that a pass adds nothing to $C$. The second is the interesting one.
+The number of dependencies that apply to the set grows with every pass that changes it, and is
+at most \code{fds.length}. A pass that leaves the number unchanged is followed by a pass that adds
+nothing. From the two theorems, derivation is reflexive and transitive (\code{derives\_of\_mem},
+\code{derives\_trans}), so \rulename{Q-Pred} remains a preorder (\cref{sec:correctness}). In the
+other direction, \code{FunDep.derives\_sound} in \code{Semantics/Types.lean} shows that a relation
+that satisfies \code{fds} on a domain satisfies every dependency that \code{fds} derives. The
+normalizer's \code{argOk} checks derivation too, and \code{argOk\_sound} uses this theorem. The
+converse of soundness, that every dependency that follows semantically is derived, is the
+completeness of Armstrong's axioms. It holds, but it is not proven here, because nothing needs it.
+
+\paragraph{A secondary index.}
+In \code{Orders}, \code{OrderCust} is observable at \code{\textasciicircum{}ordersByCust(c,o)}:
+the index determines it. Without the dependency the index need not agree with the orders.
+\code{OrdersNoFD} is \code{Orders} without \code{where o -> c}, and the database
+\begin{leanout}
+^orders("o1","cust")="alice"
+^ordersByCust("alice","o1")="*"
+^ordersByCust("bob","o1")="*"
+\end{leanout}
+conforms to it when \code{OrderCust} holds of $(\code{o1}, \code{alice})$ and
+$(\code{o1}, \code{bob})$ (\code{stale\_conforms\_without\_fd}). With the dependency, an entry of
+the index identifies the order's customer,
+\begin{lean}
+theorem index_sound (hρ : ρ.Sat Orders.preds) (hI : Orders.Conforms ρ glo)
+    (h : glo.Active ["ordersByCust", c, o]) : glo ["orders", o, "cust"] = some c
+\end{lean}
+and the database above conforms under no interpretation (\code{stale\_not\_conforms}). The proof
+of \code{index\_sound} reads \code{OrderCust(o, c)} from the guards of the index entry, the stored
+customer $s$ with \code{OrderCust(o, s)} from the order, and concludes $s = c$ by \code{cust\_unique},
+an instance of \code{Interp.Sat.funDep}.
+
+\paragraph{Moving an order.}
+The function \code{REASSIGN(o,d,c)} moves the order \code{o} from the customer \code{d} to the
+customer \code{c}:
+\begin{leanout}
+REASSIGN(o,d,c)
+ KILL ^ordersByCust(d,o)
+ SET ^orders(o,"cust")=c
+ SET ^ordersByCust(c,o)="*"
+ QUIT
+
+SPEC REASSIGN(o:str+,d:str+,c:str+) FOR Orders
+ CASE moved
+  REQUIRES OrderCust(o,d)
+  REMOVES OrderCust(o,d)
+  ADDS OrderCust(o,c)
+  ENSURES ^orders(o,"cust")=c
+\end{leanout}
+The fragment has no global references in expressions (\cref{sec:preservation}), so the old
+customer is a parameter, and \code{REQUIRES} ties it to the database. \code{reassign\_meets} proves
+the specification. The dependency is used twice. First, the new relation, which is $\rho(\mathit{OrderCust})$ without $(\code{o}, \code{d})$ and
+with $(\code{o}, \code{c})$, has it, because $(\code{o}, \code{d})$ was the only tuple with first
+component \code{o}. Second, the index
+has no entry at $(\code{c}, \code{o})$ before the last \code{SET}: either \code{c} = \code{d} and the
+\code{KILL} removed it, or \code{c} $\neq$ \code{d} and an entry would mean \code{OrderCust(o,c)}.
+Without the second fact, the \code{SET} could leave other values below the entry, and the entry would
+not be the leaf \code{"*"} that the schema requires.
+
+\paragraph{Forgetting the old customer.}
+The dependency also makes some specifications impossible. \code{forgetfulSpec} has the same
+function and a case that requires \code{OrderCust(o,d)} and \code{d'=c} and only
+\code{ADDS OrderCust(o,c)}. No function meets it:
+\begin{lean}
+theorem forgetful_unmeetable (f : Func) (hf : f.params = ["o", "d", "c"]) :
+    ¬ forgetfulSpec.moved.Holds Orders f forgetfulSpec.sorts
+\end{lean}
+On the database with the one order \code{o1} of \code{alice}, a call that moves \code{o1} to
+\code{bob} would have to end in a state where \code{OrderCust} holds of $(\code{o1}, \code{alice})$
+and $(\code{o1}, \code{bob})$, against \code{o -> c}. Without the dependency the case can be met by a
+function that forgets the \code{KILL}, leaving a stale entry in the index. With it, a specification
+of a function that moves an order must say that the old pair goes, and the function must then
+remove the old entry, since the total reading forbids an entry outside \code{OrderCust}.
 
 \subsection{Roadmap}
 \label{sec:mumps-roadmap}

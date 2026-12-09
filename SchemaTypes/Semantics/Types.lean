@@ -94,18 +94,35 @@ def Formula.Holds (ρ : Interp) (η : Env) : Formula → Prop
   | .true => True
   | .app α => α.Holds ρ η
 
+/-- The *domain* of a signature: the tuples whose components lie in the sorts of the formals. -/
+def PredSig.Dom (S : PredSig) (ts : List String) : Prop :=
+  Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts
+
+/-- The tuples `ts` and `us` agree at the positions `is`. -/
+def Agree (is : List Nat) (ts us : List String) : Prop := ∀ i ∈ is, ts[i]? = us[i]?
+
+/-- The relation `R` satisfies the functional dependency `fd` on the tuples in `D`: two tuples of
+`R` in `D` that agree on `fd.lhs` agree on `fd.rhs`. -/
+def FunDep.Holds (D R : List String → Prop) (fd : FunDep) : Prop :=
+  ∀ ts us, D ts → D us → R ts → R us → Agree fd.lhs ts us → Agree fd.rhs ts us
+
+/-- The relation `R` satisfies the functional dependencies of `S` on the domain of `S`. -/
+def PredSig.Functional (S : PredSig) (R : List String → Prop) : Prop :=
+  ∀ fd ∈ S.fds, fd.Holds S.Dom R
+
 /-- `v ∈ ⟦q⟧_{ρ,η}`. The sorts of the formals of a predicate sort are its *domain*: the strings it
 may be applied to. A relation belongs to the sort when each tuple of it in the domain satisfies the
-requirements of the signature. Tuples outside the domain are unconstrained, because no well-kinded
-application reaches them. This is the reading under which rule `Q-Pred` (contravariant in the
-string sorts) is sound: a predicate on `str` may be passed where one on `"a"` is expected.
+requirements of the signature, and its tuples in the domain satisfy the functional dependencies.
+Tuples outside the domain are unconstrained, because no well-kinded application reaches them. This
+is the reading under which rule `Q-Pred` (contravariant in the string sorts) is sound: a predicate
+on `str` may be passed where one on `"a"` is expected.
 
 The declared predicates of a schema are read more strongly (`Interp.Sat`): every tuple of their
 relation lies in the domain. -/
 def IdxSort.Sem (ρ : Interp) (η : Env) : IdxSort → Val → Prop
   | .str c, .str s => c.Admits s
-  | .pred S, .rel R => ∀ ts, Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts → R ts →
-      ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str ++ η)
+  | .pred S, .rel R => (∀ ts, S.Dom ts → R ts → ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str ++ η)) ∧
+      S.Functional R
   | _, _ => False
 
 /-- `ρ; η ⊨ Ω`: each variable's value lies in its sort, and each hypothesis holds. -/
@@ -116,10 +133,10 @@ def Env.Sat (ρ : Interp) : Env → Ctx → Prop
   | _, _ => False
 
 /-- The relation `R` respects the signature `S`: each tuple of `R` has the sorts of the formals and
-satisfies the requirements. -/
+satisfies the requirements, and `R` satisfies the functional dependencies. -/
 def PredSig.Respects (ρ : Interp) (S : PredSig) (R : List String → Prop) : Prop :=
-  ∀ ts, R ts → Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts ∧
-    ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str)
+  (∀ ts, R ts → Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts ∧
+    ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str)) ∧ S.Functional R
 
 /-- `ρ ⊨ Δ`: `ρ` interprets each declared predicate by a relation that respects its signature.
 A signature mentions only the predicates declared before it, so their interpretations are read
@@ -323,10 +340,10 @@ def Schema.Conforms (S : Schema) (ρ : Interp) (I : Instance) : Prop := Ty.Mem �
   cases v <;> simp [IdxSort.Sem]
 
 @[simp] theorem IdxSort.sem_pred {ρ : Interp} {η : Env} {S : PredSig} {v : Val} :
-    (IdxSort.pred S).Sem ρ η v ↔ ∃ R, v = .rel R ∧ ∀ ts,
+    (IdxSort.pred S).Sem ρ η v ↔ ∃ R, v = .rel R ∧ (∀ ts,
       Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts → R ts →
-      ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str ++ η) := by
-  cases v <;> simp [IdxSort.Sem]
+      ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str ++ η)) ∧ S.Functional R := by
+  cases v <;> simp [IdxSort.Sem, PredSig.Dom]
 
 @[simp] theorem Env.sat_nil {ρ : Interp} {η : Env} : Env.Sat ρ η [] ↔ η = [] := by
   cases η <;> simp [Env.Sat]
@@ -343,13 +360,23 @@ def Schema.Conforms (S : Schema) (ρ : Interp) (I : Instance) : Prop := Ty.Mem �
     Env.Sat ρ (v :: η) (.var x q :: Ω) ↔ Env.Sat ρ η Ω ∧ q.Sem ρ η v := Iff.rfl
 
 @[simp high] theorem IdxSort.sem_pred_rel {ρ : Interp} {η : Env} {S : PredSig} {R : List String → Prop} :
-    (IdxSort.pred S).Sem ρ η (.rel R) ↔ ∀ ts,
+    (IdxSort.pred S).Sem ρ η (.rel R) ↔ (∀ ts,
       Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts → R ts →
-      ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str ++ η) := Iff.rfl
+      ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str ++ η)) ∧ S.Functional R := Iff.rfl
 
 @[simp] theorem PredSig.respects_iff {ρ : Interp} {S : PredSig} {R : List String → Prop} :
-    S.Respects ρ R ↔ ∀ ts, R ts → Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts ∧
-      ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str) := Iff.rfl
+    S.Respects ρ R ↔ (∀ ts, R ts → Forall₂ (fun s c => StrSort.Admits c s) ts S.sorts ∧
+      ∀ r ∈ S.reqs, r.Holds ρ (ts.map .str)) ∧ S.Functional R := Iff.rfl
+
+/-- A signature without functional dependencies constrains nothing. -/
+@[simp] theorem PredSig.functional_nil {formals reqs} {R : List String → Prop} :
+    PredSig.Functional { formals, reqs, fds := [] } R := nofun
+
+@[simp] theorem Agree.nil {ts us : List String} : Agree [] ts us := nofun
+
+@[simp] theorem Agree.cons {i : Nat} {is : List Nat} {ts us : List String} :
+    Agree (i :: is) ts us ↔ ts[i]? = us[i]? ∧ Agree is ts us := by
+  simp [Agree]
 
 @[simp] theorem Env.sat_hyp {ρ : Interp} {η : Env} {φ : Formula} {Ω : Ctx} :
     Env.Sat ρ η (.hyp φ :: Ω) ↔ Env.Sat ρ η Ω ∧ φ.Holds ρ η := by
@@ -399,6 +426,64 @@ theorem Interp.Sat.get {ρ : Interp} {Δ : PCtx} (h : ρ.Sat Δ) {i : Nat} {P : 
     cases i with
     | zero => simp at hi; subst hi; exact h₁
     | succ i => exact ih i (by simpa using hi)
+
+/-- **Functional dependencies of declared predicates.** If the declared predicate `i` has the
+dependency `fd`, two of its tuples that agree on `fd.lhs` agree on `fd.rhs`. -/
+theorem Interp.Sat.funDep {ρ : Interp} {Δ : PCtx} (h : ρ.Sat Δ) {i : Nat} {P : String}
+    {S : PredSig} (hi : Δ[i]? = some (P, S)) {fd : FunDep} (hfd : fd ∈ S.fds)
+    {ts us : List String} (hts : ρ.get i ts) (hus : ρ.get i us) (hag : Agree fd.lhs ts us) :
+    Agree fd.rhs ts us := by
+  obtain ⟨-, htup, hfun⟩ := h.get hi
+  exact hfun fd hfd ts us (htup ts hts).1 (htup us hus).1 hts hus hag
+
+/-! ## Deriving functional dependencies
+
+The kind checker and the normalizer accept a predicate where one with other functional dependencies
+is expected if its own dependencies derive the expected ones (`FunDep.derives`). This is sound:
+a relation that satisfies dependencies satisfies all that they derive. -/
+
+section Derive
+
+variable {D R : List String → Prop} {fds : List FunDep} {ts us : List String}
+
+theorem Agree.append {A B : List Nat} : Agree (A ++ B) ts us ↔ Agree A ts us ∧ Agree B ts us := by
+  simp only [Agree, List.mem_append, or_imp, forall_and]
+
+/-- Two tuples of a relation that satisfies `fds` and agree on `A` agree after a pass of the
+closure. -/
+theorem FunDep.step_agree (hfds : ∀ fd ∈ fds, fd.Holds D R) (hts : D ts) (hus : D us)
+    (hRt : R ts) (hRu : R us) {A : List Nat} (h : Agree A ts us) :
+    Agree (FunDep.step fds A) ts us := by
+  intro i hi
+  rcases FunDep.mem_step.mp hi with hi | ⟨fd, hfd, hl, hr⟩
+  · exact h i hi
+  · exact hfds fd hfd ts us hts hus hRt hRu (fun j hj => h j (hl hj)) i hr
+
+/-- Two tuples of a relation that satisfies `fds` and agree on `A` agree on the closure of `A`. -/
+theorem FunDep.closure_agree (hfds : ∀ fd ∈ fds, fd.Holds D R) (hts : D ts) (hus : D us)
+    (hRt : R ts) (hRu : R us) {A : List Nat} (h : Agree A ts us) :
+    Agree (FunDep.closure fds A) ts us := by
+  unfold FunDep.closure
+  generalize fds.length + 1 = n
+  induction n with
+  | zero => exact h
+  | succ n ih => exact FunDep.step_agree hfds hts hus hRt hRu ih
+
+/-- **Soundness of `FunDep.derives`.** A relation that satisfies `fds` satisfies every dependency
+they derive. -/
+theorem FunDep.derives_sound {fd : FunDep} (hd : FunDep.derives fds fd = true)
+    (hfds : ∀ f ∈ fds, f.Holds D R) : fd.Holds D R := by
+  intro ts us hts hus hRt hRu hag j hj
+  simp only [FunDep.derives, List.all_eq_true, List.contains_iff_mem] at hd
+  exact FunDep.closure_agree hfds hts hus hRt hRu hag j (hd j hj)
+
+/-- A dependency that holds on the domain `D` holds on any domain, if every tuple of the relation
+lies in `D`. -/
+theorem FunDep.Holds.of_dom {D' : List String → Prop} {fd : FunDep} (h : fd.Holds D R)
+    (hD : ∀ ts, R ts → D ts) : fd.Holds D' R :=
+  fun ts us _ _ hRt hRu => h ts us (hD ts hRt) (hD us hRu) hRt hRu
+
+end Derive
 
 /-- Add the tuple `ts` to the relation of the declared predicate `i`. Used to state how a command
 changes the interpretation of a predicate. -/

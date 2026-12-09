@@ -22,6 +22,12 @@ differences:
   \code{prf φ -> κ};
 \item a signature may have an empty string section and a nonempty proof section, as in
   \code{Flag( | Ready())}. The F\# parser cannot express such a signature;
+\item a signature may end with functional dependencies among its formals,
+  \code{where o -> c} or \code{where c, n -> id; id -> c} (\cref{sec:fundeps}). The elaborator
+  replaces each name by its position among the formals, and reports a name that is not a formal at
+  the identifier. A dependency may be followed directly by \code{->} or \code{=>}, as in the kind
+  \code{pred (x :\ str, y :\ str) where x -> y -> *}: the list of formals on its right ends at the
+  first token that is not a comma or an identifier;
 \item a dictionary may be written \code{\{ [p :\ str] in PurchaseId(p) :\ τ \}}. The keyword
   \code{in} makes a \emph{subset} dictionary: the keys present may be any of the strings that
   satisfy the guards rather than all of them (\cref{sec:dict-modes}). The F\# implementation
@@ -62,8 +68,10 @@ differences:
  & \mid & \texttt{(}\ \mathit{ident}\ \texttt{:}\ \mathit{sort}\ \texttt{) ->}\ \mathit{kind}
   \;\mid\; \mathit{sort}\ \texttt{->}\ \mathit{kind} \\[3pt]
 \mathit{sort} & ::= & \mathit{strsort} \;\mid\; \texttt{prf}\ \mathit{formula} \;\mid\; \texttt{pred}\ \mathit{sig} \\
-\mathit{sig} & ::= & \texttt{(}\ \mathit{formal}\texttt{,}^{*}\ \texttt{)}
-  \;\mid\; \texttt{(}\ \mathit{formal}\texttt{,}^{*}\ \texttt{|}\ \mathit{predapp}\texttt{,}^{+}\ \texttt{)} \\
+\mathit{sig} & ::= & \texttt{(}\ \mathit{formal}\texttt{,}^{*}\ \texttt{)}\ \mathit{deps}^{?}
+  \;\mid\; \texttt{(}\ \mathit{formal}\texttt{,}^{*}\ \texttt{|}\ \mathit{predapp}\texttt{,}^{+}\ \texttt{)}\ \mathit{deps}^{?} \\
+\mathit{deps} & ::= & \texttt{where}\ \mathit{dep}\texttt{;}^{+} \qquad
+  \mathit{dep} \ ::=\ \mathit{ident}\texttt{,}^{+}\ \texttt{->}\ \mathit{ident}\texttt{,}^{+} \\
 \mathit{formal} & ::= & \mathit{ident}\ \texttt{:}\ \mathit{strsort} \\
 \mathit{formula} & ::= & \texttt{true} \;\mid\; \mathit{predapp} \\
 \mathit{predapp} & ::= & \mathit{ident}\ \texttt{(}\ \mathit{atom}\texttt{,}^{*}\ \texttt{)} \\
@@ -71,8 +79,9 @@ differences:
 \mathit{strsort} & ::= & \texttt{str} \;\mid\; \texttt{str+} \;\mid\; \mathit{string}
 \end{array}
 \]
-\caption{Concrete syntax. $x\texttt{,}^{*}$ and $x\texttt{,}^{+}$ are comma-separated lists, and
-\texttt{->} is right associative.}
+\caption{Concrete syntax. $x\texttt{,}^{*}$ and $x\texttt{,}^{+}$ are comma-separated lists,
+$x\texttt{;}^{+}$ is a semicolon-separated list, $x^{?}$ is optional, and \texttt{->} is right
+associative.}
 \label{fig:grammar}
 \end{figure}
 

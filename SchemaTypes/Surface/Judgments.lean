@@ -23,6 +23,9 @@ checker of `SchemaTypes.Surface.Check` decides each of them.
   declared predicate with `Atom.glob` (rule `A-Glob`). `WfPCtx` checks the declarations.
 * `K-Record` additionally requires the record to be nonempty and its labels to be distinct; the
   paper states both as syntactic invariants.
+* A predicate signature may declare functional dependencies among its formals, which the paper
+  does not have. `S-Pred` checks that they are well formed, and `Q-Pred` that the dependencies of
+  the predicate passed derive those of the signature expected.
 -/
 
 namespace SchemaTypes.Surface
@@ -47,8 +50,10 @@ inductive IdxSort.Le : IdxSort → IdxSort → Prop
   /-- String subsorting, lifted to sorts. -/
   | str : c ≤ d → IdxSort.Le (.str c) (.str d)
   /-- `Q-Pred`: a predicate may be used where one with a different signature is expected if it
-  accepts at least the same strings and requires the same proofs. -/
+  accepts at least the same strings, requires the same proofs, and its functional dependencies
+  derive the expected ones (`FunDep.derives`, by attribute closure). -/
   | pred : Forall₂ (· ≤ ·) S₂.sorts S₁.sorts → (∀ α, α ∈ S₁.reqs ↔ α ∈ S₂.reqs) →
+      (∀ fd ∈ S₂.fds, FunDep.derives S₁.fds fd = true) →
       IdxSort.Le (.pred S₁) (.pred S₂)
 
 instance : LE IdxSort := ⟨IdxSort.Le⟩
@@ -75,8 +80,9 @@ inductive WfSort (Δ : PCtx) : Ctx → IdxSort → Prop
   /-- `S-Str` -/
   | str : WfSort Δ Ω (.str c)
   /-- `S-Pred`: each requirement is a proposition under the string formals and the requirements
-  before it. -/
-  | pred : WfHyps Δ (Ω.bindStrs S.formals) (S.reqs.map .app) → WfSort Δ Ω (.pred S)
+  before it, and each functional dependency is well formed (`FunDep.wf`). -/
+  | pred : WfHyps Δ (Ω.bindStrs S.formals) (S.reqs.map .app) →
+      S.fds.all (FunDep.wf S.arity) = true → WfSort Δ Ω (.pred S)
 
 /-- `Δ ⊢ Ω`: sort context formation. Unlike the original Lean formalization, this is not
 parameterized by a second context: a context is a single list, and each entry is checked against

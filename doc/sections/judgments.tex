@@ -70,9 +70,10 @@ $\lit{\texttt{""}} \leq \str$ only.
 \and
 \inferrule*[right=\rulename{Q-Pred}]
   {d_i \leq c_i \quad (1 \leq i \leq n) \\
-   \{\alpha_1, \ldots, \alpha_m\} = \{\alpha'_1, \ldots, \alpha'_{m'}\}}
-  {\pred{(a_1 : c_1, \ldots, a_n : c_n \mid \overline{\alpha})}
-   \leq \pred{(b_1 : d_1, \ldots, b_n : d_n \mid \overline{\alpha'})}}
+   \{\alpha_1, \ldots, \alpha_m\} = \{\alpha'_1, \ldots, \alpha'_{m'}\} \\\\
+   \mathit{fds} \vdash X \to Y \quad (\text{each } X \to Y \in \mathit{fds}')}
+  {\pred{(a_1 : c_1, \ldots, a_n : c_n \mid \overline{\alpha}) \text{ where } \mathit{fds}}
+   \leq \pred{(b_1 : d_1, \ldots, b_n : d_n \mid \overline{\alpha'}) \text{ where } \mathit{fds}'}}
 \end{mathpar}
 
 \judgmentbox{\Omega \vdash \varphi \isprop}{Formula formation}
@@ -100,8 +101,9 @@ $\lit{\texttt{""}} \leq \str$ only.
 \inferrule*[right=\rulename{S-Str}]{ }{\Omega \vdash c}
 \and
 \inferrule*[right=\rulename{S-Pred}]
-  {\Omega, \overline{a : c} \vdash \alpha_1, \ldots, \alpha_m \ishyps}
-  {\Omega \vdash \pred{(a_1 : c_1, \ldots, a_n : c_n \mid \alpha_1, \ldots, \alpha_m)}}
+  {\Omega, \overline{a : c} \vdash \alpha_1, \ldots, \alpha_m \ishyps \\
+   \mathit{fds} \text{ well formed for } n}
+  {\Omega \vdash \pred{(a_1 : c_1, \ldots, a_n : c_n \mid \alpha_1, \ldots, \alpha_m) \text{ where } \mathit{fds}}}
 \end{mathpar}
 
 \judgmentbox{\Omega \vdash}{Sort context formation}
@@ -121,7 +123,10 @@ $\lit{\texttt{""}} \leq \str$ only.
 \end{mathpar}
 \caption{Index-level rules. In \rulename{F-App} the sorts $d_i$ are string sorts, and
 $[e_1, \ldots, e_n]$ instantiates the formals of the signature (\cref{sec:subst}). In
-\rulename{S-Pred}, $\Omega, \overline{a : c}$ binds the formals with $a_1$ innermost.}
+\rulename{S-Pred}, $\Omega, \overline{a : c}$ binds the formals with $a_1$ innermost, and the
+functional dependencies $\mathit{fds}$ are well formed when both sides of each are nonempty lists of
+formals. In \rulename{Q-Pred}, $\mathit{fds} \vdash X \to Y$ is derivation by attribute closure
+(\code{FunDep.derives}, \cref{sec:fundeps}). Elsewhere the dependencies of a signature are omitted.}
 \label{fig:index-rules}
 \end{figure}
 
@@ -155,6 +160,17 @@ must first rename the formals of one signature to those of the other. Subsorting
 name hints. Subsorting also includes string subsorting, on string sorts (the constructor
 \code{IdxSort.Le.str}). The paper leaves this inclusion implicit, and \cref{fig:index-rules} omits
 it. Rule \rulename{Q-Prf} has no counterpart here because there are no proof sorts.
+
+\paragraph{Functional dependencies.}
+A signature may also declare functional dependencies among its formals, which the specification
+does not have (\cref{sec:fundeps}). \rulename{S-Pred} checks that each has formals on both sides
+and only formals. \rulename{Q-Pred} requires the dependencies of the predicate passed to
+\emph{derive} each dependency of the sort expected, so a predicate with more dependencies may be
+passed where fewer are expected, as with any upper bound. Derivation is decided by a Boolean
+function, \code{FunDep.derives}, used directly in the rule, as entailment is decided by membership.
+The function computes the attribute closure, so the rule needs no separate derivation system for
+dependencies, and \code{Surface/FunDep.lean} proves that derivation is reflexive and transitive,
+which keeps subsorting a preorder.
 
 \paragraph{Contexts.}
 $\Omega \vdash$ is an ordinary inductive predicate on one list. Each entry is checked against the

@@ -56,7 +56,9 @@ The contravariant call \code{κ₁.ge κ₂} recurses on \code{κ₁}, a subterm
 is below itself and, if it is not empty, below $\strplus$.
 \code{IdxSort.le} on two predicate sorts checks the string sorts pointwise and contravariantly, with
 a generic \code{all₂} that also fails on lists of different lengths. It compares the proof sections
-as sets by checking inclusion both ways, using the decidable equality of \code{PredApp}. Entailment
+as sets by checking inclusion both ways, using the decidable equality of \code{PredApp}, and checks
+that the dependencies of the first derive each dependency of the second with
+\code{FunDep.derives} (\cref{sec:fundeps}), which is already a Boolean function. Entailment
 is \code{decide (Ω.Entails φ)}: a test for $\true$ followed by a membership test in $\hyps(\Omega)$.
 
 \subsection{The algorithm}

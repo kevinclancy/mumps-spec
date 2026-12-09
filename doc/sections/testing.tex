@@ -30,8 +30,13 @@ tests of the F\# implementation. The next two are rejection tests of the F\# imp
 code generator rejects them because no dictionary can serve as a decision procedure for some
 refinement, but they are well kinded, and code generation is out of scope here. The next two test
 subsumption in applications, the next one tests the \code{in} form of dictionaries, and the next
-one tests the sort \code{str+}. The last three test the search for locations
-(\cref{sec:obs-check}) and pin the locations it finds. The file also pins the printed kinds of three type operators.
+one tests the sort \code{str+}. The next three test the search for locations
+(\cref{sec:obs-check}) and pin the locations it finds. The last two test functional dependencies
+(\cref{sec:fundeps}). The file also pins the printed kinds of four type operators, the printed form
+of \code{relativeKeys}, and five evaluations of \code{FunDep.derives}: transitivity, augmentation
+(\code{a -> b} derives \code{a, c -> b, c}), a composite left-hand side, and two dependencies that are
+not derived. The theorem \code{link\_derived} uses the two dependencies of \code{derivedDependency}
+to show that the first component of a tuple of \code{Link} determines the third.
 
 Seven of the F\# schemas are not observable, because they test the kind checker on schemas that
 store little or nothing: \code{captureAvoidance}, \code{multipleGuards}, \code{nullaryPredicate},
@@ -75,6 +80,9 @@ Schema & What it exercises \\
 \code{regions} & a guard on the path justified by a requirement (compare \code{Reject.unjustifiedGuard}) \\
 \code{permutedKeys} & guard arguments in another order than the keys: \code{Owns(k, c)} at \code{\textasciicircum{}customers(c,"cards",k)} \\
 \code{secondCandidate} & the first candidate fails the check, and the search moves on to the second \\
+\midrule
+\code{relativeKeys} & dependencies as keys relative to a dictionary: \code{Card(c, n, id) where c, n -> id}, and a one-to-one \code{Email} \\
+\code{derivedDependency} & \rulename{Q-Pred} with derivation: \code{where a -> b; b -> c} is passed for \code{where x -> z} \\
 \bottomrule
 \end{tabularx}
 \caption{Accepted schemas (\code{Examples/Accept.lean})}
@@ -89,13 +97,15 @@ The pinned kinds are:
       (* -> *) -> *
 #kind (P : pred (x : str)) => { [k : str] P(k) : str }
       (P : pred (x : str)) -> *
+#kind (P : pred (x : str, y : str) where x -> y) => { [k, v : str] P(k, v) : "*" }
+      (P : pred (x : str, y : str) where x -> y) -> *
 \end{leanout}
 In the second, \code{(F !str)} has kind \code{*} although \code{str} has kind \code{**}, because the
 kind of an application is the codomain of the operator's kind.
 
 \subsection{Rejected schemas}
 
-\Cref{tab:reject} lists the schemas of \code{Reject.lean} with their pinned messages. The first nine
+\Cref{tab:reject,tab:reject-obs} list the schemas of \code{Reject.lean} with their pinned messages. The first nine
 are the kind errors among the rejection tests of the F\# implementation. Of its other rejection
 tests, two are code-generation errors (accepted here, see above). The third is a parse error, a
 formal of sort \code{prf}, which is also a parse error here. The remaining cases test the
@@ -103,7 +113,9 @@ additional checks of this development and its scope errors, the sort \code{str+}
 observability. Scope errors are reported at an
 identifier, and kind errors on the whole type. Long messages are abbreviated with ``\ldots''. The last two cases show
 that the observability messages name the type definition in which a dictionary was written, and the
-predicate passed for a predicate parameter. \code{Reject.lean} also checks that the normalizer
+predicate passed for a predicate parameter. Cases 30--34 test functional dependencies; the last
+of them is a hand-built signature, since the concrete syntax cannot write a dependency with an
+empty side. \code{Reject.lean} also checks that the normalizer
 rejects an index abstraction applied to an argument outside its sort, in a type that bypasses the
 kind checker (\cref{sec:normal-forms}).
 
@@ -135,6 +147,18 @@ kind checker (\cref{sec:normal-forms}).
 18 & requirement on a predicate declared later & \code{unbound index variable 'B'} \quad (at \code{B}) \\
 19 & \code{str} for \code{str+} & \code{in field d: in the dictionary over x: argument x of Code(x) has sort str, which is not a subsort of str+} \\
 20 & \texttt{""} for \code{str+} & \code{in field e: in the refinement \{ y : str | Code("") \}: argument "" of Code("") has sort "", which is not a subsort of str+} \\
+\bottomrule
+\end{tabularx}
+\caption{Rejected schemas: kind and scope errors (\code{Examples/Reject.lean})}
+\label{tab:reject}
+\end{table}
+
+\begin{table}[tbp]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}r>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+& Error & Pinned message \\
 \midrule
 21 & values not populated & \code{CustId is not observable: the values of the dictionary at \textasciicircum{}customers(c) are not populated, so an entry may store nothing} \\
 22 & location depends on another key & \code{Tag is not observable: the dictionary at \textasciicircum{}items(i,"tags",t) is guarded by Tag, but its location also depends on i, which Tag does not determine} \\
@@ -145,18 +169,27 @@ kind checker (\cref{sec:normal-forms}).
 27 & no dictionary & \code{Code is not observable: no dictionary is guarded by Code} \\
 28 & subset dictionary in a type definition & \code{Code \ldots{} the dictionary at \textasciicircum{}codes(c), written in type Keyed, is a subset dictionary \ldots} \\
 29 & location depends on another key, guard in a type definition & \code{Tag \ldots{} the dictionary at \textasciicircum{}items(i,"tags",t), written in type Tagged, is guarded by Tag, but its location also depends on i, \ldots} \\
+\midrule
+30 & dependency on a name that is not a formal & \code{'x' is not a formal of the signature; a functional dependency relates the formals of its own predicate} \quad (at \code{x}) \\
+31 & dependency expected, none declared & \code{in field d: in (Keyed Q): Q has sort pred (a : str, b : str), which is not a subsort of pred (x : str, y : str) where x -> y} \\
+32 & dependency in the other direction & \code{\ldots{} Q has sort pred (a : str, b : str) where b -> a, which is not a subsort of pred (x : str, y : str) where x -> y} \\
+33 & composite left-hand side & \code{\ldots{} Q has sort pred (a : str, b : str, c : str) where a, b -> c, which is not a subsort of pred (x : str, y : str, z : str) where x -> z} \\
+34 & empty left-hand side (abstract syntax) & \code{in the declaration of P: in the signature pred (a : str) where  -> a: a functional dependency must have formals on both sides of the arrow, and only formals} \\
 \bottomrule
 \end{tabularx}
-\caption{Rejected schemas (\code{Examples/Reject.lean})}
-\label{tab:reject}
+\caption{Rejected schemas: observability and functional dependencies (\code{Examples/Reject.lean})}
+\label{tab:reject-obs}
 \end{table}
 
 \subsection{Round trips}
 
-\code{RoundTrip.lean} runs \code{\#test\_roundtrip} on the e-commerce schema, on all eighteen
-accepted schemas, and on the shadowing example of \cref{sec:printing}. Together these cover every derived form except the anonymous index
-abstraction \code{q => τ} (the anonymous \emph{proof} abstraction \code{prf φ => τ} is covered), as
-well as operators of every kind, shadowing (in \code{captureAvoidance}), and literals. It also pins
+\code{RoundTrip.lean} runs \code{\#test\_roundtrip} on the e-commerce schema, on all twenty
+accepted schemas, on \code{Orders} (\cref{sec:fundeps}), and on the shadowing example of
+\cref{sec:printing}. Together these cover every derived form, as well as operators of every kind,
+shadowing (in \code{captureAvoidance}), literals, and functional dependencies. The schema
+\code{dependencyBeforeArrow} has dependencies directly before \code{->} in a kind and before
+\code{=>} in an anonymous index abstraction, where the parser must end the list of formals on the
+right of a dependency; its printed form is pinned. It also pins
 the printed form of the shadowing example, which shows the renaming of a shadowed binder.
 
 The schema \code{modes} tests the two modes of dictionaries. It has total and subset dictionaries
@@ -166,8 +199,15 @@ Its printed form is pinned and round-tripped, and a test checks that the outer d
 chain take the mode of the innermost one. A last test pins the printing of a hand-built total
 dictionary without guards, which gets the guard \code{true}.
 
-The last two are unobservable, since they test the printer, and are written
-\code{schema (unobservable)}.
+The schemas \code{shadowing}, \code{modes} and \code{dependencyBeforeArrow} are unobservable, since
+they test the printer, and are written \code{schema (unobservable)}.
+
+\subsection{The order index}
+
+\code{OrderIndex.lean} contains the schema \code{Orders} and the proofs of \cref{sec:fundeps}. It
+pins the theorem \code{Orders.observable}, the locations of the two predicates, the printed schema
+with its dependency, the printed function \code{REASSIGN} and its specification, and the axioms of
+\code{reassign\_meets} and \code{forgetful\_unmeetable}, which are the three standard ones.
 
 \subsection{MUMPS notation}
 

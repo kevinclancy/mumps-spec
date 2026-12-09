@@ -1,5 +1,6 @@
 import Examples.ECommerce
 import Examples.Accept
+import Examples.OrderIndex
 
 /-!
 # Round trips through the pretty printer
@@ -13,7 +14,7 @@ namespace Examples.RoundTrip
 
 open Lean Elab Command SchemaTypes.Surface SchemaTypes.Surface.DSL
 
-def eraseSig (S : PredSig) : PredSig := ⟨S.formals.map fun (_, c) => ("", c), S.reqs⟩
+def eraseSig (S : PredSig) : PredSig := { S with formals := S.formals.map fun (_, c) => ("", c) }
 
 def eraseSort : IdxSort → IdxSort
   | .str c => .str c
@@ -72,6 +73,25 @@ elab "#test_roundtrip " c:ident : command => do
 #test_roundtrip Accept.regions
 #test_roundtrip Accept.permutedKeys
 #test_roundtrip Accept.secondCandidate
+#test_roundtrip Accept.relativeKeys
+#test_roundtrip Accept.derivedDependency
+#test_roundtrip OrderIndex.Orders
+
+/-- Functional dependencies in predicate sorts with anonymous binders, where a dependency is
+followed directly by `->` or `=>`. -/
+schema (unobservable) dependencyBeforeArrow :=
+  predicates R(a : str, b : str) where a -> b end
+  type Apply = (F :: pred (x : str, y : str) where x -> y -> *) => (F R)
+  type Keyed = pred (x : str, y : str) where x -> y => { d : str }
+  in { d : (Apply !Keyed) }
+
+/--
+info: predicates R(a : str, b : str) where a -> b end type Apply = (F :: pred (x : str, y : str) where x -> y -> *) => (F R) type Keyed = pred (x : str, y : str) where x -> y => { d : str } in { d : (Apply !Keyed) }
+-/
+#guard_msgs in
+#eval IO.println (toString dependencyBeforeArrow)
+
+#test_roundtrip dependencyBeforeArrow
 
 /-- A dictionary whose key shadows the key of the enclosing dictionary. -/
 schema (unobservable) shadowing :=

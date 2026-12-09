@@ -354,7 +354,8 @@ def formalEnv (d n : Nat) : List SVal := (List.range n).map fun m => .str (.key 
 
 /-- The argument `v` lies in the sort `q`. A string must lie in the string sort. A declared
 predicate must have every requirement of the signature as one of its own, instantiated with the
-same formals. The kind checker ensures both (rules `Q-Pred` and `C-*`). -/
+same formals, and its functional dependencies must derive those of the signature. The kind checker
+ensures all three (rules `Q-Pred` and `C-*`). -/
 def argOk (Δ : PCtx) (ks : List StrSort) (σ : List SVal) : IdxSort → SVal → Bool
   | .str c, .str a => admitsAt ks a c
   | .pred S, .pred i =>
@@ -362,10 +363,11 @@ def argOk (Δ : PCtx) (ks : List StrSort) (σ : List SVal) : IdxSort → SVal �
     | some sig =>
       let env := formalEnv ks.length S.arity
       let own := sig.reqs.filterMap (resolveApp env)
-      S.reqs.all fun r =>
+      (S.reqs.all fun r =>
         match resolveApp (env ++ σ) r with
         | some a => own.contains a
-        | none => false
+        | none => false) &&
+      S.fds.all (FunDep.derives sig.fds)
     | none => false
   | _, _ => false
 
@@ -513,13 +515,16 @@ theorem argOk_sound (hρ : ρ.Sat Δ) {ks : List StrSort} {keys : List String}
           simp only [PCtx.sig?, Option.map_eq_some_iff] at hsig
           obtain ⟨⟨P, sig'⟩, h₁, h₂⟩ := hsig
           exact ⟨P, by simp_all⟩
-        have hresp := (hρ.get hP).2
+        obtain ⟨htup, hfun⟩ := (hρ.get hP).2
+        simp only [Bool.and_eq_true, List.all_eq_true] at h
+        obtain ⟨h, hfd⟩ := h
         simp only [SVal.den, IdxSort.sem_pred_rel]
+        refine ⟨?_, fun fd hfd' =>
+          (FunDep.derives_sound (hfd fd hfd') hfun).of_dom fun ts hR => (htup ts hR).1⟩
         intro ts hts hR r hr
         have hn : ts.length = S.arity := by
           simpa [PredSig.arity, PredSig.sorts] using forall₂_length hts
-        obtain ⟨-, hown⟩ := hresp ts hR
-        simp only [List.all_eq_true] at h
+        obtain ⟨-, hown⟩ := htup ts hR
         have hr' := h r hr
         split at hr'
         · rename_i a ha

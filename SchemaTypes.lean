@@ -1,5 +1,6 @@
 import SchemaTypes.Util
 import SchemaTypes.Surface.Syntax
+import SchemaTypes.Surface.FunDep
 import SchemaTypes.Surface.Context
 import SchemaTypes.Surface.Judgments
 import SchemaTypes.Surface.Pretty

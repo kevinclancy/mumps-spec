@@ -43,11 +43,13 @@ relative to a second context. It keeps guards in the order written, so no rule n
 \subsection{Abstract syntax}
 
 \Cref{fig:syntax} gives the abstract syntax, with the Lean constructor that represents each form.
-It follows the specification, with three changes. Variables are de Bruijn indices
+It follows the specification, with three changes and one addition. Variables are de Bruijn indices
 (\cref{sec:debruijn}); the predicates that a schema declares are not variables but entries of a
 separate predicate context, which an atom $\glob{i}$ refers to (\cref{sec:globals}); and there are
 no proof sorts: the paper's $\prf{\varphi}$ binders become the non-binding formers
-$\kimp{\varphi}{\kappa}$ and $\pabs{\varphi}{\tau}$ (\cref{sec:hyps}).
+$\kimp{\varphi}{\kappa}$ and $\pabs{\varphi}{\tau}$ (\cref{sec:hyps}). The addition is the
+functional dependencies of a signature, which name formals by their positions
+(\cref{sec:fundeps}).
 
 \begin{figure}[tbp]
 \small
@@ -60,7 +62,10 @@ $\kimp{\varphi}{\kappa}$ and $\pabs{\varphi}{\tau}$ (\cref{sec:hyps}).
 \text{formula} & \varphi, \psi & ::= & \true \;\mid\; \alpha & \code{Formula} \\[3pt]
 \text{string sort} & c, d & ::= & \str \;\mid\; \strplus \;\mid\; \lit{s} & \code{StrSort} \\[3pt]
 \text{signature} & S & ::= & (a_1 : c_1, \ldots, a_n : c_n \mid \alpha_1, \ldots, \alpha_m)
-  & \code{PredSig}\ \langle\code{formals}, \code{reqs}\rangle \\[3pt]
+  & \code{PredSig}\ \langle\code{formals}, \code{reqs}, \code{fds}\rangle \\
+  & & & \quad \text{where } X_1 \to Y_1; \ldots; X_k \to Y_k & \\[3pt]
+\text{dependency} & & ::= & X \to Y \quad (X, Y \subseteq \{1, \ldots, n\})
+  & \code{FunDep}\ \langle\code{lhs}, \code{rhs}\rangle \\[3pt]
 \text{sort} & q & ::= & c \;\mid\; \pred{S} & \code{IdxSort} \\[3pt]
 \text{kind} & \kappa, \rho & ::= & \proper \;\mid\; \populated \;\mid\; \kappa \to \rho
   & \code{star}, \code{starPlus}, \code{arrow} \\

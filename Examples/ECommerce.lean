@@ -16,7 +16,9 @@ implementation), written in Lean, with three changes.
 
 The `schema` command checks that every predicate is *observable*: it is the set of tuples at which
 some fixed location of the database holds data. The last two changes make the schema observable.
-The schema does not say that a purchase belongs to at most one customer.
+The schema does not say that a purchase belongs to at most one customer. A predicate
+`Owns(c, p) where p -> c` guarding the purchases of each customer could say it, as `OrderCust` does
+for orders in `Examples/OrderIndex.lean`.
 -/
 
 namespace Examples

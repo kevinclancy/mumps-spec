@@ -339,8 +339,7 @@ theorem locCheck_sound {Δ : PCtx} {N : NTy} {i : Nat} {π : List Seg}
     (h : locCheck Δ N i π = true) {I : Instance} (hρ : ρ.Sat Δ) (hI : NTy.Mem ρ [] N I)
     {P : String} {sig : PredSig} (hi : Δ[i]? = some (P, sig)) (hts : ts.length = sig.arity) :
     (ρ.get i ts ↔ I.Active (Seg.inst ts π)) ∧ (ρ.get i ts → ∀ t ∈ ts, t ≠ "") := by
-  have hresp := (hρ.get hi).2
-  simp only [PredSig.respects_iff] at hresp
+  have hresp := (hρ.get hi).2.1
   have hI' : NTy.Mem ρ (keysOf ts []) N I := hI
   simp only [locCheck, hi] at h
   split at h
@@ -465,8 +464,7 @@ theorem _root_.SchemaTypes.Surface.Schema.observe_nonempty {S : Schema} (hS : S.
     {sig : PredSig} (hi : S.preds[i]? = some (P, sig)) {ts : List String} (hRts : ρ.get i ts) :
     ∀ t ∈ ts, t ≠ "" := by
   obtain ⟨N, hN, h⟩ := observable_locCheck hS hi
-  have hresp := (hρ.get hi).2
-  simp only [PredSig.respects_iff] at hresp
+  have hresp := (hρ.get hi).2.1
   have hts : ts.length = sig.arity := by
     simpa [PredSig.arity, PredSig.sorts] using forall₂_length (hresp ts hRts).1
   exact (locCheck_sound h hρ ((S.conforms_iff hN hρ I).mp hI) hi hts).2 hRts

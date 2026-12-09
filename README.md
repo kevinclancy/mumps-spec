@@ -86,6 +86,46 @@ normal form, so proofs can unfold the normal form instead of the schema. The obs
 runs on the normal form, and its messages name the type definition in which a dictionary was
 written. `ECommerce.showNormalForm` prints the normal form in the concrete syntax.
 
+### Functional dependencies
+
+A predicate signature may end with functional dependencies among its formals, with Haskell's
+notation:
+
+```lean
+schema Orders :=
+  predicates
+    OrderId(o : str)
+    OrderCust(o : str, c : str | OrderId(o)) where o -> c
+  end
+  in {
+    orders : { [o : str] OrderId(o) : { cust : { c : str | OrderCust(o, c) } } },
+    ordersByCust : { [c, o : str] OrderId(o), OrderCust(o, c) : "*" }
+  }
+```
+
+`where o -> c` says that two tuples of `OrderCust` that agree on `o` agree on `c`: an order has at
+most one customer. Each side is a comma-separated list of formals, and several dependencies are
+separated by `;`, as in `where c -> e; e -> c`. A dependency whose left-hand side includes the keys
+of an enclosing dictionary acts as a key relative to that dictionary, as in XML Schema
+(`Card(c : str, n : str, id : str) where c, n -> id`). Dependencies are upper bounds only. They
+constrain the interpretations of the predicates (`PredSig.Respects`), and
+`Interp.Sat.funDep` gives them to proofs.
+
+A predicate may be passed for a predicate parameter if its dependencies derive the parameter's
+(`a -> b` and `b -> c` derive `a -> c`). Derivation is decided by attribute closure
+(`SchemaTypes/Surface/FunDep.lean`), which is proven sound and proven to compute the least closed
+set, so subsorting stays a preorder.
+
+`Examples/OrderIndex.lean` uses the dependency above to keep a secondary index honest:
+
+* an index entry `^ordersByCust(c,o)` means that the customer of `o` is `c` (`index_sound`);
+* a database whose index lists one order under two customers conforms to the schema without the
+  dependency but not with it;
+* the function `REASSIGN(o,d,c)`, which kills the old index entry and sets the new one, meets its
+  specification (`reassign_meets`);
+* no function meets a specification that `ADDS OrderCust(o,c)` without `REMOVES OrderCust(o,d)`
+  (`forgetful_unmeetable`).
+
 Other commands:
 
 | Command | Effect |
@@ -115,6 +155,7 @@ of CustId(c), which is not in the context (the context contains no proofs)
   `{ [k : str] in φ : τ }` instead.
 * The string sort `str+` admits the nonempty strings, the strings that can be MUMPS subscripts.
   It is also a type. A nonempty literal is a subsort of `str+`, and `str+` is a subsort of `str`.
+* A signature may end with functional dependencies, `where x, y -> z; …` (see above).
 * `schema` is a keyword only after `open SchemaTypes.Surface.DSL`, so other files can still use
   `schema` as an identifier. The other keywords (`str`, `pred`, `prf`, `true`, `predicates`,
   `type`) are never reserved in ordinary Lean code.
@@ -124,6 +165,7 @@ of CustId(c), which is not in the context (the context contains no proofs)
 | Module | Contents |
 |---|---|
 | `SchemaTypes/Surface/Syntax.lean` | abstract syntax, substitution |
+| `SchemaTypes/Surface/FunDep.lean` | functional dependencies: attribute closure, its fixed point, derivation is a preorder |
 | `SchemaTypes/Surface/Context.lean` | predicate, sort and kind contexts, lookup, entailment |
 | `SchemaTypes/Surface/Judgments.lean` | the declarative rules, as inductive propositions |
 | `SchemaTypes/Surface/Check.lean` | the executable kind checker |
@@ -140,7 +182,7 @@ of CustId(c), which is not in the context (the context contains no proofs)
 | `SchemaTypes/MUMPS/Parse.lean` | parsing functions and specifications from MUMPS notation |
 | `SchemaTypes/MUMPS/Elab.lean` | the commands `mumps_func` and `mumps_spec` |
 | `SchemaTypes/MUMPS/Print.lean` | printing functions as MUMPS code and specifications in MUMPS-like notation |
-| `Examples/` | the e-commerce schema, the F# accept/reject tests, round-trip tests, and the function `ADDCARD` with a two-case specification and its proof (`AddCard.lean`) |
+| `Examples/` | the e-commerce schema, the F# accept/reject tests, round-trip tests, the function `ADDCARD` with a two-case specification and its proof (`AddCard.lean`), and a secondary index kept consistent by a functional dependency, with the function `REASSIGN` and its proof (`OrderIndex.lean`) |
 
 Constructors of the judgments are named after the rules of the paper: `HasKind.iapp` is
 `K-IndApp`, `Kind.Le.forget` is `SK-Forget`, and so on.
@@ -205,6 +247,8 @@ structurally recursive function, so the kernel can evaluate it. This is what mak
 * A schema's body must have a subkind of `*` (`IsSchema`). The paper requires this; the F#
   implementation does not check it.
 * The string sort `str+` and its subsorting rules (`C-StrPlus`, `C-LitPlus`) are additions.
+* Functional dependencies are additions: `S-Pred` checks that they are well formed, and `Q-Pred`
+  requires the dependencies of the predicate passed to derive those of the sort expected.
 * In the semantics, no key present in a dictionary is the empty string.
 * The `schema` command requires every predicate to be observable.
 
@@ -242,8 +286,9 @@ is then `addCard.Meets ECommerce addCardSpec`.
 
 A first prototype of the MUMPS side exists: a semantics of schemas over database instances, a
 loop-free fragment of MUMPS, specifications of functions in MUMPS-like notation, parsers for
-functions and specifications (see below), and `Examples/AddCard.lean`, which proves that the function `ADDCARD` meets its two-case
-specification relative to the e-commerce schema. `doc/sections/mumps.tex` describes it. Natural
+functions and specifications (see below), `Examples/AddCard.lean`, which proves that the function `ADDCARD` meets its two-case
+specification relative to the e-commerce schema, and `Examples/OrderIndex.lean`, which proves that
+`REASSIGN` maintains a secondary index. `doc/sections/mumps.tex` describes it. Natural
 next steps:
 
 * **Lemmas about the semantics**, such as locality and the effect of adding a tuple to a predicate,
