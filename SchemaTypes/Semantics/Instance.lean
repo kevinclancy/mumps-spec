@@ -128,6 +128,13 @@ theorem apply_of_kill_apply {I : Instance} {p l : List String} {v : String}
   · cases h
   · exact h
 
+/-- A node with no value has none after a `KILL`. -/
+theorem kill_apply_of_none {I : Instance} {p l : List String} (h : I l = none) :
+    I.kill p l = none := by
+  cases hk : I.kill p l with
+  | none => rfl
+  | some v => rw [apply_of_kill_apply hk] at h; cases h
+
 /-! ## `leaf` -/
 
 @[simp] theorem leaf_apply_nil (s : String) : leaf s [] = some s := rfl
@@ -161,6 +168,12 @@ theorem not_nonempty_iff {I : Instance} : ¬ I.Nonempty ↔ I = empty :=
 theorem Nonempty.of_sub {I : Instance} {t : String} (h : (I.sub t).Nonempty) : I.Nonempty := by
   obtain ⟨l, v, hv⟩ := h
   exact ⟨t :: l, v, hv⟩
+
+/-- `KILL` does not make an empty instance nonempty. -/
+theorem Nonempty.of_kill {I : Instance} {p : List String} (h : (I.kill p).Nonempty) :
+    I.Nonempty := by
+  obtain ⟨l, v, hv⟩ := h
+  exact ⟨l, v, apply_of_kill_apply hv⟩
 
 @[simp] theorem active_nil (I : Instance) : I.Active [] ↔ I.Nonempty := Iff.rfl
 

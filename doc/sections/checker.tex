@@ -17,8 +17,8 @@ uses it only to print the names of declared predicates in its messages.
 \subsection{Deciders for the side conditions}
 
 Premises such as $\kappa \leq \proper$ and $\Omega \proves \varphi$ are propositions. The checker
-evaluates Boolean functions that compute them: \code{StrSort.le}, \code{IdxSort.le},
-\code{Kind.le} and \code{Ctx.entails}. Each comes with a theorem that it agrees with the
+evaluates Boolean functions that compute them: \code{StrSort.le}, \code{StrSort.wf},
+\code{IdxSort.le}, \code{Kind.le} and \code{Ctx.entails}. Each comes with a theorem that it agrees with the
 proposition (\cref{sec:correctness}). Here a \emph{decider} means such a Boolean function, and
 nothing else.
 
@@ -52,8 +52,11 @@ end
 The contravariant call \code{κ₁.ge κ₂} recurses on \code{κ₁}, a subterm of the first argument.
 
 \paragraph{Subsorting and entailment.}
-\code{StrSort.le} is a table: everything is below $\str$, $\strplus$ is below itself, and a literal
-is below itself and, if it is not empty, below $\strplus$.
+\code{StrSort.le} tries every subsorting rule whose conclusion fits, and recurses on a bound on
+the size of the two sorts, because the rules for unions and \code{without} recurse into either sort
+(\cref{sec:sorts-checking}). On the sorts of the specification and $\strplus$ it is a table:
+everything is below $\str$, $\strplus$ is below itself, and a literal is below itself and, if it
+is not empty, below $\strplus$. \code{StrSort.wf} decides the formation of tuple and union sorts.
 \code{IdxSort.le} on two predicate sorts checks the string sorts pointwise and contravariantly, with
 a generic \code{all₂} that also fails on lists of different lengths. It compares the proof sections
 as sets by checking inclusion both ways, using the decidable equality of \code{PredApp}, and checks

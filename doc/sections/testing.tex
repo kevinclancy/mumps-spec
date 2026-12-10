@@ -31,12 +31,19 @@ code generator rejects them because no dictionary can serve as a decision proced
 refinement, but they are well kinded, and code generation is out of scope here. The next two test
 subsumption in applications, the next one tests the \code{in} form of dictionaries, and the next
 one tests the sort \code{str+}. The next three test the search for locations
-(\cref{sec:obs-check}) and pin the locations it finds. The last two test functional dependencies
-(\cref{sec:fundeps}). The file also pins the printed kinds of four type operators, the printed form
-of \code{relativeKeys}, and five evaluations of \code{FunDep.derives}: transitivity, augmentation
+(\cref{sec:obs-check}) and pin the locations it finds. The next two test functional dependencies
+(\cref{sec:fundeps}), and the last two test tuple, union and \code{without} sorts
+(\cref{sec:sorts}). The file also pins the printed kinds of five type operators, the printed forms
+of \code{relativeKeys} and of the signature of \code{packedSorts}, and five evaluations of
+\code{FunDep.derives}: transitivity, augmentation
 (\code{a -> b} derives \code{a, c -> b, c}), a composite left-hand side, and two dependencies that are
 not derived. The theorem \code{link\_derived} uses the two dependencies of \code{derivedDependency}
-to show that the first component of a tuple of \code{Link} determines the third.
+to show that the first component of a tuple of \code{Link} determines the third. For the new
+sorts, it accepts a union of \code{"A"}, \code{"AB"} and a tuple that begins with \code{"A:"},
+whose discriminators are disjoint, and decides five subsorting questions and one disequation
+between sorts with \code{decide}. A last test declares \code{def str := 1}, \code{def tuple := 6},
+\code{def without := 7} and so on, to check that the words of the surface language are not
+reserved (\cref{sec:keywords}).
 
 Seven of the F\# schemas are not observable, because they test the kind checker on schemas that
 store little or nothing: \code{captureAvoidance}, \code{multipleGuards}, \code{nullaryPredicate},
@@ -83,6 +90,9 @@ Schema & What it exercises \\
 \midrule
 \code{relativeKeys} & dependencies as keys relative to a dictionary: \code{Card(c, n, id) where c, n -> id}, and a one-to-one \code{Email} \\
 \code{derivedDependency} & \rulename{Q-Pred} with derivation: \code{where a -> b; b -> c} is passed for \code{where x -> z} \\
+\midrule
+\code{packedSorts} & a tuple with a delimiter after each field, a tuple in the last field of another, and a union with one alternative, \code{(| "x")}, as formals and keys \\
+\code{sortedOperator} & tuple and \code{without} sorts in an index abstraction, a refinement and a signature; a predicate over \code{str} passed for one over a tuple sort \\
 \bottomrule
 \end{tabularx}
 \caption{Accepted schemas (\code{Examples/Accept.lean})}
@@ -99,13 +109,16 @@ The pinned kinds are:
       (P : pred (x : str)) -> *
 #kind (P : pred (x : str, y : str) where x -> y) => { [k, v : str] P(k, v) : "*" }
       (P : pred (x : str, y : str) where x -> y) -> *
+#kind (P : pred (k : tuple '^' { a : (str+ without '^'), b : (str+ without '^') })) =>
+        { [k : tuple '^' { a : (str+ without '^'), b : (str+ without '^') }] P(k) : "*" }
+      (P : pred (k : tuple '^' { a : (str+ without '^'), b : (str+ without '^') })) -> *
 \end{leanout}
 In the second, \code{(F !str)} has kind \code{*} although \code{str} has kind \code{**}, because the
 kind of an application is the codomain of the operator's kind.
 
 \subsection{Rejected schemas}
 
-\Cref{tab:reject,tab:reject-obs} list the schemas of \code{Reject.lean} with their pinned messages. The first nine
+\Cref{tab:reject,tab:reject-obs,tab:reject-sorts} list the schemas of \code{Reject.lean} with their pinned messages. The first nine
 are the kind errors among the rejection tests of the F\# implementation. Of its other rejection
 tests, two are code-generation errors (accepted here, see above). The third is a parse error, a
 formal of sort \code{prf}, which is also a parse error here. The remaining cases test the
@@ -115,7 +128,9 @@ identifier, and kind errors on the whole type. Long messages are abbreviated wit
 that the observability messages name the type definition in which a dictionary was written, and the
 predicate passed for a predicate parameter. Cases 30--34 test functional dependencies; the last
 of them is a hand-built signature, since the concrete syntax cannot write a dependency with an
-empty side. \code{Reject.lean} also checks that the normalizer
+empty side. Cases 35--47 test tuple, union and \code{without} sorts: formation errors, at a use
+and at a definition, the scope errors of sort definitions, the delimiters of tuples, and subsorting
+in arguments and in \rulename{Q-Pred}. \code{Reject.lean} also checks that the normalizer
 rejects an index abstraction applied to an argument outside its sort, in a type that bypasses the
 kind checker (\cref{sec:normal-forms}).
 
@@ -181,12 +196,39 @@ kind checker (\cref{sec:normal-forms}).
 \label{tab:reject-obs}
 \end{table}
 
+\begin{table}[tbp]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}r>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+& Error & Pinned message \\
+\midrule
+35 & field may contain its delimiter & \code{in the dictionary over k: the string sort tuple '|' \{ a : str, b : str \} is not well formed: the field a of sort str may contain its delimiter '|', so a tuple cannot be split into its fields} \\
+36 & the same, in an unused definition & \code{in the definition of Pair: the string sort tuple '|' \{ a : (str without ';'), b : str \} is not well formed: the field a \ldots{} may contain its delimiter '|', \ldots} \\
+37 & alternative with no prefix & \code{in the definition of U: \ldots{} the alternatives str and "x" of a union may admit the same string (the string "x" begins with the prefix ""), so a union is not discriminated by prefixes} \\
+38 & equal prefixes after a literal field & \code{\ldots{} (the prefixes "P:" and "P:" overlap) \ldots} \\
+39 & ill-formed union as a formal & \code{in the declaration of P: in the signature pred (k : ("a" | "a")): \ldots{} (both are the string "a") \ldots} \\
+40 & unknown sort & \code{unknown string sort 'Code'; a sort is defined with 'sort Code = …' at the beginning of a schema} \quad (at \code{Code}) \\
+41 & duplicate sort & \code{duplicate sort 'A'} \quad (at the second \code{A}) \\
+42 & delimiter given twice & \code{the tuple has the delimiter '|' between all of its fields, so the field 'a' cannot give its own} \\
+43 & delimiter missing & \code{the field 'a' needs a delimiter: write 'a : c : δ', or give one delimiter for the whole tuple after 'tuple'} \\
+44 & delimiter after the last field & \code{the last field of a tuple is not followed by a delimiter} \\
+45 & duplicate field & \code{duplicate tuple field 'a'} \\
+46 & \code{str} for a code & \code{in field d: in the dictionary over k: argument k of Code(k) has sort str, which is not a subsort of (str+ without '\^{}')} \\
+47 & predicate over codes for one over strings & \code{in field d: in (Keyed Code): Code has sort pred (c : (str+ without '\^{}')), which is not a subsort of pred (x : str)} \\
+\bottomrule
+\end{tabularx}
+\caption{Rejected schemas: tuple, union and \code{without} sorts (\code{Examples/Reject.lean})}
+\label{tab:reject-sorts}
+\end{table}
+
 \subsection{Round trips}
 
-\code{RoundTrip.lean} runs \code{\#test\_roundtrip} on the e-commerce schema, on all twenty
-accepted schemas, on \code{Orders} (\cref{sec:fundeps}), and on the shadowing example of
-\cref{sec:printing}. Together these cover every derived form, as well as operators of every kind,
-shadowing (in \code{captureAvoidance}), literals, and functional dependencies. The schema
+\code{RoundTrip.lean} runs \code{\#test\_roundtrip} on the e-commerce schema, on all twenty-two
+accepted schemas, on \code{Orders} (\cref{sec:fundeps}), on \code{Visits} (\cref{sec:sorts-example}),
+and on the shadowing example of \cref{sec:printing}. Together these cover every derived form, as
+well as operators of every kind, shadowing (in \code{captureAvoidance}), literals, functional
+dependencies, and both forms of tuples and of unions. The schema
 \code{dependencyBeforeArrow} has dependencies directly before \code{->} in a kind and before
 \code{=>} in an anonymous index abstraction, where the parser must end the list of formals on the
 right of a dependency; its printed form is pinned. It also pins
@@ -209,16 +251,34 @@ pins the theorem \code{Orders.observable}, the locations of the two predicates, 
 with its dependency, the printed function \code{REASSIGN} and its specification, and the axioms of
 \code{reassign\_meets} and \code{forgetful\_unmeetable}, which are the three standard ones.
 
+\subsection{Packed keys}
+
+\code{PackedKeys.lean} contains the schema \code{Visits} and the theorems of
+\cref{sec:sorts-example}. It pins the printed schema, in which every sort name is expanded, and
+decides seven subsorting questions between the defined sorts with \code{decide}.
+
+\subsection{Clinic appointments}
+
+\code{Appointments.lean} contains the schema \code{Clinic} and the proofs of
+\cref{sec:appointments}. It pins the printed schema, the locations of the two predicates, the
+printed function \code{BOOK}, the printed specifications of \code{BOOK} and \code{CANCEL} with
+their sort names, and the axioms of \code{book\_meets} and \code{cancel\_meets}, which are the three
+standard ones. Two \code{\#guard}s check that the printed specifications parse back to the
+specifications once their sort names are resolved.
+
 \subsection{MUMPS notation}
 
 \code{MUMPSNotation.lean} tests the commands \code{mumps\_func} and \code{mumps\_spec}
 (\cref{sec:mumps-notation}). It checks that parsing the printed form of \code{ADDCARD}, of its
 specification, and of a function and a specification that use every construct of the notation
-gives back the same term, and it pins the printed forms of the latter two. It also pins the
+gives back the same term, and it pins the printed forms of the latter two. A function
+\code{PACK} tests concatenation: the printer drops the parentheses of a left-nested concatenation
+and keeps those of a right-nested one, and the printed form parses back to the same term. It also pins the
 messages of seven malformed functions (an unknown command, a missing indentation, \code{QUIT}
 inside an \code{IF} and before the last line, a number, \code{\$ORDER}, and an unterminated
-string) and of eleven malformed specifications: five syntax errors, a header that disagrees with
-the function in its name or its parameters, an unknown schema, a misspelled predicate, a variable
+string) and of twelve malformed specifications: five syntax errors, a header that disagrees with
+the function in its name or its parameters, an unknown schema, a sort that the schema does not
+define, a misspelled predicate, a variable
 that is not a parameter, and a reserved case name. \code{AddCard.lean} itself writes its function
 and specification in the notation, so every proof there is about parsed terms.
 

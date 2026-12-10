@@ -1,6 +1,7 @@
 import Examples.ECommerce
 import Examples.Accept
 import Examples.OrderIndex
+import Examples.PackedKeys
 
 /-!
 # Round trips through the pretty printer
@@ -76,6 +77,9 @@ elab "#test_roundtrip " c:ident : command => do
 #test_roundtrip Accept.relativeKeys
 #test_roundtrip Accept.derivedDependency
 #test_roundtrip OrderIndex.Orders
+#test_roundtrip Accept.packedSorts
+#test_roundtrip Accept.sortedOperator
+#test_roundtrip PackedKeys.Visits
 
 /-- Functional dependencies in predicate sorts with anonymous binders, where a dependency is
 followed directly by `->` or `=>`. -/

@@ -294,4 +294,72 @@ theorem link_derived {ρ : Interp} (hρ : ρ.Sat derivedDependency.preds) {a b c
   subst hb
   simpa using hρ.funDep (i := 0) rfl (fd := ⟨[1], [2]⟩) (by decide) h₁ h₂ (by simp)
 
+/-! ## Tuple, union and `without` sorts -/
+
+/-- A tuple with a delimiter after each field, a union with a single alternative (written with a
+leading bar), and a tuple nested in the last field of another, which may contain any character. -/
+schema packedSorts :=
+  sort Word = (str without '|', ';')
+  sort Pair = tuple { a : Word : '|', b : Word : ';', c : tuple '|' { d : Word, e : str } }
+  sort One = (| "x")
+  predicates
+    Packed(p : Pair, o : One)
+  end
+  { packed : { [p : Pair, o : One] Packed(p, o) : "*" } }
+
+/-- info: Packed(p : tuple { a : (str without '|', ';') : '|', b : (str without '|', ';') : ';', c : tuple '|' { d : (str without '|', ';'), e : str } }, o : (| "x")) -/
+#guard_msgs in
+#eval IO.println (Pretty.ppSig ["Packed"] [] (packedSorts.preds.getD 0 default).2 |> ("Packed" ++ ·))
+
+/-- Sorts in an index abstraction, a refinement and a signature. A predicate whose formal has sort
+`str` may be passed where one over a smaller sort is expected (`Q-Pred` is contravariant). -/
+schema sortedOperator :=
+  sort Code = (str+ without '^')
+  sort Key = tuple '^' { a : Code, b : Code }
+  predicates
+    Known(k : str)
+  end
+  type Index = (P : pred (k : Key)) => { [k : Key] P(k) : { tag : { t : Code | true } } }
+  in { known : { [k : str] Known(k) : "*" }, index : (Index Known) }
+
+/-- info: (P : pred (k : tuple '^' { a : (str+ without '^'), b : (str+ without '^') })) -> * -/
+#guard_msgs in
+#kind (P : pred (k : tuple '^' { a : (str+ without '^'), b : (str+ without '^') })) =>
+  { [k : tuple '^' { a : (str+ without '^'), b : (str+ without '^') }] P(k) : "*" }
+
+-- Prefix discrimination looks past literal fields and their delimiters: `"A"` and `A:…` are
+-- disjoint, and so are two literals of which one is a prefix of the other.
+/-- info: schema of kind * -/
+#guard_msgs in
+#check_schema sort U = ("A" | "AB" | tuple ':' { t : "A", x : str }) { [k : U] : str }
+
+-- Subsorting between the new sorts, decided by the kernel.
+example : StrSort.union [.lit "a", .lit "b"] ≤ .union [.lit "b", .lit "c", .lit "a"] := by decide
+example : StrSort.tuple "x" (.lit "a") [('|', "y", .strPlus)] ≤
+    .tuple "u" .str [('|', "v", .str)] := by decide
+example : ¬ StrSort.tuple "x" (.lit "a") [('|', "y", .strPlus)] ≤
+    .tuple "u" .str [(';', "v", .str)] := by decide
+example : StrSort.without (.without .str ['a']) ['b'] ≤ .without .str ['b', 'a'] := by decide
+example : (StrSort.union []).le (.lit "nothing") = true := by decide
+-- Equality of sorts is decided by the kernel as well.
+example : StrSort.tuple "x" .str [('|', "y", .union [.lit "a"])] ≠
+    .tuple "x" .str [('|', "y", .union [.lit "b"])] := by decide
+
+/-! ## Keywords that are not reserved
+
+The words of the surface language are not keywords of Lean (`doc`, section "Keywords that are not
+reserved"), so a file that imports the library may use them as identifiers. -/
+
+namespace Keywords
+def str := 1
+def pred := 2
+def prf := 3
+def predicates := 4
+def type := 5
+def tuple := 6
+def without := 7
+def sort := 8
+example : str + pred + prf + predicates + type + tuple + without + sort = 36 := rfl
+end Keywords
+
 end Examples.Accept

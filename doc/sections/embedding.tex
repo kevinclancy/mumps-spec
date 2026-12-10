@@ -35,8 +35,13 @@ differences:
 \item the string sort \code{str+} admits the nonempty strings, and \code{str+} is also the type
   $\refine{\_}{\strplus}{\true}$. The specification has only \code{str} and literals. The token
   is \code{str} followed by \code{+} without whitespace, so \code{str+} is not a new keyword of Lean;
-\item a \code{predicates} block may only begin a schema, where it declares the predicates that the
-  schema is parameterized by (\cref{sec:schemas-elab}). It is not a type. In the F\#
+\item string sorts include the character-delimited tuples, prefix-discriminated unions and
+  \code{without} sorts of SchemaTypes2, such as \code{tuple '\^{}' \{ clinic :\ Code, day :\ Day \}},
+  \code{(Patient | Staff | "anon")} and \code{(str+ without ':')}, and a schema may begin with sort
+  definitions \code{sort Code = (str+ without ':')} (\cref{sec:sorts}). The elaborator expands each
+  sort name to its definition;
+\item a \code{predicates} block may only begin a schema, after its sort definitions, where it
+  declares the predicates that the schema is parameterized by (\cref{sec:schemas-elab}). It is not a type. In the F\#
   implementation it is a type former that may occur anywhere a type may, and stands for nested
   unions. There are no unions here.
 \end{itemize}
@@ -45,8 +50,9 @@ differences:
 \small
 \[
 \begin{array}{@{}r@{\ \ }c@{\ \ }l@{\qquad}l@{}}
-\mathit{schema} & ::= & \texttt{predicates}\ \mathit{preddef}^{*}\ \texttt{end}\ \mathit{ty}
-  \;\mid\; \mathit{ty} & \text{schema} \\[3pt]
+\mathit{schema} & ::= & \mathit{sortdef}^{*}\ (\texttt{predicates}\ \mathit{preddef}^{*}\ \texttt{end})^{?}\ \mathit{ty} & \text{schema} \\
+\mathit{sortdef} & ::= & \texttt{sort}\ \mathit{ident}\ \texttt{=}\ \mathit{strsort}
+  \;\mid\; \texttt{sort}\ \mathit{ident}\ \texttt{=}\ (\texttt{|}\ \mathit{strsort})^{+} & \text{sort definition} \\[3pt]
 \mathit{ty} & ::= & \texttt{\{ [}\ \mathit{key}\texttt{,}^{+}\ \texttt{]}\ \mathit{formula}\texttt{,}^{*}\ \texttt{:}\ \mathit{ty}\ \texttt{\}} & \text{dictionary} \\
  & \mid & \texttt{\{ [}\ \mathit{key}\texttt{,}^{+}\ \texttt{] in}\ \mathit{formula}\texttt{,}^{+}\ \texttt{:}\ \mathit{ty}\ \texttt{\}} & \text{dictionary over a subset} \\
  & \mid & \texttt{\{}\ \mathit{field}\texttt{,}^{+}\ \texttt{\}} & \text{record} \\
@@ -76,12 +82,18 @@ differences:
 \mathit{formula} & ::= & \texttt{true} \;\mid\; \mathit{predapp} \\
 \mathit{predapp} & ::= & \mathit{ident}\ \texttt{(}\ \mathit{atom}\texttt{,}^{*}\ \texttt{)} \\
 \mathit{atom} & ::= & \mathit{ident} \;\mid\; \mathit{string} \\
-\mathit{strsort} & ::= & \texttt{str} \;\mid\; \texttt{str+} \;\mid\; \mathit{string}
+\mathit{strsort} & ::= & \texttt{str} \;\mid\; \texttt{str+} \;\mid\; \mathit{string} \;\mid\; \mathit{ident} \\
+ & \mid & \texttt{tuple}\ \mathit{char}^{?}\ \texttt{\{}\ \mathit{tfield}\texttt{,}^{+}\ \texttt{\}} \\
+ & \mid & \texttt{(}\ \mathit{strsort}\ (\texttt{|}\ \mathit{strsort})^{+}\ \texttt{)}
+  \;\mid\; \texttt{(}\ (\texttt{|}\ \mathit{strsort})^{+}\ \texttt{)} \\
+ & \mid & \texttt{(}\ \mathit{strsort}\ \texttt{without}\ \mathit{char}\texttt{,}^{+}\ \texttt{)} \\
+\mathit{tfield} & ::= & \mathit{ident}\ \texttt{:}\ \mathit{strsort} \;\mid\;
+  \mathit{ident}\ \texttt{:}\ \mathit{strsort}\ \texttt{:}\ \mathit{char}
 \end{array}
 \]
 \caption{Concrete syntax. $x\texttt{,}^{*}$ and $x\texttt{,}^{+}$ are comma-separated lists,
 $x\texttt{;}^{+}$ is a semicolon-separated list, $x^{?}$ is optional, and \texttt{->} is right
-associative.}
+associative. A $\mathit{char}$ is a Lean character literal such as \texttt{'|'}.}
 \label{fig:grammar}
 \end{figure}
 
@@ -90,8 +102,9 @@ associative.}
 
 Adding \code{syntax "str" : st\_strsort} to Lean would normally add \code{str} to Lean's global
 token table. \code{str} would become a keyword everywhere, and ordinary Lean code that uses it as an
-identifier would break. The surface language has seven such words: \code{str}, \code{pred},
-\code{prf}, \code{true}, \code{predicates}, \code{type} and \code{schema}.
+identifier would break. The surface language has ten such words: \code{str}, \code{pred},
+\code{prf}, \code{true}, \code{predicates}, \code{type}, \code{tuple}, \code{without},
+\code{sort} and \code{schema}.
 
 All syntax categories of the DSL are declared with \code{(behavior := symbol)}. In a category with
 this behavior, Lean parses the \emph{first} atom of each production as a non-reserved symbol. It
@@ -99,9 +112,13 @@ matches an identifier with the same spelling, and it is not added to the global 
 grammar is arranged so that every identifier-like keyword is the first atom of a production of its
 category.
 \code{str} starts the \code{st\_strsort} production, \code{prf} and \code{pred} start
-\code{st\_sort} productions, \code{type} starts \code{st\_typedef}, and so on. The words
+\code{st\_sort} productions, \code{type} starts \code{st\_typedef}, and so on. Where a word
+cannot come first, it gets a category of its own: \code{without}, which follows a sort, starts the
+only production of \code{st\_without}, and \code{predicates}, which may follow sort definitions,
+starts the only production of \code{st\_predblock}. The words
 \code{end} and \code{in} are not leading, but they are already Lean keywords. As a result, a file that imports the library can still declare
-\code{def str := 1}, \code{def pred := 2}, and so on. This was checked for all seven words.
+\code{def str := 1}, \code{def pred := 2}, and so on. A test in \code{Examples/Accept.lean}
+checks this for every word except \code{true} (a Lean constructor) and \code{schema}.
 
 The kind \code{**} is parsed as two \code{*} tokens with no whitespace between them
 (\code{"*" noWs "*"}). A new \code{**} token would be global, because it is not identifier-like.
@@ -247,6 +264,12 @@ $P_1, \ldots, P_n$ must be distinct. A schema without a \code{predicates} block 
 $= []$. The predicates of a schema are its parameters: \code{S.preds} is the predicate context
 $\Delta_S$, and the body is checked in it (\cref{sec:schema-judgment}).
 
+Sort definitions \code{sort X = c} before the \code{predicates} block are not part of the
+\code{Schema}. The elaborator keeps them in the scope, in a list \code{sorts} next to \code{globs},
+and replaces each use of a name by the sort it stands for. A definition may use the ones before it.
+The names must be distinct, and each definition must be well formed (\code{checkStrSort}); the error
+is reported at the definition (\cref{sec:sorts-syntax}).
+
 \subsection{The \code{schema} command}
 \label{sec:schema-cmd}
 
@@ -269,6 +292,8 @@ observability check of step~4 and the theorem \code{N.observable}.
   by a derived \code{ToExpr} instance. Attach the documentation comment, the declaration ranges, and
   term information for the identifier \code{N}. With these, hovering over \code{N} shows the
   documentation, and go-to-definition jumps to the schema.
+\item For each sort definition \code{sort X = c}, add the definition \code{N.X :\ StrSort} and
+  the theorem \code{N.X.wf :\ N.X.Wf}, proven as \code{StrSort.wf\_sound N.X (Eq.refl true)}.
 \item Add the definition \code{N.normalForm :\ NTy}, the normal form embedded in the same way,
   and the theorems
 \begin{lean}

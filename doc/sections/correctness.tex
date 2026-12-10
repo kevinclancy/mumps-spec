@@ -17,6 +17,7 @@ Each is a bi-implication between the success of a function and the corresponding
 Lemma & Statement \\
 \midrule
 \code{StrSort.le\_iff} & $\code{c.le d} = \true \iff c \leq d$ \\
+\code{StrSort.wf\_iff} & $\code{c.wf} = \true \iff {} \vdash c \isstrsort$ \\
 \code{IdxSort.le\_iff} & $\code{q.le q'} = \true \iff q \leq q'$ \\
 \code{Kind.le\_iff} & $\code{κ.le κ'} = \true \iff \kappa \leq \kappa'$ \\
 \code{Ctx.entails\_iff} & $\code{Ω.entails φ} = \true \iff \Omega \proves \varphi$ \\
@@ -157,6 +158,9 @@ of themselves (\code{FunDep.derives\_of\_mem}), and if $\mathit{fds}_1$ derives 
 $\mathit{fds}_2$, it derives whatever $\mathit{fds}_2$ derives (\code{FunDep.derives\_trans}). Both
 follow from the theorem that the attribute closure computed in a bounded number of passes is the
 least closed set (\cref{sec:fundeps}).
+
+String subsorting is transitive by an argument like the admissibility of cut, because its rules for
+unions and \code{without} overlap. \Cref{sec:sorts-rules} describes it.
 
 \paragraph{What is not proven yet.}
 The development has no weakening or substitution lemmas for kinding, and no regularity lemma

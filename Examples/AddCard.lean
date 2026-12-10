@@ -106,8 +106,9 @@ end Observe
 /-- The arguments of sort `str+` are not empty. -/
 theorem args_nonempty {c k a t : String} (h : ArgsAdmitted addCard addCardSpec.sorts [c, k, a, t]) :
     c ≠ "" ∧ k ≠ "" ∧ t ≠ "" := by
-  refine ⟨h "c" .strPlus (by simp [addCardSpec]) c ?_, h "k" .strPlus (by simp [addCardSpec]) k ?_,
-    h "t" .strPlus (by simp [addCardSpec]) t ?_⟩ <;>
+  refine ⟨(StrSort.admits_strPlus _).mp (h "c" .strPlus (by simp [addCardSpec]) c ?_),
+    (StrSort.admits_strPlus _).mp (h "k" .strPlus (by simp [addCardSpec]) k ?_),
+    (StrSort.admits_strPlus _).mp (h "t" .strPlus (by simp [addCardSpec]) t ?_)⟩ <;>
   simp [Func.argVals, addCard, bindArgs]
 
 /-- The case in which the card is already there: nothing changes. -/

@@ -178,8 +178,9 @@ open reassignSpec
 /-- The arguments of sort `str+` are not empty. -/
 theorem args_nonempty {o d c : String} (h : ArgsAdmitted reassign reassignSpec.sorts [o, d, c]) :
     o ≠ "" ∧ d ≠ "" ∧ c ≠ "" := by
-  refine ⟨h "o" .strPlus (by simp [reassignSpec]) o ?_, h "d" .strPlus (by simp [reassignSpec]) d ?_,
-    h "c" .strPlus (by simp [reassignSpec]) c ?_⟩ <;>
+  refine ⟨(StrSort.admits_strPlus _).mp (h "o" .strPlus (by simp [reassignSpec]) o ?_),
+    (StrSort.admits_strPlus _).mp (h "d" .strPlus (by simp [reassignSpec]) d ?_),
+    (StrSort.admits_strPlus _).mp (h "c" .strPlus (by simp [reassignSpec]) c ?_)⟩ <;>
   simp [Func.argVals, reassign, bindArgs]
 
 /-- The case `moved`. -/

@@ -10,7 +10,8 @@ After `open SchemaTypes.MUMPS`:
 * `mumps_func N := "…"` parses a function in MUMPS notation (`SchemaTypes.MUMPS.Parse.func`) and
   defines `N : Func`.
 * `mumps_spec N for F := "…"` parses a specification of the function `F : Func`
-  (`SchemaTypes.MUMPS.Parse.spec`), resolves the schema named after `FOR` in its header, checks
+  (`SchemaTypes.MUMPS.Parse.spec`), resolves the schema named after `FOR` in its header and the
+  sorts named in it (a sort `X` of the schema `S` is the constant `S.X`), checks
   that the header agrees with `F` and that the specification is well formed (`Spec.check`), and
   defines `N : FuncSpec`, one constant `N.c : Spec.Case` for each case `c`, and the theorem
   `N.wellFormed : (Spec.check S F N).isOk = true`, which the kernel checks by evaluation.
@@ -83,6 +84,9 @@ scoped syntax (name := mumpsFuncCmd) (docComment)? "mumps_func " ident " := " st
 unsafe def evalFuncUnsafe (n : Name) : CoreM Func := evalConstCheck Func ``Func n
 @[implemented_by evalFuncUnsafe] opaque evalFunc (n : Name) : CoreM Func
 
+unsafe def evalStrSortUnsafe (n : Name) : CoreM StrSort := evalConstCheck StrSort ``StrSort n
+@[implemented_by evalStrSortUnsafe] opaque evalStrSort (n : Name) : CoreM StrSort
+
 unsafe def evalSchemaUnsafe (n : Name) : CoreM Schema := evalConstCheck Schema ``Schema n
 @[implemented_by evalSchemaUnsafe] opaque evalSchema (n : Name) : CoreM Schema
 
@@ -111,6 +115,26 @@ scoped syntax (name := mumpsSpecCmd) (docComment)? "mumps_spec " ident " for " i
   let sName ← try liftCoreM <| realizeGlobalConstNoOverloadWithInfo (mkIdentFrom sRef t.schema.toName)
     catch _ => throwErrorAt sRef s!"unknown schema {t.schema}"
   let S ← liftCoreM <| evalSchema sName
+  -- The sorts of the parameters. A named sort is the constant that the `schema` command defined.
+  let mut sorts : Array (String × StrSort) := #[]
+  let mut sortExprs : Array Lean.Expr := #[]
+  for (x, c) in t.paramSorts do
+    match c with
+    | .sort c =>
+      sorts := sorts.push (x, c)
+      sortExprs := sortExprs.push (toExpr (x, c))
+    | .named n pos =>
+      let cName := sName ++ n.toName
+      let ok ← match (← getEnv).find? cName with
+        | some info => pure (info.type == mkConst ``StrSort)
+        | none => pure false
+      unless ok do
+        throwErrorAt (← charRef lit s pos) s!"the schema {t.schema} defines no sort {n}"
+      sorts := sorts.push (x, ← liftCoreM <| evalStrSort cName)
+      sortExprs := sortExprs.push
+        (mkApp4 (mkConst ``Prod.mk [Level.zero, Level.zero]) (mkConst ``String)
+          (mkConst ``StrSort) (toExpr x) (mkConst cName))
+  let t := { t with spec := { t.spec with sorts := sorts.toList } }
   -- Well-formedness, reported at the case it concerns.
   if let .error msg := Spec.check S f t.spec then
     let ref ← match t.casePos.find? (fun (c, _) => msg.startsWith s!"in case {c}:") with
@@ -134,7 +158,9 @@ scoped syntax (name := mumpsSpecCmd) (docComment)? "mumps_spec " ident " for " i
     -- def N : FuncSpec := { sorts := …, cases := [N.c₁, …] }
     let casesList ← Meta.mkListLit (mkConst ``Spec.Case) cases.toList
     addDef stx doc? name declName (mkConst ``FuncSpec)
-      (mkApp2 (mkConst ``FuncSpec.mk) (toExpr t.spec.sorts) casesList)
+      (mkApp2 (mkConst ``FuncSpec.mk) (← Meta.mkListLit
+        (mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkConst ``String) (mkConst ``StrSort))
+        sortExprs.toList) casesList)
     -- theorem N.wellFormed : (Spec.check S F N).isOk = true := Eq.refl true
     let type ← Term.elabType (← `((Spec.check $(mkCIdent sName) $(mkCIdent fName)
       $(mkCIdent declName)).isOk = true))

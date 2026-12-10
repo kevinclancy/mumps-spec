@@ -1,5 +1,6 @@
 import SchemaTypes.Semantics.Types
-import SchemaTypes.Surface.Check
+import SchemaTypes.Surface.Correctness
+import SchemaTypes.Semantics.Sorts
 
 /-!
 # Normal forms
@@ -435,18 +436,9 @@ theorem forall₂_map_fst {R : (String × α) → (String × β) → Prop}
   | [], [], .nil => rfl
   | _ :: _, _ :: _, .cons h hs => by simp [h₁ _ _ h, forall₂_map_fst h₁ hs]
 
-theorem le_admits : ∀ {c d : StrSort} {t : String}, StrSort.le c d = true → c.Admits t → d.Admits t
-  | _, .str, _, _, _ => trivial
-  | .strPlus, .strPlus, _, _, ht => ht
-  | .lit s, .strPlus, t, h, ht => by
-    simp only [StrSort.le, bne_iff_ne, ne_eq] at h
-    simp only [StrSort.Admits] at ht ⊢
-    subst ht; exact h
-  | .lit s, .lit s', t, h, ht => by
-    simp only [StrSort.le, decide_eq_true_eq] at h
-    subst h; exact ht
-  | .str, .strPlus, _, h, _ | .str, .lit _, _, h, _ | .strPlus, .lit _, _, h, _ => by
-    simp [StrSort.le] at h
+theorem le_admits {c d : StrSort} {t : String} (h : StrSort.le c d = true) (ht : c.Admits t) :
+    d.Admits t :=
+  (StrSort.le_iff.mp h).admits ht
 
 theorem forall₂_getD : ∀ {ts : List String} {cs : List StrSort} {m : Nat},
     Forall₂ (fun s c => StrSort.Admits c s) ts cs → m < ts.length →
@@ -491,7 +483,7 @@ theorem admitsAt_sound {ks : List StrSort} {keys : List String}
     simp only [admitsAt, Bool.and_eq_true, decide_eq_true_eq] at h
     have hl := forall₂_length hk
     exact le_admits h.2 (forall₂_getD hk (by omega))
-  | lit s => exact le_admits (t := s) h rfl
+  | lit s => exact le_admits (t := s) h ((StrSort.admits_lit s s).mpr rfl)
 
 /-- An argument that `argOk` accepts lies in the sort of the parameter. -/
 theorem argOk_sound (hρ : ρ.Sat Δ) {ks : List StrSort} {keys : List String}

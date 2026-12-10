@@ -1,0 +1,197 @@
+\section{An example with every feature: clinic appointments}
+\label{sec:appointments}
+
+\code{Examples/Appointments.lean} brings the features of the previous sections together in one
+schema. It uses tuple sorts and union sorts (\cref{sec:sorts}), a secondary index read under the
+total reading of guards (\cref{sec:mumps-types}), and a functional dependency
+(\cref{sec:fundeps}). Two MUMPS functions change the database, and each is proven to meet its
+specification relative to the schema (\cref{sec:preservation}). The example needed two small
+additions to the MUMPS side:
+\begin{itemize}
+\item string concatenation \code{e\_f} in the fragment, so that a function can build a packed key
+  (\cref{sec:preservation});
+\item sort names in the headers of specifications, so that a specification can say that a
+  parameter is a slot (\cref{sec:mumps-notation}).
+\end{itemize}
+
+\subsection{The schema}
+
+A clinic keeps its appointments under \code{\textasciicircum{}appts}, and a secondary index of
+the same appointments by party under \code{\textasciicircum{}byParty}:
+\begin{lean}
+schema Clinic :=
+  sort Num = (str+ without '^', ':', '-')
+  sort Code = (str+ without '^', ':')
+  sort Day = tuple '-' { y : Num, m : Num, d : Num }
+  sort Slot = tuple '^' { clinic : Code, day : Day, time : Num }
+  sort Patient = tuple ':' { kind : "P", id : Code }
+  sort Staff = tuple ':' { kind : "S", id : Code }
+  sort Party = | Patient | Staff | "walkin"
+  predicates
+    Appt(s : Slot)
+    Booked(s : Slot, p : Party | Appt(s)) where s -> p
+  end
+  { appts : { [s : Slot] Appt(s) : { party : { p : Party | Booked(s, p) } } },
+    byParty : { [p : Party, s : Slot] Appt(s), Booked(s, p) : "*" } }
+\end{lean}
+Each feature has a job:
+\begin{itemize}
+\item \emph{Tuple sorts.} A slot is a packed key such as \code{north\textasciicircum{}2026-12-09\textasciicircum{}0930}.
+  Its second field is itself a tuple, the day. The fields before a \code{\textasciicircum{}}
+  exclude it, so the slot is well formed (\cref{sec:sorts-rules}); likewise for \code{-} in a day.
+\item \emph{Union sorts.} A party is a patient \code{P:id}, a member of staff \code{S:id}, or the
+  literal \code{walkin}. The discriminators \code{P:}, \code{S:} and \code{walkin} are pairwise
+  disjoint, so the union is well formed.
+\item \emph{A secondary index.} Under the total reading, \code{\textasciicircum{}byParty} has an
+  entry at $(p, s)$ exactly when \code{Booked(s, p)}. So \code{Booked} is observable there, and
+  \code{Appt} is observable at \code{\textasciicircum{}appts(s)}, which the field \code{party}
+  populates. The file pins both locations.
+\item \emph{A functional dependency.} \code{where s -> p} says that a slot is booked by at most one
+  party. Without it, the refinement of \code{party} says only that the stored party is one that
+  booked the slot, not the only one.
+\end{itemize}
+The \code{schema} command defines a constant for each sort, such as \code{Clinic.Slot}, with a
+proof that it is well formed, \code{Clinic.Slot.wf} (\cref{sec:sorts-syntax}).
+
+\subsection{Stating the schema with its sort names}
+
+The normal form of the schema (\cref{sec:normal-forms}) expands every sort name, so a proof that
+unfolds it faces long sort expressions. The constant \code{Clinic.Slot} has the equation
+\code{Clinic.Slot.eq\_1}, which states its expansion. Rewriting with it from right to left,
+\code{rw [← Clinic.Slot.eq\_1, ← Clinic.Party.eq\_1]}, folds the expansions back into names.
+(\code{simp} does not rewrite with these equations from right to left, so \code{rw} is needed.)
+Two lemmas restate the schema this way, and every later proof starts from them:
+\begin{itemize}
+\item \code{sat\_iff}: relations $A$ and $B$ interpret \code{Appt} and \code{Booked} exactly when
+  the tuples of $A$ are slots; the tuples of $B$ are pairs of a slot and a party whose slot is in
+  $A$; and $B$ has the dependency, $B(s, p) \wedge B(s, q) \Rightarrow p = q$.
+\item \code{clinic\_conforms\_iff}: under such relations, a database conforms exactly when the
+  conditions of the normal form hold, stated with \code{Clinic.Slot} and \code{Clinic.Party}.
+\end{itemize}
+
+\subsection{What the sorts give}
+
+Three lemmas about the sorts alone:
+\begin{itemize}
+\item \code{slot\_admits}: if \code{c} is a \code{Code}, \code{d} a \code{Day} and \code{t} a
+  \code{Num}, then \code{c ++ "\textasciicircum{}" ++ d ++ "\textasciicircum{}" ++ t} is a slot. It is
+  two applications of the constructor \code{Matches.tuple}.
+\item \code{slot\_pieces}: a slot splits at its first \code{\textasciicircum{}} into a clinic code,
+  which is what \code{\$PIECE(s,"\textasciicircum{}",1)} computes, and the rest; the rest splits at
+  its first \code{\textasciicircum{}} into a day and a time. It applies \code{Wf.tuple\_piece} twice
+  (\cref{sec:sorts-semantics}), with \code{Clinic.Slot.wf}.
+\item \code{party\_cases}: a party is a patient, a member of staff, or \code{walkin};
+  \code{patient\_not\_staff}: no string is both, by \code{Wf.union\_disjoint}.
+\end{itemize}
+Combined with conformance, they read the database:
+\begin{itemize}
+\item \code{index\_sound}: if \code{\textasciicircum{}byParty(p,s)} is active, then
+  \code{\textasciicircum{}appts(s,"party")} stores \code{p}. The index entry gives
+  \code{Booked(s, p)}, the appointment stores some $q$ with \code{Booked(s, q)}, and the
+  dependency gives $p = q$.
+\item \code{appt\_pieces}: the key of every appointment splits into a clinic code, a day and a
+  time.
+\item \code{index\_parties}: every party in the index is a patient, a member of staff, or
+  \code{walkin}.
+\end{itemize}
+
+\subsection{Booking a slot}
+
+\code{BOOK} builds the slot from its pieces, and books it if it is free:
+\begin{lean}
+mumps_func book := r#"
+BOOK(c,d,t,p)
+ SET s=c_"^"_d_"^"_t
+ IF '$DATA(^appts(s)) SET ^appts(s,"party")=p SET ^byParty(p,s)="*"
+ QUIT
+"#
+
+mumps_spec bookSpec for book := r#"
+SPEC BOOK(c:Code,d:Day,t:Num,p:Patient) FOR Clinic
+ CASE booked
+  REQUIRES 'Appt(c_"^"_d_"^"_t)
+  ADDS Appt(c_"^"_d_"^"_t),Booked(c_"^"_d_"^"_t,p)
+  ENSURES ^appts(c_"^"_d_"^"_t,"party")=p
+ CASE taken
+  REQUIRES Appt(c_"^"_d_"^"_t)
+  PRESERVES Appt,Booked
+"#
+\end{lean}
+The header gives the parameters the schema's sorts, which \code{mumps\_spec} resolves to the
+constants \code{Clinic.Code}, \code{Clinic.Day}, \code{Clinic.Num} and \code{Clinic.Patient}. Only
+patients book through \code{BOOK}. The conditions and effects use concatenation too: a predicate's
+arguments are expressions of the fragment.
+
+\paragraph{The case \code{booked}.}
+\code{book\_args} turns the sorts of the arguments into the two facts that the proof needs. The
+packed string is a slot (\code{slot\_admits}). The party is a \code{Party}, because
+\code{Clinic.Patient ≤ Clinic.Party} holds by \code{decide} and subsorting is sound
+(\code{StrSort.Le.admits}). Both are nonempty, so they can be subscripts; \code{ne\_of\_admits}
+reads this off \code{Matches.nonempty}. Since the slot $s$ is not in \code{Appt}, nothing is stored
+under \code{\textasciicircum{}appts(s)}, by the keys of \code{\textasciicircum{}appts}. So the
+\code{IF} runs its body. After unfolding the call, the packed string is generalized to a variable
+$s$, and the proof has two parts.
+\begin{itemize}
+\item \emph{The new relations interpret the predicates} (\code{sat\_iff}). The new tuple $(s)$ of
+  \code{Appt} is a slot. The new tuple $(s, p)$ of \code{Booked} has the right sorts, and its slot
+  is now in \code{Appt}. For the dependency: no party booked $s$ before, because \code{Booked}
+  requires \code{Appt} and $s$ was not an appointment. So $(s, p)$ is the only tuple with the slot
+  $s$.
+\item \emph{The new database conforms} (\code{clinic\_conforms\_iff}). The new appointment stores
+  $p$, a party with \code{Booked(s, p)}. The new index entry is at a booking. Every booking has an
+  index entry: the new one was empty before the \code{SET}, since an entry there would mean
+  \code{Booked(s, p)} and hence \code{Appt(s)}. Everything else is unchanged.
+\end{itemize}
+
+\paragraph{The case \code{taken}.}
+The appointment stores a party, so \code{\textasciicircum{}appts(s)} is active, the \code{IF}
+skips its body, and the database and the predicates are unchanged.
+
+\subsection{Cancelling an appointment}
+
+\begin{lean}
+mumps_func cancel := r#"
+CANCEL(s,p)
+ KILL ^appts(s)
+ KILL ^byParty(p,s)
+ QUIT
+"#
+
+mumps_spec cancelSpec for cancel := r#"
+SPEC CANCEL(s:Slot,p:Party) FOR Clinic
+ CASE cancelled
+  REQUIRES Booked(s,p)
+  REMOVES Booked(s,p),Appt(s)
+  ENSURES '$DATA(^appts(s)),'$DATA(^byParty(p,s))
+"#
+\end{lean}
+The proof rests on the dependency. Since \code{Booked(s, p)}, every \code{Booked(s, q)} has
+$q = p$ (\code{honly}). This is used twice.
+\begin{itemize}
+\item \emph{The new relations interpret the predicates.} After the call, \code{Appt(s)} is false,
+  so no booking of $s$ may remain, because \code{Booked} requires \code{Appt}. The only booking of
+  $s$ was $(s, p)$, which the case removes.
+\item \emph{The new database conforms.} Every remaining index entry $(q, u)$ is a booking whose
+  slot is not $s$. If $u = s$, the dependency gives $q = p$, and the entry $(p, s)$ was killed.
+  Without the dependency, an entry $(q, s)$ with $q \neq p$ would survive and point at the
+  appointment that was killed.
+\end{itemize}
+The \code{ENSURES} conditions hold after the two \code{KILL}s by \code{simp}. Two lemmas about
+\code{KILL} were added to \code{Semantics/Instance.lean} for this proof:
+\code{Nonempty.of\_kill}, which says that \code{KILL} does not make an empty instance nonempty, and
+\code{kill\_apply\_of\_none}, which says that a node with no value has none after a \code{KILL}.
+
+\subsection{Results}
+
+The theorems \code{book\_meets : book.Meets Clinic bookSpec} and
+\code{cancel\_meets : cancel.Meets Clinic cancelSpec} depend only on the three standard axioms. The
+file pins the printed schema, the locations of the predicates, the printed function \code{BOOK},
+and the printed specifications, which show the sort names because \code{Print.spec} is given the
+list \code{sortNames}. It also checks that parsing the printed specifications and resolving their
+sort names gives the specifications back.
+
+\paragraph{What the example does not show.}
+The clinic of a slot is not tied to a predicate of clinics, because formulas cannot name the field
+of a tuple (\cref{sec:sorts-missing}). A function cannot take a slot apart, because the fragment
+has no \code{\$PIECE}. \code{slot\_pieces} is the lemma that a proof about such a function would
+use.

@@ -59,11 +59,16 @@ We write $\sem{e}$ for it. Formulas are interpreted as propositions:
   \rho; \eta \models e_0(e_1, \ldots, e_n) \iff
     (\sem{e_1}, \ldots, \sem{e_n}) \in \sem{e_0}
 \]
-Sorts are interpreted as sets:
+Sorts are interpreted as sets. The string sorts of \cref{sec:sorts} are interpreted through
+lists of characters (\code{StrSort.Matches}, \cref{sec:sorts-semantics}):
 \[
 \begin{array}{lcl}
 \sem{\str}_{\rho;\eta} & = & \mathrm{String} \qquad\qquad \sem{\lit{s}}_{\rho;\eta} \ =\ \{s\} \\
 \sem{\strplus}_{\rho;\eta} & = & \{ s \in \mathrm{String} \mid s \neq \texttt{""} \} \\
+\sem{\tone{c}}_{\rho;\eta} & = & \sem{c}_{\rho;\eta} \\
+\sem{\tcons{c}{\delta}{t}}_{\rho;\eta} & = & \{ s\,\delta\,s' \mid s \in \sem{c}_{\rho;\eta},\ s' \in \sem{t}_{\rho;\eta} \} \\
+\sem{(c_1 \mid \cdots \mid c_n)}_{\rho;\eta} & = & \textstyle\bigcup_i \sem{c_i}_{\rho;\eta} \\
+\sem{\without{c}{D}}_{\rho;\eta} & = & \{ s \in \sem{c}_{\rho;\eta} \mid \text{no character of } D \text{ occurs in } s \} \\
 \sem{\pred{(a_1 : c_1, \ldots, a_n : c_n \mid \overline{\alpha})}}_{\rho;\eta} & = &
   \{ R \mid \forall \overline{t} \in \textstyle\prod_i \sem{c_i}.\ \ \overline{t} \in R \Rightarrow \rho; \eta, \overline{t} \models \overline{\alpha} \}
 \end{array}
@@ -1002,7 +1007,8 @@ again.
 
 \paragraph{The fragment.}
 \code{MUMPS/Basic.lean} defines a small fragment of MUMPS~\cite{mumps}. Expressions are string
-literals and unsubscripted local variables. Conditions are \code{\$DATA(\textasciicircum{}g(\ldots))},
+literals, unsubscripted local variables, and concatenations $e_1\code{\_}e_2$, which build packed
+keys (\cref{sec:appointments}). Conditions are \code{\$DATA(\textasciicircum{}g(\ldots))},
 which holds when a value is stored at the node or below it, and negation. Commands are \code{SET}
 and \code{KILL} on globals, \code{SET} on locals, sequencing, and \code{IF $c_1$,\ldots,$c_n$
 body}, which evaluates the conditions from left to right and stops at the first false one.
@@ -1012,7 +1018,8 @@ parsed (\cref{sec:mumps-notation}), and they can be printed back as MUMPS code.
 The semantics is a function, \code{exec : Cmd → State → Outcome}, where a state has the database
 and the local variables. It models the two errors that the fragment can raise: reading an undefined
 local variable, and using the empty string as a subscript. An error stops the routine, and the
-effects before it persist, so the outcome carries the state in either case. The function is
+effects before it persist, so the outcome carries the state in either case. A concatenation is
+undefined when either side is, so it raises the same errors as its operands. The function is
 noncomputable only because \code{\$DATA} asks whether some value is stored below a node, which
 cannot be decided for an arbitrary instance. Loops, \code{\$ORDER}, \code{\$TEST}, concurrency and
 transactions are not modeled.
@@ -1069,7 +1076,9 @@ the formals to the arguments over the caller's local variables and runs the body
 A specification of a function, relative to a schema (\code{FuncSpec}), gives sorts to some of the
 parameters and is a list of \emph{cases}. The header \code{SPEC ADDCARD(c:str+,k:str+,a,t:str+)}
 says that \code{c}, \code{k} and \code{t} are nonempty strings, so they can be used as subscripts;
-a parameter without a sort may be any string. Each case has a name and three parts:
+a parameter without a sort may be any string. A parameter may also have a sort that the schema
+defines (\cref{sec:sorts}), as in \code{SPEC CANCEL(s:Slot,p:Party) FOR Clinic}
+(\cref{sec:appointments}). Each case has a name and three parts:
 \begin{itemize}
 \item \code{REQUIRES}: conditions on the arguments, the database and the predicates;
 \item \code{ADDS} and \code{REMOVES}: tuples that the call adds to or removes from the predicates,
@@ -1176,9 +1185,12 @@ further, as in MUMPS. Each line holds commands separated by spaces: \code{SET} (
 arguments, on globals and locals), \code{KILL} on globals, and \code{IF}, which takes the rest of
 its line as its body. The abbreviations \code{S}, \code{K}, \code{I}, \code{Q} and \code{\$D}, and
 lower case, are accepted. A final \code{QUIT} alone on the last line is optional. In a string
-literal, \code{""} stands for \code{"}. A specification is a header
+literal, \code{""} stands for \code{"}. An expression is a literal, a variable, or a
+concatenation \code{e\_f}, which associates to the left, as in MUMPS. Parentheses group, and the
+printer adds them only around a concatenation on the right of another. A specification is a header
 \code{SPEC NAME(params) FOR Schema}, where a parameter may have a sort (\code{x:str+},
-\code{x:str} or \code{x:"s"}), followed by lines that each begin with a keyword: \code{CASE name}
+\code{x:str}, \code{x:"s"}, or \code{x:Name} for a sort \code{Name} that the schema defines),
+followed by lines that each begin with a keyword: \code{CASE name}
 starts a case, and \code{REQUIRES}, \code{ADDS}, \code{REMOVES}, \code{PRESERVES} and
 \code{ENSURES} add comma-separated items to it. Indentation is not significant in
 specifications.
@@ -1188,14 +1200,17 @@ specifications.
 \code{mumps\_spec N for F := \ldots} parses the text, and then
 \begin{enumerate}
 \item checks that the header names the function \code{F} and its parameters, in order;
-\item resolves the schema named after \code{FOR} as a Lean constant of type \code{Schema};
+\item resolves the schema named after \code{FOR} as a Lean constant of type \code{Schema}, and
+  each sort \code{X} named in the header as the constant \code{S.X : StrSort} that the
+  \code{schema} command defined for it (\cref{sec:sorts-syntax}); the specification refers to that
+  constant, so a proof sees \code{Clinic.Slot}, not its expansion;
 \item runs \code{Spec.check} on the specification;
 \item defines \code{N : FuncSpec}, a constant \code{N.c : Spec.Case} for each case \code{c} (so
   that proofs can refer to \code{addCardSpec.present}), and the theorem
   \code{N.wellFormed : (Spec.check S F N).isOk = true}, which the kernel checks by evaluation.
 \end{enumerate}
 Errors are reported at their position in the text: a syntax error at the character where it was
-detected, a mismatch with the function at the header, an unknown schema at its name, and a
+detected, a mismatch with the function at the header, an unknown schema or sort at its name, and a
 failure of \code{Spec.check} at the \code{CASE} line of the case it concerns. For example,
 \begin{lean}
 mumps_spec bad for addCard := r#"
@@ -1217,7 +1232,10 @@ literal.
 \paragraph{Round trips.}
 The parsers invert the printers. \code{Examples/MUMPSNotation.lean} checks, for \code{ADDCARD} and
 its specification and for a function and a specification that use every construct, that parsing
-the printed text gives back the same term. Sequences are parsed nested to the right, so a term
+the printed text gives back the same term. \code{Print.spec} takes an optional list of named
+sorts, and prints a parameter's sort as its name when it is one of them. Parsing such a header
+gives the names back, and \code{Examples/Appointments.lean} checks that resolving them gives the
+specification's sorts. Sequences are parsed nested to the right, so a term
 whose sequences nest to the left prints the same but parses back nested to the right.
 
 \paragraph{Limitations.}

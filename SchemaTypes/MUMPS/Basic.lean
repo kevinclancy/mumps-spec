@@ -9,7 +9,7 @@ specified and proven correct in `SchemaTypes.MUMPS.Spec`, and printed as MUMPS c
 
 ## The fragment
 
-* expressions: string literals and unsubscripted local variables;
+* expressions: string literals, unsubscripted local variables, and concatenation `e₁_e₂`;
 * global references `^g(e₁, …, eₙ)`;
 * conditions: `$DATA(^g(…))`, true when a value is stored at the node or below it, and
   negation `'c`;
@@ -47,6 +47,8 @@ inductive Expr where
   | lit (s : String)
   /-- An unsubscripted local variable. -/
   | var (x : String)
+  /-- The concatenation `e₁_e₂`. -/
+  | cat (e₁ e₂ : Expr)
   deriving DecidableEq, Repr
 
 /-- A global reference `^name(e₁, …, eₙ)`. -/
@@ -105,6 +107,7 @@ def Outcome.state : Outcome → State
 def Expr.eval (L : Locals) : Expr → Option String
   | .lit s => some s
   | .var x => L x
+  | .cat e₁ e₂ => do pure ((← e₁.eval L) ++ (← e₂.eval L))
 
 /-- The values of the subscripts of a global reference, or `none` if one is undefined or empty.
 -/

@@ -22,6 +22,7 @@ take it.
 Judgment & Meaning & Lean \\
 \midrule
 $c \leq d$ & string subsorting & \code{StrSort.Le} \\
+$\vdash c \isstrsort$ & string sort formation & \code{StrSort.Wf} \\
 $\Delta; \Omega \vdash e : q$ & atom sorting & \code{Atom.sortIn} (a function) \\
 $\Omega \proves \varphi$ & entailment & \code{Ctx.Entails} \\
 $\Delta; \Omega \vdash \varphi \isprop$ & formula formation & \code{WfFormula} \\
@@ -43,7 +44,8 @@ $S$ schema & $\vdash \Delta_S \wedge \exists \kappa.\ \Delta_S; \kinding{\emptyc
 \end{table}
 
 The rules are syntax-directed: for each judgment, at most one rule applies to a given subject.
-Subsumption appears only as explicit premises (in \rulename{F-App}, \rulename{K-Dict},
+The one exception is string subsorting with union and \code{without} sorts, whose rules overlap
+(\cref{sec:sorts-rules}). Subsumption appears only as explicit premises (in \rulename{F-App}, \rulename{K-Dict},
 \rulename{K-Record}, \rulename{K-TyApp} and \rulename{K-IndApp}). This is what
 makes the checker of \cref{sec:checker} a straightforward recursive function.
 
@@ -52,10 +54,14 @@ makes the checker of \cref{sec:checker} a straightforward recursive function.
 \Cref{fig:index-rules} gives the rules for formulas, sorts and contexts. Compared with the paper,
 the premises that range over sequences of guards or requirements are expressed with an auxiliary
 judgment $\Omega \vdash \overline{\varphi} \ishyps$. It checks each formula under the hypotheses
-before it, in the order written. The two rules marked $^{+}$ are for the sort $\strplus$ of
-nonempty strings (written \code{str+}), which the specification does not have. With them, string
-subsorting is the order $\lit{s} \leq \strplus \leq \str$ for $s \neq \texttt{""}$, and
-$\lit{\texttt{""}} \leq \str$ only.
+before it, in the order written. The rule marked $^{+}$ is for the sort $\strplus$ of
+nonempty strings (written \code{str+}), which the specification does not have: a sort is below
+$\strplus$ if $\nonempty(c)$, that is, if it admits only nonempty strings. On the sorts of the
+specification and $\strplus$, string subsorting is the order
+$\lit{s} \leq \strplus \leq \str$ for $s \neq \texttt{""}$, with $\lit{\texttt{""}} \leq \str$
+only. The tuple, union and \code{without} sorts of \cref{sec:sorts} add a formation judgment,
+$\vdash c \isstrsort$, and seven more subsorting rules. \Cref{fig:sort-rules} gives them, and
+\cref{fig:index-rules} omits them.
 
 \begin{figure}[tbp]
 \judgmentbox{c \leq d \qquad q \leq q'}{String subsorting and subsorting}
@@ -64,9 +70,7 @@ $\lit{\texttt{""}} \leq \str$ only.
 \and
 \inferrule*[right=\rulename{C-Lit}]{ }{\lit{s} \leq \lit{s}}
 \and
-\inferrule*[right=\rulename{C-StrPlus}$^{+}$]{ }{\strplus \leq \strplus}
-\and
-\inferrule*[right=\rulename{C-LitPlus}$^{+}$]{s \neq \texttt{""}}{\lit{s} \leq \strplus}
+\inferrule*[right=\rulename{C-StrPlus}$^{+}$]{\nonempty(c)}{c \leq \strplus}
 \and
 \inferrule*[right=\rulename{Q-Pred}]
   {d_i \leq c_i \quad (1 \leq i \leq n) \\
@@ -98,10 +102,11 @@ $\lit{\texttt{""}} \leq \str$ only.
 
 \judgmentbox{\Omega \vdash q}{Sort formation}
 \begin{mathpar}
-\inferrule*[right=\rulename{S-Str}]{ }{\Omega \vdash c}
+\inferrule*[right=\rulename{S-Str}]{\vdash c \isstrsort}{\Omega \vdash c}
 \and
 \inferrule*[right=\rulename{S-Pred}]
-  {\Omega, \overline{a : c} \vdash \alpha_1, \ldots, \alpha_m \ishyps \\
+  {\vdash c_i \isstrsort \quad (1 \leq i \leq n) \\
+   \Omega, \overline{a : c} \vdash \alpha_1, \ldots, \alpha_m \ishyps \\
    \mathit{fds} \text{ well formed for } n}
   {\Omega \vdash \pred{(a_1 : c_1, \ldots, a_n : c_n \mid \alpha_1, \ldots, \alpha_m) \text{ where } \mathit{fds}}}
 \end{mathpar}
@@ -265,7 +270,7 @@ kind. Here there is nothing to substitute because nothing was bound. Side condit
 \inferrule*[right=\rulename{K-Var}]{\Gamma(X) = \kappa}{\kinding{\Omega}{\Gamma}{\db{X}}{\kappa}}
 \and
 \inferrule*[right=\rulename{K-Dict}]
-  {\Omega, a : c \vdash \varphi_1, \ldots, \varphi_k \ishyps \\\\
+  {\vdash c \isstrsort \\ \Omega, a : c \vdash \varphi_1, \ldots, \varphi_k \ishyps \\\\
    \kinding{\Omega, a : c, \varphi_1, \ldots, \varphi_k}{\Gamma\shiftop}{\tau}{\kappa} \\ \kappa \leq \proper}
   {\kinding{\Omega}{\Gamma}{\gdict{a}{c}{\varphi_1, \ldots, \varphi_k}{\tau}}{\proper} \\\\
    \kinding{\Omega}{\Gamma}{\sdict{a}{c}{\varphi_1, \ldots, \varphi_k}{\tau}}{\proper}}
@@ -276,7 +281,7 @@ kind. Here there is nothing to substitute because nothing was bound. Side condit
   {\kinding{\Omega}{\Gamma}{\{\ell_1 : \tau_1, \ldots, \ell_n : \tau_n\}}{\kjoin_i \kappa_i}}
 \and
 \inferrule*[right=\rulename{K-Refine}]
-  {\Omega, a : c \vdash \varphi \isprop}
+  {\vdash c \isstrsort \\ \Omega, a : c \vdash \varphi \isprop}
   {\kinding{\Omega}{\Gamma}{\refine{a}{c}{\varphi}}{\populated}}
 \and
 \inferrule*[right=\rulename{K-IndAbs}]
@@ -402,7 +407,7 @@ implicit, so a constructor reads like the rule:
 \begin{lean}
   /-- `K-Dict`: each guard is checked under the guards before it, and the value type under all of
   them. -/
-  | dict : WfHyps Δ (.var x (.str c) :: Ω) gs →
+  | dict : c.Wf → WfHyps Δ (.var x (.str c) :: Ω) gs →
       HasKind Δ (Ctx.assume (.var x (.str c) :: Ω) gs) Γ.shift τ κ → κ ≤ .star →
       HasKind Δ Ω Γ (.dict x c m gs τ) .star
 \end{lean}

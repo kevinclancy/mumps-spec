@@ -358,4 +358,83 @@ it. -/
   | .ok _ => IO.println "ok"
   | .error e => IO.println e
 
+/-! ## Tuple, union and `without` sorts -/
+
+-- A field may contain the delimiter that follows it, so the tuple cannot be split.
+/-- error: in the dictionary over k: the string sort tuple '|' { a : str, b : str } is not well formed: the field a of sort str may contain its delimiter '|', so a tuple cannot be split into its fields -/
+#guard_msgs in
+#check_schema { [k : tuple '|' { a : str, b : str }] : str }
+
+-- The same, in a definition: the error is reported there, even if the sort is unused.
+/-- error: in the definition of Pair: the string sort tuple '|' { a : (str without ';'), b : str } is not well formed: the field a of sort (str without ';') may contain its delimiter '|', so a tuple cannot be split into its fields -/
+#guard_msgs in
+#check_schema sort Pair = tuple '|' { a : (str without ';'), b : str } str
+
+-- An alternative with no known prefix overlaps every other.
+/-- error: in the definition of U: the string sort (str | "x") is not well formed: the alternatives str and "x" of a union may admit the same string (the string "x" begins with the prefix ""), so a union is not discriminated by prefixes -/
+#guard_msgs in
+#check_schema sort U = (str | "x") { [k : U] : str }
+
+-- `P:…` and `P:…` overlap, whatever follows the prefix.
+/-- error: in the definition of U: the string sort (tuple ':' { k : "P", a : (str without ':') } | tuple ':' { k : "P", b : str+ }) is not well formed: the alternatives tuple ':' { k : "P", a : (str without ':') } and tuple ':' { k : "P", b : str+ } of a union may admit the same string (the prefixes "P:" and "P:" overlap), so a union is not discriminated by prefixes -/
+#guard_msgs in
+#check_schema
+  sort U = (tuple ':' { k : "P", a : (str without ':') } | tuple ':' { k : "P", b : str+ })
+  { [k : U] : str }
+
+-- The union is checked where it is used, as a formal of a predicate.
+/-- error: in the declaration of P: in the signature pred (k : ("a" | "a")): the string sort ("a" | "a") is not well formed: the alternatives "a" and "a" of a union may admit the same string (both are the string "a"), so a union is not discriminated by prefixes -/
+#guard_msgs in
+#check_schema
+  predicates
+    P(k : ("a" | "a"))
+  end
+  { d : { [k : str] P(k) : str } }
+
+/-- error: unknown string sort 'Code'; a sort is defined with 'sort Code = …' at the beginning of a schema -/
+#guard_msgs in
+#check_schema { [k : Code] : str }
+
+/-- error: duplicate sort 'A' -/
+#guard_msgs in
+#check_schema sort A = str sort A = str+ { [k : A] : str }
+
+/-- error: the tuple has the delimiter '|' between all of its fields, so the field 'a' cannot give its own -/
+#guard_msgs in
+#check_schema { [k : tuple '|' { a : "x" : ';', b : str }] : str }
+
+/-- error: the field 'a' needs a delimiter: write 'a : c : δ', or give one delimiter for the whole tuple after 'tuple' -/
+#guard_msgs in
+#check_schema { [k : tuple { a : "x", b : str }] : str }
+
+/-- error: the last field of a tuple is not followed by a delimiter -/
+#guard_msgs in
+#check_schema { [k : tuple { a : "x" : '|', b : str : ';' }] : str }
+
+/-- error: duplicate tuple field 'a' -/
+#guard_msgs in
+#check_schema { [k : tuple '|' { a : "x", a : str }] : str }
+
+-- A key of sort `str` is not a code: `str` is not a subsort of `(str+ without '^')`.
+/-- error: in field d: in the dictionary over k: argument k of Code(k) has sort str, which is not a subsort of (str+ without '^') -/
+#guard_msgs in
+#check_schema
+  sort C = (str+ without '^')
+  predicates
+    Code(c : C)
+  end
+  { d : { [k : str] Code(k) : str } }
+
+-- `Q-Pred` is contravariant in the formals: a predicate over codes cannot be passed where one over
+-- all strings is expected.
+/-- error: in field d: in (Keyed Code): Code has sort pred (c : (str+ without '^')), which is not a subsort of pred (x : str) -/
+#guard_msgs in
+#check_schema
+  sort C = (str+ without '^')
+  predicates
+    Code(c : C)
+  end
+  type Keyed = (P : pred (x : str)) => { [k : str] P(k) : str }
+  in { d : (Keyed Code) }
+
 end Examples.Reject

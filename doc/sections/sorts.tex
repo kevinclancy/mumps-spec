@@ -1,0 +1,401 @@
+\section{Tuple and union sorts}
+\label{sec:sorts}
+
+MUMPS programs often pack several strings into one subscript or value, separated by a delimiter,
+and read them back with \code{\$PIECE}: a visit to a clinic may be stored under the subscript
+\code{"C1\^{}2024-01-05"}. They also tell identifiers of different kinds apart by a prefix, as in
+\code{"P:1077"} for a patient and \code{"S:31"} for a member of staff. SchemaTypes2, an OCaml
+implementation of SchemaTypes without logically-indexed types, describes such strings with two
+kinds of string type:
+\begin{itemize}
+\item \emph{character-delimited tuples}, whose fields are separated by delimiter characters that
+  cannot occur in the fields they end; and
+\item \emph{prefix-discriminated unions}, whose alternatives begin with prefixes that tell them
+  apart.
+\end{itemize}
+This section adds both to this development as \emph{string sorts}. Each is a subsort of $\str$, so
+it can be used wherever a string sort can: as the sort of a dictionary key, of a refinement, or of
+a formal of a predicate. A third former, $\without{c}{\overline{\delta}}$, excludes characters from
+a sort. SchemaTypes2 has it too, and tuples need it: the field before a delimiter $\delta$ must not
+contain $\delta$, and $\str$ does.
+
+SchemaTypes2 compiles these types to validation code in M. As with the rest of this development
+(\cref{sec:intro}), nothing here generates code. The sorts have formation rules, subsorting rules
+and a semantics, with the metatheory that makes them what their names say: a string of a
+well-formed tuple splits into its fields in exactly one way, and no string belongs to two
+alternatives of a well-formed union.
+
+\subsection{Syntax}
+\label{sec:sorts-syntax}
+
+String sorts become a recursive grammar:
+\[
+\begin{array}{rcl@{\qquad}l}
+c, d & ::= & \str \;\mid\; \strplus \;\mid\; \lit{s} & \\
+ & \mid & \tone{c} \;\mid\; \tcons{c}{\delta}{t} & \text{tuples } t \\
+ & \mid & (c_1 \mid \cdots \mid c_n) & \text{unions} \\
+ & \mid & \without{c}{\delta_1, \ldots, \delta_k} & \text{excluded characters}
+\end{array}
+\]
+A tuple is a first field followed by the rest: $\tone{c}$ is a tuple with the single field $c$,
+and $\tcons{c}{\delta}{t}$ is the field $c$, then the delimiter $\delta$, then the tuple $t$. The
+Lean constructor stores the first field and a list of the later ones, each with the delimiter that
+precedes it:
+\begin{lean}
+inductive StrSort where
+  | str
+  | strPlus
+  | lit (s : String)
+  | tuple (x : String) (c : StrSort) (rest : List (Char × String × StrSort))
+  | union (alts : List StrSort)
+  | without (c : StrSort) (cs : List Char)
+\end{lean}
+so \code{tuple x c []} is $\tone{c}$ and \code{tuple x c ((δ, y, e) :: r)} is
+$\tcons{c}{\delta}{t}$ where $t$ is \code{tuple y e r}. The strings \code{x} and \code{y} are the
+names of the fields. Like name hints, they are documentation: no judgment looks at them. A tuple has
+at least one field and a union may have any number of alternatives.
+
+\code{StrSort} is now a \emph{nested} inductive type: it occurs inside \code{List} and \code{Prod}
+in its own constructors. Lean cannot derive \code{DecidableEq} for nested types, so
+\code{StrSort.decEq} decides equality by mutual structural recursion with helpers for the two kinds
+of list. The derived equality of \code{IdxSort} and \code{Kind} is built on it, and since it is
+structurally recursive, the kernel can evaluate it, so \code{decide} proves equations and
+disequations between concrete sorts. Every other function on sorts follows the same pattern: a function on
+\code{StrSort}, mutual helpers on the lists of fields and alternatives, and a \code{simp} lemma
+that restates each helper with \code{List.any} or \code{List.all}.
+
+\paragraph{Concrete syntax.}
+The concrete syntax follows SchemaTypes2:
+\begin{lean}
+schema Visits :=
+  sort Code = (str+ without '^', ':')
+  sort Part = (str+ without '-')
+  sort Day = tuple '-' { y : Part, m : Part, d : Part }
+  sort Visit = tuple '^' { clinic : Code, day : Day }
+  sort Patient = tuple ':' { kind : "P", id : Code }
+  sort Staff = tuple ':' { kind : "S", id : Code }
+  sort Party = | Patient | Staff | "anon"
+  predicates
+    Clinic(c : Code)
+    Saw(v : Visit, p : Party)
+  end
+  { clinics : { [c : Code] Clinic(c) : { name : str } },
+    visits : { [v : Visit, p : Party] Saw(v, p) : "*" } }
+\end{lean}
+\begin{itemize}
+\item \code{tuple '|' \{ a :\ c₁, b :\ c₂ \}} puts the same delimiter between every two fields.
+  Without a delimiter after \code{tuple}, each field but the last gives its own, as in
+  \code{tuple \{ a :\ c₁ :\ '|', b :\ c₂ \}}. The elaborator rejects a field that gives a delimiter
+  when the whole tuple has one, a field other than the last without a delimiter, the last field
+  with one, and two fields with the same name.
+\item A union is written in parentheses, \code{(c₁ | c₂)}, or with a leading bar,
+  \code{(| c₁ | c₂)}. Only the second form can have a single alternative. The parentheses are
+  needed because a bare \code{|} already ends the string section of a signature and the sort of a
+  refinement.
+\item \code{(c without 'd₁', …, 'dₖ')} excludes characters. Characters are Lean character literals,
+  so \code{'\textbackslash{}t'} and \code{'\textbackslash{}x01'} work.
+\item \code{sort X = c} at the beginning of a schema names a string sort. The definition may use
+  the sorts defined before it, and the rest of the schema may use it wherever it expects a string
+  sort. As in SchemaTypes2, \code{sort X = | c₁ | … | cₙ} defines a union, and one alternative
+  is the sort itself.
+\end{itemize}
+Sort definitions are abbreviations. The elaborator replaces each name by its definition, so the
+abstract syntax has no sort names, and no judgment depends on them. It checks that each definition
+is well formed where it is written, so that an error points at the definition even if the sort is
+never used. For each definition the \code{schema} command also defines a constant \code{Visits.Code
+:\ StrSort} and a theorem \code{Visits.Code.wf :\ Visits.Code.Wf}, proven by kernel evaluation.
+Theorems about a schema can refer to its sorts by these names (\cref{sec:sorts-example}).
+
+\code{tuple} and \code{sort} are the first atoms of their productions, so they are not reserved
+words of Lean (\cref{sec:keywords}). \code{without} follows a sort, so it has a category of its own,
+\code{st\_without}, whose only production begins with it. The \code{predicates} block also moved to
+a category of its own, \code{st\_predblock}, so that \code{predicates} still begins a production
+when sort definitions precede it. A test declares \code{def without := 7} and similar definitions
+for each such word.
+
+\subsection{Approximating the strings of a sort}
+\label{sec:sorts-approx}
+
+The module \code{Surface/Sorts.lean} defines three syntactic approximations, which the rules for
+the new sorts consult.
+\begin{itemize}
+\item $\chars(c)$ is a set of characters that contains every character occurring in a string of
+  sort $c$. It is everything for $\str$ and $\strplus$, the characters of $s$ for $\lit{s}$, the
+  characters of the fields together with the delimiters for a tuple, the union for a union, and
+  the characters of $\chars(c)$ that are not in $D$ for $\without{c}{D}$. As a Boolean function,
+  \code{c.chars ch} says whether \code{ch} may occur.
+\item $\nonempty(c)$ holds if every string of sort $c$ is nonempty: for $\strplus$, a nonempty
+  literal, a tuple with two or more fields (it contains a delimiter), a one-field tuple whose field
+  is nonempty, a union of nonempty sorts, and $\without{c}{D}$ when $\nonempty(c)$. Excluding
+  characters cannot exclude the empty string, which has none.
+\item $\disc(c)$, the \emph{discriminator} of $c$, is either $\kw{exact}\ s$, when $s$ is the only
+  string $c$ can admit, or $\kw{startsWith}\ p$, when every string of $c$ begins with $p$. A
+  literal is exact. $\str$ and $\strplus$ begin with the empty prefix. A tuple whose first field
+  is exact continues with the delimiter and the discriminator of the rest of the tuple, so
+  $\disc(\tcons{\lit{\texttt{P}}}{\texttt{:}}{\tone{c}}) = \kw{startsWith}\ \texttt{"P:"}$
+  whenever $c$ begins with the empty prefix. A union begins with the longest common prefix of the
+  discriminators of its alternatives, and $\disc(\without{c}{D}) = \disc(c)$.
+\end{itemize}
+Two discriminators are \emph{disjoint} (\code{Disc.disjoint}) if no string can satisfy both: two
+different exact strings, an exact string that does not begin with a prefix, or two prefixes neither
+of which is a prefix of the other. This is the test of SchemaTypes2, made a little sharper: its
+discriminator of a tuple is the discriminator of the first field, so that \code{"A"} and
+\code{tuple ':' \{ t :\ "A", x :\ str \}} overlap there and are disjoint here.
+
+\subsection{Formation and subsorting}
+\label{sec:sorts-rules}
+
+\begin{figure}[tbp]
+\judgmentbox{\vdash c \isstrsort}{String sort formation}
+\begin{mathpar}
+\inferrule*[right=\rulename{SS-Base}]{c \in \{\str, \strplus, \lit{s}\}}{\vdash c \isstrsort}
+\and
+\inferrule*[right=\rulename{SS-Field}]{\vdash c \isstrsort}{\vdash \tone{c} \isstrsort}
+\and
+\inferrule*[right=\rulename{SS-Tuple}]
+  {\vdash c \isstrsort \\ \delta \notin \chars(c) \\ \vdash t \isstrsort}
+  {\vdash \tcons{c}{\delta}{t} \isstrsort}
+\and
+\inferrule*[right=\rulename{SS-Union}]
+  {\vdash c_i \isstrsort \quad (1 \leq i \leq n) \\\\
+   \disc(c_i), \disc(c_j) \text{ disjoint} \quad (1 \leq i < j \leq n)}
+  {\vdash (c_1 \mid \cdots \mid c_n) \isstrsort}
+\and
+\inferrule*[right=\rulename{SS-Without}]{\vdash c \isstrsort}{\vdash \without{c}{D} \isstrsort}
+\end{mathpar}
+
+\judgmentbox{c \leq d}{String subsorting}
+\begin{mathpar}
+\inferrule*[right=\rulename{C-Str}]{ }{c \leq \str}
+\and
+\inferrule*[right=\rulename{C-StrPlus}]{\nonempty(c)}{c \leq \strplus}
+\and
+\inferrule*[right=\rulename{C-Lit}]{ }{\lit{s} \leq \lit{s}}
+\and
+\inferrule*[right=\rulename{C-Field}]{c \leq d}{\tone{c} \leq \tone{d}}
+\and
+\inferrule*[right=\rulename{C-Tuple}]{c \leq d \\ t \leq t'}{\tcons{c}{\delta}{t} \leq \tcons{d}{\delta}{t'}}
+\\
+\inferrule*[right=\rulename{C-UnionL}]{a_i \leq d \quad (1 \leq i \leq n)}{(a_1 \mid \cdots \mid a_n) \leq d}
+\and
+\inferrule*[right=\rulename{C-UnionR}]{c \leq a_i}{c \leq (a_1 \mid \cdots \mid a_n)}
+\and
+\inferrule*[right=\rulename{C-WithoutL}]{c \leq d}{\without{c}{D} \leq d}
+\and
+\inferrule*[right=\rulename{C-WithoutR}]{c \leq d \\ \chars(c) \cap D = \emptyset}{c \leq \without{d}{D}}
+\end{mathpar}
+\caption{String sort formation (\code{StrSort.Wf}) and string subsorting (\code{StrSort.Le}).
+\rulename{SS-Base} stands for the three constructors \code{str}, \code{strPlus} and \code{lit}.
+\rulename{C-Str} and \rulename{C-Lit} are the rules of the specification.}
+\label{fig:sort-rules}
+\end{figure}
+
+\Cref{fig:sort-rules} gives the rules. Formation is a new judgment, $\vdash c \isstrsort$
+(\code{StrSort.Wf}). A tuple is well formed if no field may contain the delimiter that follows it.
+A union is well formed if the discriminators of its alternatives are pairwise disjoint
+(\code{List.Pairwise} in Lean). The judgments of \cref{sec:judgments} check it wherever a string sort
+enters the context: \rulename{S-Str} for the sort of an index variable, \rulename{S-Pred} for each
+formal of a signature, and \rulename{K-Dict} and \rulename{K-Refine} for the sort of a key and of a
+refined string. Each gains a premise $\vdash c \isstrsort$.
+
+Subsorting gains seven rules. \rulename{C-StrPlus} replaces the two rules of
+\cref{sec:judgments} for $\strplus$: a sort is below $\strplus$ when it admits only nonempty
+strings, which covers $\strplus$ itself and the nonempty literals as before. Tuples are compared
+field by field, and only with tuples that have the same delimiters in the same places. Names of
+fields do not matter. A union is below $d$ if all its alternatives are, and $c$ is below a union if
+it is below one alternative. Excluding characters makes a sort smaller, and $c$ is below
+$\without{d}{D}$ if it is below $d$ and none of its strings can contain a character of $D$.
+
+These rules are not syntax-directed. \rulename{C-UnionL} and \rulename{C-UnionR} both apply to two
+unions, and so do the two rules for \code{without}, and neither of the pair can be preferred.
+$(\texttt{"a"} \mid \texttt{"b"}) \leq (\texttt{"b"} \mid \texttt{"a"})$ needs \rulename{C-UnionL}
+first, and $\without{\strplus}{\texttt{'\^{}'}} \leq \without{\str}{\texttt{'\^{}'}}$ needs
+\rulename{C-WithoutR} first. Reflexivity and transitivity
+(\code{StrSort.Le.refl}, \code{StrSort.Le.trans}) therefore need real proofs.
+\begin{itemize}
+\item Reflexivity is by structural recursion on the sort. A union is below itself by
+  \rulename{C-UnionL} and then \rulename{C-UnionR} for each alternative.
+  $\without{c}{D} \leq \without{c}{D}$ is \rulename{C-WithoutR} over \rulename{C-WithoutL}.
+\item Transitivity is by induction on the second derivation, $d \leq e$. If it ends with a rule
+  for the shape of $e$ (\rulename{C-Str}, \rulename{C-StrPlus}, \rulename{C-UnionR},
+  \rulename{C-WithoutR}), the induction hypothesis and two lemmas finish the case: a subsort of a
+  nonempty sort is nonempty (\code{Le.nonempty}), and the characters of a subsort are characters of
+  the sort (\code{Le.chars}). If it ends with a rule for the shape of $d$ (\rulename{C-Field},
+  \rulename{C-Tuple}, \rulename{C-UnionL}, \rulename{C-WithoutL}), an inner induction inverts the
+  first derivation, $c \leq d$. It ends either with the matching rule for that shape of $d$ on the
+  right, to which the outer induction hypothesis applies, or with \rulename{C-UnionL} or
+  \rulename{C-WithoutL} on $c$, which the inner induction pushes through. This is the usual
+  argument that cut is admissible in a sequent calculus, with the four inversions as
+  private lemmas (\code{trans\_field}, \code{trans\_tuple}, \code{trans\_union},
+  \code{trans\_without}).
+\end{itemize}
+Subsorting is sound for the semantics (\cref{sec:sorts-semantics}), but it is not complete. No
+rule compares a literal with a tuple, so $\lit{\texttt{"x|y"}}$ is not below
+$\tcons{\lit{\texttt{"x"}}}{\texttt{|}}{\tone{\lit{\texttt{"y"}}}}$, although both admit exactly
+the string \code{"x|y"}.
+Formation is also conservative: $(\strplus \mid \texttt{""})$ is rejected, because the empty
+prefix of $\strplus$ overlaps every string, although no string is in both alternatives.
+
+\subsection{Checking}
+\label{sec:sorts-checking}
+
+The checker must stay structurally recursive, because the \code{schema} command proves that a schema
+is well kinded by evaluating the checker in the kernel (\cref{sec:checker}). String subsorting
+recurses into the left sort (\rulename{C-UnionL}, \rulename{C-WithoutL}), into the right sort
+(\rulename{C-UnionR}, \rulename{C-WithoutR}), or into both. No single argument decreases. The
+decider therefore recurses on a bound, and tries every rule whose conclusion fits:
+\begin{lean}
+def StrSort.leN : Nat → StrSort → StrSort → Bool
+  | 0, _, _ => false
+  | n + 1, c, d =>
+    (match d with
+     | .str => true
+     | .strPlus => c.nonempty
+     | .union alts => alts.any (StrSort.leN n c)
+     | .without d' cs => StrSort.leN n c d' && cs.all (fun ch => !c.chars ch)
+     | _ => false) ||
+    (match c with
+     | .union alts => alts.all (fun a => StrSort.leN n a d)
+     | .without c' _ => StrSort.leN n c' d
+     | _ => false) ||
+    (match c, d with
+     | .lit s, .lit t => decide (s = t)
+     | .tuple _ c₀ [], .tuple _ d₀ [] => StrSort.leN n c₀ d₀
+     | .tuple _ c₀ ((δ, y, c₁) :: r), .tuple _ d₀ ((δ', y', d₁) :: r') =>
+       decide (δ = δ') && StrSort.leN n c₀ d₀ && StrSort.leN n (.tuple y c₁ r) (.tuple y' d₁ r')
+     | _, _ => false)
+
+def StrSort.le (c d : StrSort) : Bool := StrSort.leN (c.size + d.size) c d
+\end{lean}
+\code{leN\_sound} shows that $\code{leN}\ n\ c\ d = \true$ implies $c \leq d$ for every $n$, by
+induction on $n$. \code{leN\_complete} shows that a derivation of $c \leq d$ makes
+$\code{leN}\ n\ c\ d$ true once $n$ is at least the combined size of $c$ and $d$, by induction on
+the derivation: every premise of a rule is about sorts of smaller combined size.
+Together they give \code{StrSort.le\_iff} as before. The search is exponential in the worst case,
+because of the disjunctions, but the sorts in a schema are small.
+
+Formation is decided by \code{StrSort.wf}, a structurally recursive function proven equivalent to
+\code{StrSort.Wf} (\code{StrSort.wf\_iff}). When it fails, an unverified function,
+\code{StrSort.wfProblem}, finds the first offending field or pair of alternatives for the message:
+\begin{leanout}
+in the dictionary over k: the string sort tuple '|' { a : str, b : str } is not well formed: the
+field a of sort str may contain its delimiter '|', so a tuple cannot be split into its fields
+\end{leanout}
+\begin{leanout}
+in the definition of U: the string sort (str | "x") is not well formed: the alternatives str and "x"
+of a union may admit the same string (the string "x" begins with the prefix ""), so a union is not
+discriminated by prefixes
+\end{leanout}
+\code{checkStrSort} wraps the two. \code{checkSort}, \code{kindOf} on dictionaries and refinements,
+and the check of a signature call it, and their correctness proofs gain one rewrite each.
+
+\subsection{Semantics}
+\label{sec:sorts-semantics}
+
+The strings of a sort are now an inductive relation, \code{StrSort.Matches}, on lists of
+characters. \code{StrSort.Admits c s} is \code{c.Matches s.toList}, so the rest of the semantics
+(\cref{sec:mumps}) is unchanged.
+\begin{lean}
+inductive StrSort.Matches : StrSort → List Char → Prop
+  | str : StrSort.Matches .str l
+  | strPlus : l ≠ [] → StrSort.Matches .strPlus l
+  | lit : l = s.toList → StrSort.Matches (.lit s) l
+  | field : StrSort.Matches c l → StrSort.Matches (.tuple x c []) l
+  | tuple : StrSort.Matches c l₁ → StrSort.Matches (.tuple y e r) l₂ → l = l₁ ++ δ :: l₂ →
+      StrSort.Matches (.tuple x c ((δ, y, e) :: r)) l
+  | union : a ∈ alts → StrSort.Matches a l → StrSort.Matches (.union alts) l
+  | without : StrSort.Matches c l → (∀ ch ∈ cs, ch ∉ l) → StrSort.Matches (.without c cs) l
+\end{lean}
+Lists of characters make the proofs about splitting easy. The old meaning of the three old
+sorts on strings is still available through three \code{simp} lemmas: \code{admits\_str},
+\code{admits\_strPlus} and \code{admits\_lit}.
+
+The module \code{Semantics/Sorts.lean} proves:
+\begin{itemize}
+\item \emph{The approximations are sound}: a character of a string of $c$ is in $\chars(c)$
+  (\code{Matches.chars}), a string of a nonempty sort is nonempty (\code{Matches.nonempty}), and
+  a string of $c$ satisfies $\disc(c)$ (\code{Matches.disc}). Disjoint discriminators have no
+  string in common (\code{Disc.disjoint\_sound}).
+\item \emph{Subsorting is sound}: $c \leq d$ and $s \in \sem{c}$ imply $s \in \sem{d}$
+  (\code{StrSort.Le.admits}), by induction on the derivation. The proof of the normal forms
+  (\cref{sec:normal-forms}) used to check this case by case for the three old sorts. It now uses
+  this theorem.
+\item \emph{Tuples are character-delimited.} In a string of a well-formed tuple
+  $\tcons{c}{\delta}{t}$, the first field is everything before the first $\delta$, and the rest of
+  the tuple is everything after it:
+\begin{lean}
+theorem StrSort.Wf.tuple_piece (hw : (StrSort.tuple x c ((δ, y, e) :: r)).Wf)
+    (hm : (StrSort.tuple x c ((δ, y, e) :: r)).Matches l) :
+    c.Matches (l.takeWhile (· != δ)) ∧
+      (StrSort.tuple y e r).Matches (l.dropWhile (· != δ)).tail
+\end{lean}
+  \code{l.takeWhile (· != δ)} is what MUMPS computes with \code{\$PIECE(s,δ,1)}. As a
+  consequence, a string splits into a first field and the rest in only one way
+  (\code{Wf.tuple\_split\_unique}). Applied field after field, this says that the string determines
+  all of its fields.
+\item \emph{Unions are prefix-discriminated}: no string belongs to two alternatives of a
+  well-formed union.
+\begin{lean}
+theorem StrSort.Wf.union_disjoint (hw : (StrSort.union alts).Wf) :
+    alts.Pairwise (fun a b => ∀ l, a.Matches l → b.Matches l → False)
+\end{lean}
+\end{itemize}
+\code{IdxSort.Sem} and \code{Ty.Mem} read a string sort through \code{Admits} only, so every
+theorem of \cref{sec:mumps} holds for the new sorts unchanged. This includes normal forms,
+observability and preservation. Normalization checks the sort of an argument with
+\code{StrSort.le} and was proven sound with the old case analysis, which is now
+\code{StrSort.Le.admits}. The observability check compares the sort of a formal with the sort of a
+key the same way.
+
+\subsection{Example: packed keys}
+\label{sec:sorts-example}
+
+\code{Examples/PackedKeys.lean} defines the schema \code{Visits} above. The \code{schema} command
+checks it, including the observability of \code{Clinic} and \code{Saw}, whose locations are keyed by
+the packed sorts. The kernel decides subsorting between the defined sorts:
+\begin{lean}
+example : Visits.Visit ≤ .strPlus := by decide
+example : Visits.Patient ≤ Visits.Party := by decide
+example : StrSort.lit "anon" ≤ Visits.Party := by decide
+example : ¬ Visits.Code ≤ Visits.Visit := by decide
+example : ¬ (StrSort.without .str ['^']) ≤ Visits.Code := by decide
+\end{lean}
+Theorems about the sorts use the constants that the \code{schema} command defines, and their
+well-formedness theorems:
+\begin{lean}
+theorem visit_pieces (h : Visits.Visit.Matches v) :
+    Visits.Code.Matches (v.takeWhile (· != '^')) ∧
+      Visits.Day.Matches (v.dropWhile (· != '^')).tail :=
+  have h := Visits.Visit.wf.tuple_piece h
+  ⟨h.1, StrSort.matches_tuple_nil.mp h.2⟩
+
+theorem patient_not_staff (h₁ : Visits.Patient.Matches l) (h₂ : Visits.Staff.Matches l) :
+    False := by
+  have := Visits.Party.wf.union_disjoint
+  simp only [List.pairwise_cons, List.mem_cons, List.not_mem_nil, or_false,
+    forall_eq_or_imp, forall_eq] at this
+  exact this.1.1 l h₁ h₂
+\end{lean}
+The first says that the clinic of a visit is \code{\$PIECE(v,"\^{}",1)}, a clinic code, and that the
+rest is a day. The second says that a patient is never a member of staff, because their
+discriminators \code{"P:"} and \code{"S:"} are disjoint.
+
+\subsection{What is missing}
+\label{sec:sorts-missing}
+
+\begin{itemize}
+\item \emph{Taking packed strings apart in MUMPS.} The MUMPS fragment has concatenation
+  (\code{\_}), so a function can build a packed key (\cref{sec:appointments}), but it has no
+  \code{\$PIECE}, so a function cannot take one apart. With it, \code{tuple\_piece} is the lemma
+  that relates \code{\$PIECE} to the sort of a field.
+\item \emph{Fields in formulas.} A predicate cannot be applied to a field of a key: in
+  \code{Visits}, nothing says that the clinic of a visit satisfies \code{Clinic}. Expressing this
+  needs atoms that project a field out of a tuple, with sorting and entailment rules for them.
+\item \emph{Sorts in specifications.} The header of a MUMPS specification
+  (\cref{sec:mumps-notation}) accepts \code{str}, \code{str+}, literals, and the names of the
+  schema's sorts, but not sort expressions such as \code{(str+ without '\^{}')}. A sort that the
+  schema does not name must be given in Lean.
+\item \emph{Printing names.} The printer shows sorts structurally, because the abstract syntax has
+  no sort names. A printed schema is therefore longer than the one written, but it elaborates to
+  the same term (\cref{sec:printing}).
+\end{itemize}

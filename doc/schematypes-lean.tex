@@ -67,6 +67,13 @@
 \newcommand{\str}{\kw{str}}
 \newcommand{\strplus}{\kw{str}^{+}}
 \newcommand{\lit}[1]{\kw{lit}\,#1}
+\newcommand{\tone}[1]{\langle #1 \rangle}
+\newcommand{\tcons}[3]{#1 \mathbin{\cdot_{#2}} #3}
+\newcommand{\without}[2]{(#1\ \kw{without}\ #2)}
+\newcommand{\isstrsort}{\ \kw{strsort}}
+\newcommand{\chars}{\mathrm{chars}}
+\newcommand{\nonempty}{\mathrm{nonempty}}
+\newcommand{\disc}{\mathrm{disc}}
 \newcommand{\prop}{\kw{prop}}
 \newcommand{\prf}[1]{\kw{prf}\;#1}
 \newcommand{\pred}[1]{\kw{pred}\;#1}
@@ -128,13 +135,19 @@ source files. A \code{schema} command elaborates such a schema to abstract synta
 it is well kinded, and that every predicate is observable: it can be read off a conforming
 database at a location that the tuple determines. The Lean kernel checks both proofs by evaluating
 verified checkers. A pretty printer recovers the concrete syntax, including the derived forms, from the
-nameless representation. The development has about 7{,}500 lines of Lean, with no dependencies
+nameless representation. The development has about 9{,}600 lines of Lean, with no dependencies
 and no unproven assertions. Its purpose is to support proofs that MUMPS programs preserve schemas.
 The last part of the report describes a first prototype: a semantics of schemas over database
 instances, verified normal forms of schemas, a small fragment of MUMPS, functions and specifications written in MUMPS-like notation
 and parsed in Lean, a proof that a function that adds a card meets its specification relative to the
 example schema, and functional dependencies on predicates, with which a secondary index provably
 agrees with the records it indexes and a function that moves a record provably maintains it.
+Finally, it adds the character-delimited tuple sorts and prefix-discriminated union sorts of
+SchemaTypes2 as subsorts of \code{str}, with proofs that tuples split uniquely at their delimiters
+and that the alternatives of a union are disjoint. A last example combines every feature: a
+schema of clinic appointments with packed keys, a union of parties, and a secondary index kept
+consistent by a functional dependency, and two MUMPS functions, one of which builds its key by
+concatenation, proven to meet their specifications.
 \end{abstract}
 
 \setcounter{tocdepth}{1}
@@ -152,6 +165,8 @@ agrees with the records it indexes and a function that moves a record provably m
 \input{sections/testing}
 \input{sections/comparison}
 \input{sections/mumps}
+\input{sections/sorts}
+\input{sections/appointments}
 \input{sections/conclusion}
 
 \begin{thebibliography}{99}

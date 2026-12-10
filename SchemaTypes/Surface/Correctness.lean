@@ -54,21 +54,162 @@ end ExceptLemmas
 
 /-! ## Index level -/
 
-theorem StrSort.le_iff : ∀ {c d : StrSort}, c.le d = true ↔ c ≤ d
-  | _, .str => by simp only [StrSort.le, true_iff]; exact .str
-  | .strPlus, .strPlus => by simp only [StrSort.le, true_iff]; exact .strPlus
-  | .lit s, .strPlus => by
-    simp only [StrSort.le, bne_iff_ne, ne_eq]
-    constructor
-    · intro h; exact .litPlus h
-    · intro h; cases h; assumption
-  | .str, .strPlus | .str, .lit _ | .strPlus, .lit _ => by
-    simp only [StrSort.le, Bool.false_eq_true, false_iff]; nofun
-  | .lit s, .lit t => by
-    simp only [StrSort.le, decide_eq_true_eq]
-    constructor
-    · rintro rfl; exact .lit
-    · intro h; cases h; rfl
+/-! ### String subsorting
+
+`StrSort.leN n` tries every rule, so it is sound for every bound `n`; it is complete once `n`
+bounds the combined size of the two sorts, because every premise of a rule is about smaller sorts.
+-/
+
+theorem StrSort.leN_sound : ∀ (n : Nat) (c d : StrSort), StrSort.leN n c d = true → c ≤ d
+  | 0, _, _, h => by simp [StrSort.leN] at h
+  | n + 1, c, d, h => by
+    simp only [StrSort.leN, Bool.or_eq_true] at h
+    rcases h with (h | h) | h
+    · split at h
+      · exact .str
+      · exact .strPlus h
+      · obtain ⟨a, ha, h⟩ := List.any_eq_true.mp h
+        exact .unionR ha (leN_sound n c a h)
+      · simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
+        exact .withoutR (leN_sound n c _ h.1) h.2
+      · simp at h
+    · split at h
+      · exact .unionL fun a ha => leN_sound n a d (List.all_eq_true.mp h a ha)
+      · exact .withoutL (leN_sound n _ d h)
+      · simp at h
+    · split at h
+      · simp only [decide_eq_true_eq] at h; subst h; exact .lit
+      · exact .field (leN_sound n _ _ h)
+      · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨⟨rfl, h₀⟩, h₁⟩ := h
+        exact .tuple (leN_sound n _ _ h₀) (leN_sound n _ _ h₁)
+      · simp at h
+
+theorem StrSort.leN_complete {c d : StrSort} (h : c ≤ d) :
+    ∀ n, c.size + d.size ≤ n → StrSort.leN n c d = true := by
+  induction h with
+  | str =>
+    intro n hn; cases n with
+    | zero => have := StrSort.size_pos .str; omega
+    | succ n => simp [StrSort.leN]
+  | strPlus h =>
+    intro n hn; cases n with
+    | zero => have := StrSort.size_pos .strPlus; omega
+    | succ n => simp [StrSort.leN, h]
+  | @lit s =>
+    intro n hn; cases n with
+    | zero => have := StrSort.size_pos (.lit s); omega
+    | succ n => simp [StrSort.leN]
+  | field _ ih =>
+    intro n hn; cases n with
+    | zero => simp [StrSort.size] at hn
+    | succ n =>
+      simp only [StrSort.size, StrSort.sizeRest] at hn
+      simp only [StrSort.leN, Bool.or_eq_true, Bool.false_eq_true, false_or]
+      exact ih n (by omega)
+  | tuple _ _ ih₀ ih₁ =>
+    intro n hn; cases n with
+    | zero => simp [StrSort.size] at hn
+    | succ n =>
+      simp only [StrSort.size_tuple_cons] at hn
+      simp only [StrSort.leN, Bool.or_eq_true, Bool.false_eq_true, false_or, Bool.and_eq_true,
+        decide_true, true_and]
+      exact ⟨ih₀ n (by omega), ih₁ n (by omega)⟩
+  | @unionL alts d _ ih =>
+    intro n hn; cases n with
+    | zero => simp [StrSort.size] at hn
+    | succ n =>
+      simp only [StrSort.size] at hn
+      simp only [StrSort.leN, Bool.or_eq_true]
+      refine Or.inl (Or.inr (List.all_eq_true.mpr fun a ha => ih a ha n ?_))
+      have := StrSort.size_le_sizeAll ha; omega
+  | unionR ha _ ih =>
+    intro n hn; cases n with
+    | zero => simp [StrSort.size] at hn
+    | succ n =>
+      simp only [StrSort.size] at hn
+      simp only [StrSort.leN, Bool.or_eq_true]
+      refine Or.inl (Or.inl (List.any_eq_true.mpr ⟨_, ha, ih n ?_⟩))
+      have := StrSort.size_le_sizeAll ha; omega
+  | withoutL _ ih =>
+    intro n hn; cases n with
+    | zero => simp [StrSort.size] at hn
+    | succ n =>
+      simp only [StrSort.size] at hn
+      simp only [StrSort.leN, Bool.or_eq_true]
+      exact Or.inl (Or.inr (ih n (by omega)))
+  | withoutR _ hcs ih =>
+    intro n hn; cases n with
+    | zero => simp [StrSort.size] at hn
+    | succ n =>
+      simp only [StrSort.size] at hn
+      simp only [StrSort.leN, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true,
+        Bool.not_eq_true']
+      exact Or.inl (Or.inl ⟨ih n (by omega), hcs⟩)
+
+theorem StrSort.le_iff {c d : StrSort} : c.le d = true ↔ c ≤ d :=
+  ⟨StrSort.leN_sound _ c d, fun h => StrSort.leN_complete h _ (Nat.le_refl _)⟩
+
+/-! ### String sort formation -/
+
+@[simp] theorem StrSort.wfAll_eq (alts : List StrSort) :
+    StrSort.wfAll alts = alts.all StrSort.wf := by
+  induction alts with
+  | nil => rfl
+  | cons a r ih => simp [StrSort.wfAll, ih]
+
+mutual
+theorem StrSort.wf_sound : ∀ c : StrSort, c.wf = true → c.Wf
+  | .str, _ => .str
+  | .strPlus, _ => .strPlus
+  | .lit _, _ => .lit
+  | .tuple _ c rest, h => by
+    simp only [StrSort.wf, Bool.and_eq_true] at h
+    exact StrSort.wfRest_sound c rest (StrSort.wf_sound c h.1) h.2
+  | .union alts, h => by
+    simp only [StrSort.wf, Bool.and_eq_true] at h
+    exact .union (StrSort.wfAll_sound alts h.1) (StrSort.allDisjoint_iff.mp h.2)
+  | .without c _, h => .without (StrSort.wf_sound c (by simpa only [StrSort.wf] using h))
+theorem StrSort.wfRest_sound : ∀ (c : StrSort) (rest : List (Char × String × StrSort)) {x : String},
+    c.Wf → StrSort.wfRest c rest = true → (StrSort.tuple x c rest).Wf
+  | _, [], _, hc, _ => .field hc
+  | _, (_, _, e) :: r, _, hc, h => by
+    simp only [StrSort.wfRest, Bool.and_eq_true, Bool.not_eq_true'] at h
+    exact .tuple hc h.1.1 (StrSort.wfRest_sound e r (StrSort.wf_sound e h.1.2) h.2)
+theorem StrSort.wfAll_sound : ∀ alts : List StrSort, StrSort.wfAll alts = true → ∀ a ∈ alts, a.Wf
+  | [], _ => nofun
+  | b :: r, h => by
+    simp only [StrSort.wfAll, Bool.and_eq_true] at h
+    intro a ha
+    cases ha with
+    | head => exact StrSort.wf_sound b h.1
+    | tail _ ha => exact StrSort.wfAll_sound r h.2 a ha
+end
+
+theorem StrSort.wf_complete {c : StrSort} (h : c.Wf) : c.wf = true := by
+  induction h with
+  | str | strPlus | lit => rfl
+  | field _ ih => simp [StrSort.wf, StrSort.wfRest, ih]
+  | tuple _ hδ _ ih₁ ih₂ =>
+    simp only [StrSort.wf, Bool.and_eq_true] at ih₂
+    simp [StrSort.wf, StrSort.wfRest, ih₁, hδ, ih₂.1, ih₂.2]
+  | union _ hd ih =>
+    simp only [StrSort.wf, StrSort.wfAll_eq, Bool.and_eq_true, List.all_eq_true]
+    exact ⟨ih, StrSort.allDisjoint_iff.mpr hd⟩
+  | without _ ih => simpa [StrSort.wf] using ih
+
+theorem StrSort.wf_iff {c : StrSort} : c.wf = true ↔ c.Wf :=
+  ⟨StrSort.wf_sound c, StrSort.wf_complete⟩
+
+instance : DecidablePred StrSort.Wf := fun _ => decidable_of_iff _ StrSort.wf_iff
+
+theorem checkStrSort_ok_iff {c : StrSort} : checkStrSort c = .ok () ↔ c.Wf := by
+  simp [checkStrSort, StrSort.wf_iff]
+
+theorem checkStrSorts_ok_iff : ∀ {cs : List StrSort}, checkStrSorts cs = .ok () ↔ ∀ c ∈ cs, c.Wf
+  | [] => by simp [checkStrSorts]
+  | c :: cs => by
+    simp [checkStrSorts, checkStrSort_ok_iff, checkStrSorts_ok_iff (cs := cs)]
 
 instance : DecidableRel (α := StrSort) (· ≤ ·) := fun _ _ => decidable_of_iff _ StrSort.le_iff
 
@@ -217,13 +358,15 @@ theorem checkHyps_ok_iff {Δ : PCtx} :
 
 theorem checkSort_ok_iff {Δ : PCtx} {Ω : Ctx} :
     ∀ {q : IdxSort}, checkSort Δ Ω q = .ok () ↔ WfSort Δ Ω q
-  | .str _ => by simp only [checkSort, Except.pure_eq_ok, true_iff]; exact .str
+  | .str _ => by
+    simp only [checkSort, checkStrSort_ok_iff]
+    exact ⟨.str, fun h => by cases h; assumption⟩
   | .pred S => by
     simp only [checkSort, within_eq_ok, Except.bind_eq_ok, exists_unit, checkHyps_ok_iff,
-      ensure_eq_ok]
+      ensure_eq_ok, checkStrSorts_ok_iff]
     constructor
-    · rintro ⟨h₁, h₂⟩; exact .pred h₁ h₂
-    · intro h; cases h with | pred h₁ h₂ => exact ⟨h₁, h₂⟩
+    · rintro ⟨h₀, h₁, h₂⟩; exact .pred h₀ h₁ h₂
+    · intro h; cases h with | pred h₀ h₁ h₂ => exact ⟨h₀, h₁, h₂⟩
 
 theorem checkCtx_ok_iff {Δ : PCtx} : ∀ {Ω : Ctx}, checkCtx Δ Ω = .ok () ↔ WfCtx Δ Ω
   | [] => by simp only [checkCtx, Except.pure_eq_ok, true_iff]; exact .nil
@@ -338,10 +481,10 @@ theorem kindOf_ok_iff {Δ : PCtx} : ∀ (τ : Ty) (Ω : Ctx) (Γ : KCtx) (κ : K
       · intro h'; cases h' with | var h' => rw [h] at h'; cases h'; rfl
   | .dict x c m gs τ, Ω, Γ, κ => by
     simp only [kindOf, Except.bind_eq_ok, within_eq_ok, exists_unit, ensure_eq_ok,
-      Except.pure_eq_ok, checkHyps_ok_iff, Kind.le_iff, kindOf_ok_iff τ]
+      Except.pure_eq_ok, checkHyps_ok_iff, Kind.le_iff, kindOf_ok_iff τ, checkStrSort_ok_iff]
     constructor
-    · rintro ⟨h₁, κ', h₂, h₃, rfl⟩; exact .dict h₁ h₂ h₃
-    · intro h; cases h with | dict h₁ h₂ h₃ => exact ⟨h₁, _, h₂, h₃, rfl⟩
+    · rintro ⟨h₀, h₁, κ', h₂, h₃, rfl⟩; exact .dict h₀ h₁ h₂ h₃
+    · intro h; cases h with | dict h₀ h₁ h₂ h₃ => exact ⟨h₀, h₁, _, h₂, h₃, rfl⟩
   | .record fs, Ω, Γ, κ => by
     simp only [kindOf, Except.bind_eq_ok, exists_unit, ensure_eq_ok, Except.pure_eq_ok,
       Bool.not_eq_eq_eq_not, Bool.not_true, List.isEmpty_eq_false_iff, decide_eq_true_eq,
@@ -360,10 +503,10 @@ theorem kindOf_ok_iff {Δ : PCtx} : ∀ (τ : Ty) (Ω : Ctx) (Γ : KCtx) (κ : K
           ⟨((kindOf_ok_iff_fields fs Ω Γ) f hf _).mpr (hk f hf), hle f hf⟩, rfl⟩
   | .refine x c φ, Ω, Γ, κ => by
     simp only [kindOf, Except.bind_eq_ok, within_eq_ok, exists_unit, Except.pure_eq_ok,
-      checkFormula_ok_iff]
+      checkFormula_ok_iff, checkStrSort_ok_iff]
     constructor
-    · rintro ⟨h, rfl⟩; exact .refine h
-    · intro h; cases h with | refine h => exact ⟨h, rfl⟩
+    · rintro ⟨⟨h₀, h⟩, rfl⟩; exact .refine h₀ h
+    · intro h; cases h with | refine h₀ h => exact ⟨⟨h₀, h⟩, rfl⟩
   | .ilam x q τ, Ω, Γ, κ => by
     simp only [kindOf, Except.bind_eq_ok, exists_unit, Except.pure_eq_ok, checkSort_ok_iff,
       kindOf_ok_iff τ]

@@ -75,6 +75,18 @@ The core language and the translation to it are also out of scope for now.
   closed set, and the semantics reads them as constraints on the interpretation. With them a
   secondary index provably agrees with the records it indexes, and a function that moves an order
   to another customer is proven to maintain the index.
+\item \emph{Tuple and union sorts} (\cref{sec:sorts}). From SchemaTypes2 come string sorts for
+  packed strings: character-delimited tuples such as \code{tuple '\^{}' \{ clinic :\ Code, day :\ Day \}},
+  prefix-discriminated unions such as \code{(Patient | Staff | "anon")}, and sorts that exclude
+  characters, each a subsort of \code{str}, with named sort definitions. Formation rules make the
+  tuples and unions what their names say, and theorems prove it: a string of a well-formed tuple
+  splits at its delimiters in exactly one way, as \code{\$PIECE} reads it, and no string belongs to
+  two alternatives of a well-formed union.
+\item \emph{An example with every feature} (\cref{sec:appointments}). A schema of clinic
+  appointments uses tuple sorts, union sorts, a secondary index and a functional dependency. The
+  function \code{BOOK} builds a packed key with the concatenation operator and books it, and
+  \code{CANCEL} removes a booking and its index entry. Both are proven to meet their
+  specifications, whose headers name the schema's sorts.
 \item \emph{A pretty printer} (\cref{sec:printing}) that turns nameless terms back into the
   concrete syntax and recovers the derived forms. Shadowed names are renamed in printed types and
   marked in error messages.
@@ -82,7 +94,7 @@ The core language and the translation to it are also out of scope for now.
   the F\# implementation, with pinned error messages, and round-trip tests for the printer.
 \end{itemize}
 
-The development has 7{,}548 lines of Lean in 28 files, including the examples and tests. It
+The development has 9{,}608 lines of Lean in 32 files, including the examples and tests. It
 requires Lean \code{v4.36.0} and nothing else; in particular it does not use Mathlib. It contains no
 \code{sorry}, and it does not use \code{native\_decide}. \Cref{sec:appendix} lists the modules.
 

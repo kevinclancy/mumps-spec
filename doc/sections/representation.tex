@@ -60,7 +60,9 @@ functional dependencies of a signature, which name formals by their positions
 \text{predicate application} & \alpha & ::= & e_0(e_1, \ldots, e_n)
   & \code{PredApp}\ \langle\code{head}, \code{args}\rangle \\[3pt]
 \text{formula} & \varphi, \psi & ::= & \true \;\mid\; \alpha & \code{Formula} \\[3pt]
-\text{string sort} & c, d & ::= & \str \;\mid\; \strplus \;\mid\; \lit{s} & \code{StrSort} \\[3pt]
+\text{string sort} & c, d & ::= & \str \;\mid\; \strplus \;\mid\; \lit{s} & \code{StrSort} \\
+  & & \mid & \tone{c} \;\mid\; \tcons{c}{\delta}{t} & \code{tuple} \ (\cref{sec:sorts}) \\
+  & & \mid & (c_1 \mid \cdots \mid c_n) \;\mid\; \without{c}{\overline{\delta}} & \code{union}, \code{without} \\[3pt]
 \text{signature} & S & ::= & (a_1 : c_1, \ldots, a_n : c_n \mid \alpha_1, \ldots, \alpha_m)
   & \code{PredSig}\ \langle\code{formals}, \code{reqs}, \code{fds}\rangle \\
   & & & \quad \text{where } X_1 \to Y_1; \ldots; X_k \to Y_k & \\[3pt]

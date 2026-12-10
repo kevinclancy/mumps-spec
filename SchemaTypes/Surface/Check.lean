@@ -30,13 +30,95 @@ open Pretty
 
 /-! ## Subsorting and subkinding -/
 
+/-- Decides `c ≤ d` by trying every rule whose conclusion fits, with at most `n` nested rule
+applications. The rules recurse into either sort or into both, so the recursion is on the bound;
+`StrSort.le` starts it with the combined size of the two sorts, which every derivation fits in. -/
+def StrSort.leN : Nat → StrSort → StrSort → Bool
+  | 0, _, _ => false
+  | n + 1, c, d =>
+    -- the rules for the shape of `d`: `C-Str`, `C-StrPlus`, `C-UnionR`, `C-WithoutR`
+    (match d with
+     | .str => true
+     | .strPlus => c.nonempty
+     | .union alts => alts.any (StrSort.leN n c)
+     | .without d' cs => StrSort.leN n c d' && cs.all (fun ch => !c.chars ch)
+     | _ => false) ||
+    -- the rules for the shape of `c`: `C-UnionL`, `C-WithoutL`
+    (match c with
+     | .union alts => alts.all (fun a => StrSort.leN n a d)
+     | .without c' _ => StrSort.leN n c' d
+     | _ => false) ||
+    -- the rules for both: `C-Lit`, `C-Field`, `C-Tuple`
+    (match c, d with
+     | .lit s, .lit t => decide (s = t)
+     | .tuple _ c₀ [], .tuple _ d₀ [] => StrSort.leN n c₀ d₀
+     | .tuple _ c₀ ((δ, y, c₁) :: r), .tuple _ d₀ ((δ', y', d₁) :: r') =>
+       decide (δ = δ') && StrSort.leN n c₀ d₀ && StrSort.leN n (.tuple y c₁ r) (.tuple y' d₁ r')
+     | _, _ => false)
+
 /-- Decides `c ≤ d`. -/
-def StrSort.le : StrSort → StrSort → Bool
-  | _, .str => true
-  | .strPlus, .strPlus => true
-  | .lit s, .strPlus => s != ""
-  | .lit s, .lit t => decide (s = t)
-  | .str, .strPlus | .str, .lit _ | .strPlus, .lit _ => false
+def StrSort.le (c d : StrSort) : Bool := StrSort.leN (c.size + d.size) c d
+
+/-! ## String sort formation -/
+
+mutual
+/-- Decides `⊢ c strsort`. -/
+def StrSort.wf : StrSort → Bool
+  | .str | .strPlus | .lit _ => true
+  | .tuple _ c rest => c.wf && StrSort.wfRest c rest
+  | .union alts => StrSort.wfAll alts && StrSort.allDisjoint alts
+  | .without c _ => c.wf
+/-- `wf`, for the fields of a tuple after the field `c`. -/
+def StrSort.wfRest : StrSort → List (Char × String × StrSort) → Bool
+  | _, [] => true
+  | c, (δ, _, e) :: r => !c.chars δ && e.wf && StrSort.wfRest e r
+/-- `wf`, for the alternatives of a union. -/
+def StrSort.wfAll : List StrSort → Bool
+  | [] => true
+  | a :: r => a.wf && StrSort.wfAll r
+end
+
+/-- Why two discriminators are not disjoint. -/
+def Disc.overlap : Disc → Disc → String
+  | .exact s, .exact _ => s!"both are the string {(String.ofList s).quote}"
+  | .exact s, .startsWith p | .startsWith p, .exact s =>
+    s!"the string {(String.ofList s).quote} begins with the prefix {(String.ofList p).quote}"
+  | .startsWith p, .startsWith q =>
+    s!"the prefixes {(String.ofList p).quote} and {(String.ofList q).quote} overlap"
+
+mutual
+/-- A reason why a sort is not well formed, if it is not. Only used in error messages. -/
+def StrSort.wfProblem : StrSort → Option String
+  | .str | .strPlus | .lit _ => none
+  | .tuple x c rest => c.wfProblem <|> StrSort.wfProblemRest x c rest
+  | .union alts => StrSort.wfProblemAll alts <|> StrSort.disjointProblem alts
+  | .without c _ => c.wfProblem
+def StrSort.wfProblemRest : String → StrSort → List (Char × String × StrSort) → Option String
+  | _, _, [] => none
+  | x, c, (δ, y, e) :: r =>
+    if c.chars δ then
+      some s!"the field {x} of sort {Pretty.ppStrSort c} may contain its delimiter \
+        {Pretty.ppChar δ}, so a tuple cannot be split into its fields"
+    else e.wfProblem <|> StrSort.wfProblemRest y e r
+def StrSort.wfProblemAll : List StrSort → Option String
+  | [] => none
+  | a :: r => a.wfProblem <|> StrSort.wfProblemAll r
+/-- The first two alternatives of a union whose discriminators are not disjoint. -/
+def StrSort.disjointProblem : List StrSort → Option String
+  | [] => none
+  | a :: r =>
+    match r.find? (fun b => !a.disc.disjoint b.disc) with
+    | some b =>
+      some s!"the alternatives {Pretty.ppStrSort a} and {Pretty.ppStrSort b} of a union may \
+        admit the same string ({a.disc.overlap b.disc}), so a union is not discriminated by \
+        prefixes"
+    | none => StrSort.disjointProblem r
+end
+
+/-- Decides `⊢ c strsort`, explaining a failure. -/
+def checkStrSort (c : StrSort) : Except String Unit :=
+  ensure c.wf s!"the string sort {Pretty.ppStrSort c} is not well formed: \
+    {c.wfProblem.getD "(no reason found)"}"
 
 /-- Decides `q ≤ q'`. -/
 def IdxSort.le : IdxSort → IdxSort → Bool
@@ -155,10 +237,16 @@ def checkHyps (Δ : PCtx) (Ω : Ctx) : List Formula → Except String Unit
     checkFormula Δ Ω φ
     checkHyps Δ (.hyp φ :: Ω) φs
 
+/-- Decides `⊢ c strsort` for each sort of a list. -/
+def checkStrSorts : List StrSort → Except String Unit
+  | [] => pure ()
+  | c :: cs => do checkStrSort c; checkStrSorts cs
+
 /-- Decides `Δ; Ω ⊢ q`. -/
 def checkSort (Δ : PCtx) (Ω : Ctx) : IdxSort → Except String Unit
-  | .str _ => pure ()
+  | .str c => checkStrSort c
   | .pred S => within s!"in the signature {Ω.ppIdxSort Δ (.pred S)}" do
+    checkStrSorts S.sorts
     checkHyps Δ (Ω.bindStrs S.formals) (S.reqs.map .app)
     ensure (S.fds.all (FunDep.wf S.arity)) "a functional dependency must have formals on both \
       sides of the arrow, and only formals"
@@ -211,6 +299,7 @@ def kindOf (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) : Ty → Except String Kind
   | .dict x c _ gs τ => do
     let Ω' : Ctx := Entry.var x (.str c) :: Ω
     let loc := s!"in the dictionary over {Ω'.ppAtom Δ (.var 0)}"
+    within loc (checkStrSort c)
     within loc (checkHyps Δ Ω' gs)
     let κ ← within loc (kindOf Δ (Ctx.assume Ω' gs) Γ.shift τ)
     ensure (κ.le .star) s!"{loc}: the value type has kind {(Ctx.assume Ω' gs).ppKind Δ κ}, which \
@@ -223,7 +312,8 @@ def kindOf (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) : Ty → Except String Kind
     let κs ← kindOfFields Δ Ω Γ fs
     pure (Kind.join κs)
   | .refine x c φ => do
-    within s!"in the refinement {Ω.ppTy Δ Γ (.refine x c φ)}" <|
+    within s!"in the refinement {Ω.ppTy Δ Γ (.refine x c φ)}" do
+      checkStrSort c
       checkFormula Δ (.var x (.str c) :: Ω) φ
     pure .starPlus
   | .ilam x q τ => do

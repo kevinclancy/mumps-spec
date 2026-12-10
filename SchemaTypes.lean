@@ -1,6 +1,7 @@
 import SchemaTypes.Util
 import SchemaTypes.Surface.Syntax
 import SchemaTypes.Surface.FunDep
+import SchemaTypes.Surface.Sorts
 import SchemaTypes.Surface.Context
 import SchemaTypes.Surface.Judgments
 import SchemaTypes.Surface.Pretty
@@ -11,6 +12,7 @@ import SchemaTypes.Surface.DSL.Syntax
 import SchemaTypes.Surface.DSL.Elab
 import SchemaTypes.Semantics.Instance
 import SchemaTypes.Semantics.Types
+import SchemaTypes.Semantics.Sorts
 import SchemaTypes.Semantics.Normal
 import SchemaTypes.Semantics.Observable
 import SchemaTypes.MUMPS.Basic

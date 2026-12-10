@@ -51,6 +51,28 @@ info: MOVE(x,y)
 
 #guard roundTripFunc everything
 
+/-- Concatenation associates to the left; a concatenation on its right is parenthesized. -/
+mumps_func pack := r#"
+PACK(a,b)
+ SET k=a_"^"_b,^x(k)=a_(b_"!"),^y(("<"_a)_">")=""
+"#
+
+/--
+info: PACK(a,b)
+ SET k=a_"^"_b
+ SET ^x(k)=a_(b_"!")
+ SET ^y("<"_a_">")=""
+ QUIT
+-/
+#guard_msgs in
+#eval match Print.func pack with | .ok s => IO.println s | .error e => IO.println e
+
+#guard roundTripFunc pack
+
+example : (Expr.cat (.cat (.var "a") (.lit "^")) (.var "b")).eval
+    (fun x => if x = "a" then some "c1" else if x = "b" then some "d" else none) = some "c1^d" := by
+  decide
+
 /-- Sorts of every kind, every clause, `'=`, a literal argument, and a nullary predicate. -/
 def everythingSpec : FuncSpec where
   sorts := [("x", .strPlus), ("y", .lit "gold")]
@@ -164,10 +186,17 @@ SPEC ADDCARD(c,k,a,t) FOR ECommerce
   REQUIRES c
 "#
 
-/-- error: expected a sort (str, str+ or a string literal), found 'i' -/
+-- A sort is `str`, `str+`, a literal, or a sort that the schema defines.
+/-- error: the schema ECommerce defines no sort int -/
 #guard_msgs in
 mumps_spec bad for addCard := r#"
 SPEC ADDCARD(c:int,k,a,t) FOR ECommerce
+"#
+
+/-- error: expected a sort (str, str+, a string literal or the name of a sort), found '+' -/
+#guard_msgs in
+mumps_spec bad for addCard := r#"
+SPEC ADDCARD(c:+,k,a,t) FOR ECommerce
 "#
 
 -- The header must agree with the function.

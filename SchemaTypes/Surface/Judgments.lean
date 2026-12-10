@@ -1,5 +1,6 @@
 import SchemaTypes.Util
 import SchemaTypes.Surface.Context
+import SchemaTypes.Surface.Sorts
 
 /-!
 # Judgments of the surface language
@@ -26,24 +27,61 @@ checker of `SchemaTypes.Surface.Check` decides each of them.
 * A predicate signature may declare functional dependencies among its formals, which the paper
   does not have. `S-Pred` checks that they are well formed, and `Q-Pred` that the dependencies of
   the predicate passed derive those of the signature expected.
+* String sorts include tuple, union and `without` sorts, which the paper does not have. They need
+  a formation judgment `⊢ c strsort` (`StrSort.Wf`), which `S-Str`, `S-Pred`, `K-Dict` and
+  `K-Refine` check, and more subsorting rules.
 -/
 
 namespace SchemaTypes.Surface
 
 /-! ## Index level -/
 
-/-- `c ≤ d`: string subsorting. -/
+/-- `c ≤ d`: string subsorting. Only `C-Str` and `C-Lit` are in the specification. -/
 inductive StrSort.Le : StrSort → StrSort → Prop
-  /-- `C-Str` -/
+  /-- `C-Str`: every string sort is a subsort of `str` -/
   | str : StrSort.Le c .str
+  /-- `C-StrPlus`: a sort of nonempty strings is a subsort of `str+` -/
+  | strPlus : c.nonempty = true → StrSort.Le c .strPlus
   /-- `C-Lit` -/
   | lit : StrSort.Le (.lit s) (.lit s)
-  /-- `C-StrPlus` (not in the specification) -/
-  | strPlus : StrSort.Le .strPlus .strPlus
-  /-- `C-LitPlus` (not in the specification): a nonempty literal is a nonempty string -/
-  | litPlus (h : s ≠ "") : StrSort.Le (.lit s) .strPlus
+  /-- `C-Field`: a tuple with one field is as its field. Field names do not matter. -/
+  | field : StrSort.Le c d → StrSort.Le (.tuple x c []) (.tuple y d [])
+  /-- `C-Tuple`: tuples with the same delimiters are compared field by field. -/
+  | tuple : StrSort.Le c₀ d₀ → StrSort.Le (.tuple y c₁ r) (.tuple y' d₁ r') →
+      StrSort.Le (.tuple x c₀ ((δ, y, c₁) :: r)) (.tuple x' d₀ ((δ, y', d₁) :: r'))
+  /-- `C-UnionL`: a union is a subsort of `d` if each of its alternatives is -/
+  | unionL : (∀ a ∈ alts, StrSort.Le a d) → StrSort.Le (.union alts) d
+  /-- `C-UnionR`: a subsort of an alternative is a subsort of the union -/
+  | unionR : a ∈ alts → StrSort.Le c a → StrSort.Le c (.union alts)
+  /-- `C-WithoutL`: excluding characters makes a sort smaller -/
+  | withoutL : StrSort.Le c d → StrSort.Le (.without c cs) d
+  /-- `C-WithoutR`: a subsort of `d` none of whose strings contain the characters `cs` is a subsort
+  of `d` without them -/
+  | withoutR : StrSort.Le c d → (∀ ch ∈ cs, c.chars ch = false) → StrSort.Le c (.without d cs)
 
 instance : LE StrSort := ⟨StrSort.Le⟩
+
+/-- `⊢ c strsort`: string sort formation. Tuples must be character-delimited, and unions
+prefix-discriminated. -/
+inductive StrSort.Wf : StrSort → Prop
+  /-- `SS-Str` -/
+  | str : StrSort.Wf .str
+  /-- `SS-StrPlus` -/
+  | strPlus : StrSort.Wf .strPlus
+  /-- `SS-Lit` -/
+  | lit : StrSort.Wf (.lit s)
+  /-- `SS-Field`: the last field of a tuple needs no delimiter -/
+  | field : StrSort.Wf c → StrSort.Wf (.tuple x c [])
+  /-- `SS-Tuple`: a field followed by the delimiter `δ` may not contain `δ`, so that the field
+  ends at the first occurrence of `δ` -/
+  | tuple : StrSort.Wf c → c.chars δ = false → StrSort.Wf (.tuple y e r) →
+      StrSort.Wf (.tuple x c ((δ, y, e) :: r))
+  /-- `SS-Union`: the alternatives have pairwise disjoint discriminators, so that a string's prefix
+  determines the one alternative that can admit it -/
+  | union : (∀ a ∈ alts, StrSort.Wf a) →
+      alts.Pairwise (fun a b => a.disc.disjoint b.disc = true) → StrSort.Wf (.union alts)
+  /-- `SS-Without` -/
+  | without : StrSort.Wf c → StrSort.Wf (.without c cs)
 
 /-- `q ≤ q'`: subsorting. -/
 inductive IdxSort.Le : IdxSort → IdxSort → Prop
@@ -78,10 +116,11 @@ inductive WfHyps (Δ : PCtx) : Ctx → List Formula → Prop
 /-- `Δ; Ω ⊢ q`: sort formation. -/
 inductive WfSort (Δ : PCtx) : Ctx → IdxSort → Prop
   /-- `S-Str` -/
-  | str : WfSort Δ Ω (.str c)
-  /-- `S-Pred`: each requirement is a proposition under the string formals and the requirements
-  before it, and each functional dependency is well formed (`FunDep.wf`). -/
-  | pred : WfHyps Δ (Ω.bindStrs S.formals) (S.reqs.map .app) →
+  | str : c.Wf → WfSort Δ Ω (.str c)
+  /-- `S-Pred`: the sort of each formal is well formed, each requirement is a proposition under
+  the string formals and the requirements before it, and each functional dependency is well formed
+  (`FunDep.wf`). -/
+  | pred : (∀ c ∈ S.sorts, c.Wf) → WfHyps Δ (Ω.bindStrs S.formals) (S.reqs.map .app) →
       S.fds.all (FunDep.wf S.arity) = true → WfSort Δ Ω (.pred S)
 
 /-- `Δ ⊢ Ω`: sort context formation. Unlike the original Lean formalization, this is not
@@ -148,7 +187,7 @@ inductive HasKind (Δ : PCtx) : Ctx → KCtx → Ty → Kind → Prop
   /-- `K-Dict`: each guard is checked under the guards before it, and the value type under all of
   them. Total and subset dictionaries are kinded alike: neither is populated, because no string
   need satisfy the guards. -/
-  | dict : WfHyps Δ (.var x (.str c) :: Ω) gs →
+  | dict : c.Wf → WfHyps Δ (.var x (.str c) :: Ω) gs →
       HasKind Δ (Ctx.assume (.var x (.str c) :: Ω) gs) Γ.shift τ κ → κ ≤ .star →
       HasKind Δ Ω Γ (.dict x c m gs τ) .star
   /-- `K-Record`: `k f` is the kind of field `f`. -/
@@ -157,7 +196,8 @@ inductive HasKind (Δ : PCtx) : Ctx → KCtx → Ty → Kind → Prop
       (∀ f ∈ fs, HasKind Δ Ω Γ f.2 (k f)) → (∀ f ∈ fs, k f ≤ .star) →
       HasKind Δ Ω Γ (.record fs) (Kind.join (fs.map k))
   /-- `K-Refine` -/
-  | refine : WfFormula Δ (.var x (.str c) :: Ω) φ → HasKind Δ Ω Γ (.refine x c φ) .starPlus
+  | refine : c.Wf → WfFormula Δ (.var x (.str c) :: Ω) φ →
+      HasKind Δ Ω Γ (.refine x c φ) .starPlus
   /-- `K-IndAbs` -/
   | ilam : WfSort Δ Ω q → HasKind Δ (.var x q :: Ω) Γ.shift τ κ →
       HasKind Δ Ω Γ (.ilam x q τ) (.all x q κ)

@@ -35,7 +35,7 @@ on the last line, is optional. Sequences nest to the right.
 ## Specifications
 
 The first nonblank line is `SPEC name(params) FOR Schema`, where a parameter may have a sort,
-`x:str+`, `x:str` or `x:"s"`. Each later nonblank line starts with a keyword: `CASE name` begins a
+`x:str+`, `x:str`, `x:"s"`, or `x:Name` for a sort `Name` that the schema defines. Each later nonblank line starts with a keyword: `CASE name` begins a
 case, and `REQUIRES`, `ADDS`, `REMOVES`, `PRESERVES` and `ENSURES` add comma-separated items to
 the current case. A keyword may occur on several lines, and the items accumulate. Indentation is
 not significant.
@@ -128,13 +128,27 @@ partial def strLit : P String := do
     | some c => do advance; pure (c.toString ++ (← go))
   go
 
-def expr : P Expr := do
+mutual
+/-- A string literal, a variable, or a parenthesized expression. -/
+partial def atom : P Expr := do
   match ← peek with
   | some '"' => pure (.lit (← strLit))
+  | some '(' => do
+    advance
+    let e ← expr
+    expect ')'
+    pure e
   | some c =>
     if isNameStart c then pure (.var (← name "a variable"))
     else fail s!"expected a string literal or a variable, found {← found}"
   | none => fail s!"expected a string literal or a variable, found {← found}"
+
+/-- Atoms joined by `_`, which associates to the left. -/
+partial def expr : P Expr := do
+  let rec more (e : Expr) : P Expr := do
+    if (← peek) == some '_' then do advance; more (.cat e (← atom)) else pure e
+  more (← atom)
+end
 
 /-- `(e₁,…,eₙ)`, possibly empty. -/
 def args : P (List Expr) := do
@@ -273,14 +287,25 @@ def func (s : String) : Except Error Func := do
 
 /-! ## Specifications -/
 
-def strSort : P StrSort := do
-  if (← peek) == some '"' then pure (.lit (← strLit)) else
-  let start ← get
-  match ← keyword with
-  | "STR" => if (← peek) == some '+' then do advance; pure .strPlus else pure .str
-  | _ => do set start; fail s!"expected a sort (str, str+ or a string literal), found {← found}"
+/-- The sort of a parameter in a specification's header: `str`, `str+`, a string literal, or the
+name of a sort that the schema defines, with its position. -/
+inductive ParamSort where
+  | sort (c : StrSort)
+  | named (n : String) (pos : Nat)
+  deriving Repr
 
-def param : P (String × Option StrSort) := do
+def strSort : P ParamSort := do
+  if (← peek) == some '"' then pure (.sort (.lit (← strLit))) else
+  let start ← get
+  let n ← takeWhile (fun c => c.isAlphanum || c == '_')
+  if n.toUpper == "STR" then
+    if (← peek) == some '+' then do advance; pure (.sort .strPlus) else pure (.sort .str)
+  else if !(n.toList.head?.any Char.isAlpha) then do
+    set start
+    fail s!"expected a sort (str, str+, a string literal or the name of a sort), found {← found}"
+  else pure (.named n start)
+
+def param : P (String × Option ParamSort) := do
   let x ← name "a parameter"
   if (← peek) == some ':' then do advance; pure (x, some (← strSort)) else pure (x, none)
 
@@ -318,7 +343,10 @@ structure SpecText where
   func : String
   params : List String
   schema : String
+  /-- The specification. Its `sorts` omit the parameters whose sorts are named in `sortRefs`. -/
   spec : FuncSpec
+  /-- The sorts of the parameters, in order, as written. -/
+  paramSorts : List (String × ParamSort)
   /-- The offset of the header, and of each `CASE` line, by the name of the case. -/
   headerPos : Nat
   schemaPos : Nat
@@ -326,7 +354,7 @@ structure SpecText where
   deriving Repr
 
 /-- `SPEC NAME(params) FOR Schema` -/
-def header : P (String × List (String × Option StrSort) × String × Nat) := do
+def header : P (String × List (String × Option ParamSort) × String × Nat) := do
   let kw ← keyword
   unless kw == "SPEC" do fail "a specification begins with SPEC"
   space
@@ -399,7 +427,9 @@ def spec (s : String) : Except Error SpecText := do
           | .case _ => cur
         cases := cases.pop.push cur
     pure { func := f, params := ps.map (·.1), schema := S,
-           spec := { sorts := ps.filterMap fun (x, c) => c.map (x, ·), cases := cases.toList },
+           spec := { sorts := ps.filterMap (fun | (x, some (.sort c)) => some (x, c) | _ => none),
+                     cases := cases.toList },
+           paramSorts := ps.filterMap fun (x, c) => c.map (x, ·),
            headerPos := hdr.text, schemaPos := sPos, casePos := casePos.toList }
 
 end SchemaTypes.MUMPS.Parse

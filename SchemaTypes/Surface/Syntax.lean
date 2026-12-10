@@ -70,7 +70,11 @@ inductive Formula where
   | app (α : PredApp)
   deriving DecidableEq, Repr, Inhabited
 
-/-- String sorts: all strings, the nonempty strings, or exactly one string. -/
+/-- String sorts. Every string sort is a subsort of `str`.
+
+The last three formers are not in the specification; they come from the SchemaTypes2
+implementation, and describe strings that are packed out of smaller strings, as MUMPS programs
+do with `$PIECE`. -/
 inductive StrSort where
   /-- `str`: all strings -/
   | str
@@ -79,7 +83,75 @@ inductive StrSort where
   | strPlus
   /-- `lit s`: only the string `s` -/
   | lit (s : String)
-  deriving DecidableEq, Repr, Inhabited
+  /-- `tuple { x₀ : c₀ : d₁, x₁ : c₁ : d₂, …, xₙ : cₙ }`: a character-delimited tuple, the strings
+  `s₀ d₁ s₁ d₂ … sₙ` with each `sᵢ` of sort `cᵢ`. The field `x₀ : c₀` comes first, and `rest`
+  holds each later field with the delimiter that precedes it. The field names are documentation:
+  no judgment looks at them. -/
+  | tuple (x : String) (c : StrSort) (rest : List (Char × String × StrSort))
+  /-- `(c₁ | … | cₙ)`: a prefix-discriminated union, the strings of any of the sorts `cᵢ`. -/
+  | union (alts : List StrSort)
+  /-- `(c without d₁, …, dₖ)`: the strings of sort `c` in which none of the characters `dᵢ`
+  occurs. A field of a tuple needs such a sort, because it must exclude the delimiter that
+  follows it. -/
+  | without (c : StrSort) (cs : List Char)
+  deriving Repr, Inhabited
+
+/-! `StrSort` is a nested inductive type, for which Lean cannot derive `DecidableEq`. We decide
+equality by structural recursion, so that the kernel can evaluate it. -/
+
+mutual
+def StrSort.decEq : (a b : StrSort) → Decidable (a = b)
+  | .str, .str => isTrue rfl
+  | .strPlus, .strPlus => isTrue rfl
+  | .lit s, .lit t =>
+    if h : s = t then isTrue (h ▸ rfl) else isFalse fun e => by injection e; contradiction
+  | .tuple x c r, .tuple x' c' r' =>
+    if hx : x = x' then
+      match StrSort.decEq c c', StrSort.decEqRest r r' with
+      | isTrue hc, isTrue hr => isTrue (by subst hx hc hr; rfl)
+      | isFalse hc, _ => isFalse fun e => by injection e; contradiction
+      | _, isFalse hr => isFalse fun e => by injection e; contradiction
+    else isFalse fun e => by injection e; contradiction
+  | .union a, .union b =>
+    match StrSort.decEqList a b with
+    | isTrue h => isTrue (h ▸ rfl)
+    | isFalse h => isFalse fun e => by injection e; contradiction
+  | .without c cs, .without c' cs' =>
+    if hcs : cs = cs' then
+      match StrSort.decEq c c' with
+      | isTrue hc => isTrue (by subst hc hcs; rfl)
+      | isFalse hc => isFalse fun e => by injection e; contradiction
+    else isFalse fun e => by injection e; contradiction
+  | .str, .strPlus | .str, .lit _ | .str, .tuple .. | .str, .union _ | .str, .without .. 
+  | .strPlus, .str | .strPlus, .lit _ | .strPlus, .tuple .. | .strPlus, .union _
+  | .strPlus, .without .. | .lit _, .str | .lit _, .strPlus | .lit _, .tuple .. | .lit _, .union _
+  | .lit _, .without .. | .tuple .., .str | .tuple .., .strPlus | .tuple .., .lit _
+  | .tuple .., .union _ | .tuple .., .without .. | .union _, .str | .union _, .strPlus
+  | .union _, .lit _ | .union _, .tuple .. | .union _, .without .. | .without .., .str
+  | .without .., .strPlus | .without .., .lit _ | .without .., .tuple .. | .without .., .union _ =>
+    isFalse nofun
+def StrSort.decEqRest : (a b : List (Char × String × StrSort)) → Decidable (a = b)
+  | [], [] => isTrue rfl
+  | (d, y, e) :: r, (d', y', e') :: r' =>
+    if hd : d = d' ∧ y = y' then
+      match StrSort.decEq e e', StrSort.decEqRest r r' with
+      | isTrue he, isTrue hr => isTrue (by obtain ⟨rfl, rfl⟩ := hd; subst he hr; rfl)
+      | isFalse he, _ => isFalse fun h => by injection h with h; injection h; injection ‹_ = _›; contradiction
+      | _, isFalse hr => isFalse fun h => by injection h; contradiction
+    else isFalse fun h => by
+      injection h with h; injection h with h₁ h₂; injection h₂ with h₂; exact hd ⟨h₁, h₂⟩
+  | [], _ :: _ | _ :: _, [] => isFalse nofun
+def StrSort.decEqList : (a b : List StrSort) → Decidable (a = b)
+  | [], [] => isTrue rfl
+  | a :: r, b :: r' =>
+    match StrSort.decEq a b, StrSort.decEqList r r' with
+    | isTrue ha, isTrue hr => isTrue (by subst ha hr; rfl)
+    | isFalse ha, _ => isFalse fun h => by injection h; contradiction
+    | _, isFalse hr => isFalse fun h => by injection h; contradiction
+  | [], _ :: _ | _ :: _, [] => isFalse nofun
+end
+
+instance : DecidableEq StrSort := StrSort.decEq
 
 /-- A functional dependency `x₁, …, xₘ -> y₁, …, yₖ` among the formals of a predicate signature:
 any two tuples of the predicate that agree on the formals `lhs` agree on the formals `rhs`. Formals

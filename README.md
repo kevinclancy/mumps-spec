@@ -126,6 +126,54 @@ set, so subsorting stays a preorder.
 * no function meets a specification that `ADDS OrderCust(o,c)` without `REMOVES OrderCust(o,d)`
   (`forgetful_unmeetable`).
 
+### Tuple and union sorts
+
+MUMPS programs often pack several strings into one subscript and tell kinds of identifiers apart
+by a prefix. Following the SchemaTypes2 implementation, a schema may define string sorts for such
+subscripts before its `predicates` block:
+
+```lean
+schema Visits :=
+  sort Code = (str+ without '^', ':')
+  sort Part = (str+ without '-')
+  sort Day = tuple '-' { y : Part, m : Part, d : Part }
+  sort Visit = tuple '^' { clinic : Code, day : Day }
+  sort Patient = tuple ':' { kind : "P", id : Code }
+  sort Staff = tuple ':' { kind : "S", id : Code }
+  sort Party = | Patient | Staff | "anon"
+  predicates
+    Clinic(c : Code)
+    Saw(v : Visit, p : Party)
+  end
+  { clinics : { [c : Code] Clinic(c) : { name : str } },
+    visits : { [v : Visit, p : Party] Saw(v, p) : "*" } }
+```
+
+* `tuple 'd' { x : c, y : e }` admits the strings `s ++ "d" ++ t` with `s` of sort `c` and `t` of
+  sort `e`. Fields may have different delimiters: `tuple { x : c : '^', y : e }`.
+* `(a | b | …)` (or `| a | b` in a `sort` definition) admits the strings of any alternative.
+* `(c without 'a', 'b')` admits the strings of `c` that contain neither character.
+
+Sort names are abbreviations: they are expanded where they are used, and every sort is a subsort
+of `str`. A sort must be well formed (`StrSort.Wf`): no field of a tuple may contain the delimiter
+that follows it, so that `$PIECE` splits a tuple into its fields, and the alternatives of a union
+must have disjoint discriminators (a fixed prefix or an exact string), so that at most one
+alternative admits a string. The checker reports a sort that is not, as in
+
+```
+in the definition of U: the string sort (str | "x") is not well formed: the alternatives str and
+"x" of a union may admit the same string (the string "x" begins with the prefix ""), so a union is
+not discriminated by prefixes
+```
+
+Subsorting (`StrSort.Le`) has rules for each new former, decided by `StrSort.le` and proven a
+preorder. It is sound (`StrSort.Le.sound`) but incomplete: a literal is never a subsort of a
+tuple, for instance. The `schema` command also defines a constant for each sort with a proof that
+it is well formed (`Visits.Visit : StrSort`, `Visits.Visit.wf`). `Examples/PackedKeys.lean` proves
+that the pieces of a visit have the sorts of its fields (`visit_pieces`), that a visit determines
+its clinic and day (`visit_unique`), and that no string is both a patient and a member of staff
+(`patient_not_staff`).
+
 Other commands:
 
 | Command | Effect |
@@ -156,15 +204,18 @@ of CustId(c), which is not in the context (the context contains no proofs)
 * The string sort `str+` admits the nonempty strings, the strings that can be MUMPS subscripts.
   It is also a type. A nonempty literal is a subsort of `str+`, and `str+` is a subsort of `str`.
 * A signature may end with functional dependencies, `where x, y -> z; …` (see above).
+* A schema may begin with `sort` definitions (see above). The printer expands sort names, and
+  unions with fewer than two alternatives print as `(| a)`.
 * `schema` is a keyword only after `open SchemaTypes.Surface.DSL`, so other files can still use
   `schema` as an identifier. The other keywords (`str`, `pred`, `prf`, `true`, `predicates`,
-  `type`) are never reserved in ordinary Lean code.
+  `type`, `sort`, `tuple`, `without`) are never reserved in ordinary Lean code.
 
 ## Layout
 
 | Module | Contents |
 |---|---|
 | `SchemaTypes/Surface/Syntax.lean` | abstract syntax, substitution |
+| `SchemaTypes/Surface/Sorts.lean` | approximations of string sorts: characters, nonemptiness, discriminators |
 | `SchemaTypes/Surface/FunDep.lean` | functional dependencies: attribute closure, its fixed point, derivation is a preorder |
 | `SchemaTypes/Surface/Context.lean` | predicate, sort and kind contexts, lookup, entailment |
 | `SchemaTypes/Surface/Judgments.lean` | the declarative rules, as inductive propositions |
@@ -175,6 +226,7 @@ of CustId(c), which is not in the context (the context contains no proofs)
 | `SchemaTypes/Surface/DSL/` | concrete syntax and elaboration |
 | `SchemaTypes/Semantics/Instance.lean` | database instances, `SET`, `KILL` |
 | `SchemaTypes/Semantics/Types.lean` | semantics of types and schemas over instances |
+| `SchemaTypes/Semantics/Sorts.lean` | soundness of string subsorting, splitting tuples, disjoint unions |
 | `SchemaTypes/Semantics/Normal.lean` | normal forms of schemas, the normalizer, and its correctness (`Schema.conforms_iff`) |
 | `SchemaTypes/Semantics/Observable.lean` | the observability check, its soundness (`Schema.observe`), and its error messages |
 | `SchemaTypes/MUMPS/Basic.lean` | a MUMPS fragment and its semantics |
@@ -182,7 +234,7 @@ of CustId(c), which is not in the context (the context contains no proofs)
 | `SchemaTypes/MUMPS/Parse.lean` | parsing functions and specifications from MUMPS notation |
 | `SchemaTypes/MUMPS/Elab.lean` | the commands `mumps_func` and `mumps_spec` |
 | `SchemaTypes/MUMPS/Print.lean` | printing functions as MUMPS code and specifications in MUMPS-like notation |
-| `Examples/` | the e-commerce schema, the F# accept/reject tests, round-trip tests, the function `ADDCARD` with a two-case specification and its proof (`AddCard.lean`), and a secondary index kept consistent by a functional dependency, with the function `REASSIGN` and its proof (`OrderIndex.lean`) |
+| `Examples/` | the e-commerce schema, the F# accept/reject tests, round-trip tests, the function `ADDCARD` with a two-case specification and its proof (`AddCard.lean`), a secondary index kept consistent by a functional dependency, with the function `REASSIGN` and its proof (`OrderIndex.lean`), packed keys described by tuple and union sorts (`PackedKeys.lean`), and clinic appointments that use every feature, with the functions `BOOK` and `CANCEL` and their proofs (`Appointments.lean`) |
 
 Constructors of the judgments are named after the rules of the paper: `HasKind.iapp` is
 `K-IndApp`, `Kind.Le.forget` is `SK-Forget`, and so on.
@@ -246,7 +298,10 @@ structurally recursive function, so the kernel can evaluate it. This is what mak
   both as syntactic invariants, and the F# implementation checks neither.
 * A schema's body must have a subkind of `*` (`IsSchema`). The paper requires this; the F#
   implementation does not check it.
-* The string sort `str+` and its subsorting rules (`C-StrPlus`, `C-LitPlus`) are additions.
+* The string sort `str+` and its subsorting rule `C-StrPlus` are additions.
+* Tuple, union and `without` sorts, their subsorting rules and their formation judgment
+  (`StrSort.Wf`, required by `S-Str`, `S-Pred`, `K-Dict` and `K-Refine`) are additions, taken
+  from the SchemaTypes2 implementation without its validator generation.
 * Functional dependencies are additions: `S-Pred` checks that they are well formed, and `Q-Pred`
   requires the dependencies of the predicate passed to derive those of the sort expected.
 * In the semantics, no key present in a dictionary is the empty string.
@@ -282,18 +337,57 @@ for each case (`addCardSpec.present`, `addCardSpec.added`), and the theorem
 `addCardSpec.wellFormed`. Errors are reported at their position in the text. The theorem to prove
 is then `addCard.Meets ECommerce addCardSpec`.
 
+Expressions may concatenate strings with `_`, as in `SET s=c_"^"_d_"^"_t`, and a parameter may
+have a sort that the schema defines, as in `SPEC CANCEL(s:Slot,p:Party) FOR Clinic`. A sort `X`
+of the schema `S` resolves to the constant `S.X`. `Print.spec` prints such sorts by name when it is
+given the list of the schema's named sorts.
+
+### An example with every feature
+
+`Examples/Appointments.lean` combines tuple sorts, union sorts, a secondary index and a functional
+dependency in one schema of clinic appointments:
+
+```lean
+schema Clinic :=
+  sort Num = (str+ without '^', ':', '-')
+  sort Code = (str+ without '^', ':')
+  sort Day = tuple '-' { y : Num, m : Num, d : Num }
+  sort Slot = tuple '^' { clinic : Code, day : Day, time : Num }
+  sort Patient = tuple ':' { kind : "P", id : Code }
+  sort Staff = tuple ':' { kind : "S", id : Code }
+  sort Party = | Patient | Staff | "walkin"
+  predicates
+    Appt(s : Slot)
+    Booked(s : Slot, p : Party | Appt(s)) where s -> p
+  end
+  { appts : { [s : Slot] Appt(s) : { party : { p : Party | Booked(s, p) } } },
+    byParty : { [p : Party, s : Slot] Appt(s), Booked(s, p) : "*" } }
+```
+
+* `BOOK(c,d,t,p)` packs the slot `c_"^"_d_"^"_t` and books it for a patient if it is free.
+  `book_meets` proves its two-case specification. It uses the tuple sort to show that the packed
+  string is a slot, and `Patient ≤ Party` to show that a patient is a party.
+* `CANCEL(s,p)` kills the appointment and its index entry. `cancel_meets` uses the dependency:
+  `p` is the only party that booked `s`, so no other booking or index entry is left pointing at the
+  cancelled appointment.
+* `index_sound` (an index entry names the party stored with the appointment), `appt_pieces` (an
+  appointment's key splits at `^` into a clinic, a day and a time), and `index_parties` (each
+  indexed party is a patient, a member of staff or `walkin`) read the database.
+
 ## Next steps
 
 A first prototype of the MUMPS side exists: a semantics of schemas over database instances, a
 loop-free fragment of MUMPS, specifications of functions in MUMPS-like notation, parsers for
 functions and specifications (see below), `Examples/AddCard.lean`, which proves that the function `ADDCARD` meets its two-case
-specification relative to the e-commerce schema, and `Examples/OrderIndex.lean`, which proves that
-`REASSIGN` maintains a secondary index. `doc/sections/mumps.tex` describes it. Natural
+specification relative to the e-commerce schema, `Examples/OrderIndex.lean`, which proves that
+`REASSIGN` maintains a secondary index, and `Examples/Appointments.lean`, which proves `BOOK` and
+`CANCEL` correct against a schema that uses every feature. `doc/sections/mumps.tex` describes it. Natural
 next steps:
 
 * **Lemmas about the semantics**, such as locality and the effect of adding a tuple to a predicate,
   so that preservation proofs do not unfold the whole schema.
 * **Loops** (`FOR` over `$ORDER`), and specifications of subroutines.
+* **`$PIECE`**, to take packed keys apart; `StrSort.Wf.tuple_piece` is the lemma it needs.
 * **Routine files**: reading functions and specifications from `.m` files, with comments and
   several labels per routine.
 * **More specification forms**, such as values before the call (`OLD`) and frames (`MODIFIES`).

@@ -77,7 +77,15 @@ shapes.
 \item The functional dependencies of a signature print after it, with the names chosen for its
   formals: \code{where c, n -> id; id -> c}. A position outside the formals, which only a hand-built
   signature can have, prints as \code{\#i}.
+\item A tuple whose delimiters are all the same prints with one delimiter after \code{tuple},
+  \code{tuple '|' \{ a :\ c₁, b :\ c₂ \}}; otherwise each field but the last is followed by its
+  delimiter. A union prints in parentheses, \code{(c₁ | c₂)}, and with a leading bar,
+  \code{(| c)}, if it has fewer than two alternatives, so that it is not read as parentheses.
+  Characters print as Lean character literals (\code{Char.quote}).
 \end{itemize}
+Sort definitions are not recovered: the abstract syntax has no sort names
+(\cref{sec:sorts-syntax}), so a defined sort prints as its definition, everywhere it is used. The
+printed schema is longer than the one written, but it elaborates to the same term.
 A schema prints as its \code{predicates} block, if it declares predicates, followed by its body
 (\code{ppSchema}). The type printer, \code{ppTy} and its helpers, is a family of mutually recursive \code{partial}
 functions. These functions are never used in proofs. They are also never evaluated by the kernel, because messages are built only on

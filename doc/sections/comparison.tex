@@ -35,8 +35,9 @@ Empty string section with proofs & allowed & not expressible & allowed \\
 Comments & & \code{//} & \code{-{}-}, \code{/- -/} \\
 Kinds in the concrete syntax & & no parentheses & parentheses; anonymous parameters \code{q -> κ} \\
 Dictionaries over a subset of a guard & a \code{predicates} block around the dictionary & as in the specification & subset dictionaries \code{\{ [k] in $\overline{\varphi}$ :\ τ \}}, a mode of \code{Ty.dict} \\
-Unions & a type former & as in the specification & none \\
-String sorts & \code{str}, literals & as in the specification & also \code{str+} \\
+Unions & a type former & as in the specification & of string sorts only \\
+String sorts & \code{str}, literals & as in the specification & also \code{str+}; tuples,
+  unions, \code{without} (\cref{sec:sorts}) \\
 Functional dependencies & & & \code{where X -> Y} in signatures (\cref{sec:fundeps}) \\
 Empty keys & & & not allowed \\
 Decision procedures & needed for compilation & checked by the code generator & every predicate

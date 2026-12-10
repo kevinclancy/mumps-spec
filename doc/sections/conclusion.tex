@@ -18,7 +18,8 @@ constructor, and a structurally recursive checker is proven to decide them.
 \item Proofs cannot be passed explicitly. In consequence, a type whose kind begins with a proof
   parameter can be passed around but not applied (\cref{sec:hyps}). A discharge former would remove
   this restriction if it ever matters.
-\item There are no unions. A \code{predicates} block may only begin a schema, where it declares
+\item There are no unions of types; the only unions are of string sorts (\cref{sec:sorts}). A
+  \code{predicates} block may only begin a schema, where it declares
   the schema's parameters; the specification also allows it inside a type, as nested unions. The
   one use of such a block that remains expressible, a dictionary over some of the strings that
   satisfy its guards, is the subset dictionary written with \code{in}. A union that relates
@@ -34,6 +35,9 @@ constructor, and a structurally recursive checker is proven to decide them.
 \item Observability is recognized only for predicates that one \code{\$DATA} at a location
   determined by the tuple can test. A predicate represented only by a scan, or inside a stored
   value, is rejected (\cref{sec:observability}).
+\item The fields of a tuple sort cannot be named in formulas, and the MUMPS fragment can build
+  packed strings with \code{\_} but not split them, since it has no \code{\$PIECE}
+  (\cref{sec:sorts-missing}).
 \item The MUMPS fragment has no loops. Functions and specifications are written in MUMPS
   notation inside Lean files, but not yet read from \code{.m} routine files.
 \end{itemize}

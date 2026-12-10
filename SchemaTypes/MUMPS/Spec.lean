@@ -199,6 +199,7 @@ private def checkExpr (f : Func) : Expr → Except String Unit
   | .lit _ => pure ()
   | .var x => unless f.params.contains x do
       throw s!"{x} is not a parameter of {f.name}"
+  | .cat e₁ e₂ => do checkExpr f e₁; checkExpr f e₂
 
 private def checkGRef (f : Func) (g : GRef) : Except String Unit := g.subs.forM (checkExpr f)
 

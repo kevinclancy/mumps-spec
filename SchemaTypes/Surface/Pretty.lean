@@ -42,10 +42,44 @@ where
     | 0, y, _ => y
     | n + 1, y, inner => if y ∈ inner then mark n (y ++ "✝") inner else y
 
+/-- A character literal, as Lean writes it. -/
+def ppChar (c : Char) : String := c.quote
+
+mutual
+/-- A string sort. A tuple whose delimiters are all the same is printed with one delimiter after
+`tuple`; otherwise each field but the last is followed by its delimiter. A union with fewer than
+two alternatives is printed with a leading `|`, so that it is not read as parentheses. -/
 def ppStrSort : StrSort → String
   | .str => "str"
   | .strPlus => "str+"
   | .lit s => s.quote
+  | .tuple x c rest =>
+    match rest with
+    | [] => s!"tuple \{ {x} : {ppStrSort c} }"
+    | (d, _, _) :: _ =>
+      if rest.all (·.1 == d) then
+        s!"tuple {ppChar d} \{ {x} : {ppStrSort c}{ppTupleUniform rest} }"
+      else s!"tuple \{ {x} : {ppStrSort c}{ppTupleFields rest} }"
+  | .union alts =>
+    let body := ppAlts alts
+    match alts with
+    | [] | [_] => s!"(| {body})"
+    | _ => s!"({body})"
+  | .without c cs => s!"({ppStrSort c} without {", ".intercalate (cs.map ppChar)})"
+/-- The later fields of a tuple whose delimiters are all the same. -/
+def ppTupleUniform : List (Char × String × StrSort) → String
+  | [] => ""
+  | (_, y, e) :: r => s!", {y} : {ppStrSort e}{ppTupleUniform r}"
+/-- The later fields of a tuple, each preceded by the delimiter that ends the field before it. -/
+def ppTupleFields : List (Char × String × StrSort) → String
+  | [] => ""
+  | (d, y, e) :: r => s!" : {ppChar d}, {y} : {ppStrSort e}{ppTupleFields r}"
+/-- The alternatives of a union, separated by `|`. -/
+def ppAlts : List StrSort → String
+  | [] => ""
+  | [a] => ppStrSort a
+  | a :: r => s!"{ppStrSort a} | {ppAlts r}"
+end
 
 /-- An atom. A declared predicate whose name is also the name of a variable in scope is marked
 with `✝`; the printer renames its own binders away from the declared predicates, so this happens

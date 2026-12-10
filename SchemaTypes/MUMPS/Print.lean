@@ -29,9 +29,13 @@ open Spec
 /-- A MUMPS string literal: quotes are doubled. -/
 def strLit (s : String) : String := "\"" ++ s.replace "\"" "\"\"" ++ "\""
 
+/-- An expression. Concatenation associates to the left, as MUMPS evaluates it, so a concatenation
+on the right of another is parenthesized. -/
 def expr : Expr → String
   | .lit s => strLit s
   | .var x => x
+  | .cat e₁ (.cat e₂ e₃) => s!"{expr e₁}_({expr (.cat e₂ e₃)})"
+  | .cat e₁ e₂ => s!"{expr e₁}_{expr e₂}"
 
 def gref (g : GRef) : String :=
   if g.subs.isEmpty then s!"^{g.name}"
@@ -93,16 +97,21 @@ def case (c : Case) : List String :=
   c.effects.map (s!"  {effect ·}") ++
   (if c.ensures.isEmpty then [] else [s!"  ENSURES {",".intercalate (c.ensures.map specCond)}"])
 
-/-- A parameter, with its sort if it has one. -/
-def param (sorts : List (String × Surface.StrSort)) (x : String) : String :=
+/-- A parameter, with its sort if it has one. A sort in `names` is printed as its name. -/
+def param (names : List (String × Surface.StrSort)) (sorts : List (String × Surface.StrSort))
+    (x : String) : String :=
   match sorts.lookup x with
-  | some c => s!"{x}:{Surface.Pretty.ppStrSort c}"
+  | some c => match names.find? (·.2 == c) with
+    | some (n, _) => s!"{x}:{n}"
+    | none => s!"{x}:{Surface.Pretty.ppStrSort c}"
   | none => x
 
-/-- A specification of `f` relative to the schema named `schema`. -/
-def spec (f : Func) (schema : String) (s : FuncSpec) : String :=
+/-- A specification of `f` relative to the schema named `schema`. The sorts in `names`, which
+should be the schema's named sorts, are printed as their names. -/
+def spec (f : Func) (schema : String) (s : FuncSpec) (names : List (String × Surface.StrSort) := []) :
+    String :=
   "\n".intercalate
-    (s!"SPEC {f.name}({",".intercalate (f.params.map (param s.sorts))}) FOR {schema}" ::
+    (s!"SPEC {f.name}({",".intercalate (f.params.map (param names s.sorts))}) FOR {schema}" ::
       s.cases.flatMap case)
 
 end SchemaTypes.MUMPS.Print

@@ -59,15 +59,29 @@ abbrev Interp := List (List String → Prop)
 schema mentions none. -/
 def Interp.get (ρ : Interp) (i : Nat) : List String → Prop := ρ.getD i fun _ => False
 
-/-- The strings of a string sort. -/
-def StrSort.Admits : StrSort → String → Prop
-  | .str, _ => True
-  | .strPlus, s => s ≠ ""
-  | .lit t, s => s = t
+/-- The strings of a string sort, as lists of characters. -/
+inductive StrSort.Matches : StrSort → List Char → Prop
+  | str : StrSort.Matches .str l
+  | strPlus : l ≠ [] → StrSort.Matches .strPlus l
+  | lit : l = s.toList → StrSort.Matches (.lit s) l
+  /-- The last field of a tuple. -/
+  | field : StrSort.Matches c l → StrSort.Matches (.tuple x c []) l
+  /-- A field of a tuple, its delimiter, and the rest of the tuple. -/
+  | tuple : StrSort.Matches c l₁ → StrSort.Matches (.tuple y e r) l₂ → l = l₁ ++ δ :: l₂ →
+      StrSort.Matches (.tuple x c ((δ, y, e) :: r)) l
+  | union : a ∈ alts → StrSort.Matches a l → StrSort.Matches (.union alts) l
+  | without : StrSort.Matches c l → (∀ ch ∈ cs, ch ∉ l) → StrSort.Matches (.without c cs) l
 
-@[simp] theorem StrSort.admits_str (s : String) : StrSort.str.Admits s := trivial
-@[simp] theorem StrSort.admits_strPlus (s : String) : StrSort.strPlus.Admits s ↔ s ≠ "" := Iff.rfl
-@[simp] theorem StrSort.admits_lit (t s : String) : (StrSort.lit t).Admits s ↔ s = t := Iff.rfl
+/-- The strings of a string sort. -/
+def StrSort.Admits (c : StrSort) (s : String) : Prop := c.Matches s.toList
+
+@[simp] theorem StrSort.admits_str (s : String) : StrSort.str.Admits s := .str
+@[simp] theorem StrSort.admits_strPlus (s : String) : StrSort.strPlus.Admits s ↔ s ≠ "" :=
+  ⟨fun h => by cases h with | strPlus h => exact mt String.toList_eq_nil_iff.mpr h,
+   fun h => .strPlus (mt String.toList_eq_nil_iff.mp h)⟩
+@[simp] theorem StrSort.admits_lit (t s : String) : (StrSort.lit t).Admits s ↔ s = t :=
+  ⟨fun h => by cases h with | lit h => exact String.toList_inj.mp h,
+   fun h => .lit (h ▸ rfl)⟩
 
 /-- The value of an atom. -/
 def Atom.val (ρ : Interp) (η : Env) : Atom → Option Val

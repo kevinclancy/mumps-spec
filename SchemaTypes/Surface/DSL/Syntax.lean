@@ -17,7 +17,12 @@ The grammar follows `Parser.fsy` of the F# implementation (and Table 2 of
   dictionary, whose keys are some of the strings that satisfy the guards. The F# implementation
   expresses this with a nested `predicates` block instead;
 * a `predicates` block may only begin a schema (category `st_schema`), where it declares the
-  predicates that the schema is parameterized by. It is not a type.
+  predicates that the schema is parameterized by. It is not a type;
+* string sorts include the sorts of the SchemaTypes2 implementation: character-delimited tuples
+  `tuple '|' { a : c₁, b : c₂ }`, prefix-discriminated unions `(c₁ | c₂)`, and `(c without 'd')`.
+  A schema may begin with sort definitions `sort X = c`, which name a string sort for the rest of
+  the schema. The elaborator expands each name to its definition; the abstract syntax has no
+  sort names.
 
 All syntax categories use `behavior := symbol`, so the keywords of the surface language (`str`,
 `pred`, `prf`, `true`, `predicates`, `type`) are not reserved words in ordinary Lean code.
@@ -55,13 +60,45 @@ declare_syntax_cat st_typedef (behavior := symbol)
 declare_syntax_cat st_arg (behavior := symbol)
 /-- Types. -/
 declare_syntax_cat st_ty (behavior := symbol)
-/-- Schemas: an optional `predicates` block, then a type. -/
+/-- Fields of a tuple sort, `x : c` or `x : c : 'δ'`. -/
+declare_syntax_cat st_tfield (behavior := symbol)
+/-- The excluded characters of a `without` sort, `without 'd₁', …, 'dₖ'`. A category of its own,
+so that `without` is the first atom of a production and not a reserved word of Lean. -/
+declare_syntax_cat st_without (behavior := symbol)
+/-- Sort definitions, `sort X = c`. -/
+declare_syntax_cat st_sortdef (behavior := symbol)
+/-- A `predicates` block, `predicates P₁ S₁ … Pₙ Sₙ end`. A category of its own, so that
+`predicates` is the first atom of a production even when sort definitions precede the block. -/
+declare_syntax_cat st_predblock (behavior := symbol)
+/-- Schemas: sort definitions, an optional `predicates` block, then a type. -/
 declare_syntax_cat st_schema (behavior := symbol)
 
 syntax "str" : st_strsort
 /-- The nonempty strings, `str+`. Not in the specification. -/
 syntax "str" noWs "+" : st_strsort
 syntax str : st_strsort
+/-- A string sort defined by `sort X = c` earlier in the schema. -/
+syntax ident : st_strsort
+/-- A character-delimited tuple, `tuple 'δ' { x₁ : c₁, …, xₙ : cₙ }` with the delimiter `δ` between
+every two fields, or `tuple { x₁ : c₁ : 'δ₁', …, xₙ : cₙ }` with a delimiter after each field but the
+last. -/
+syntax "tuple " (char)? "{" st_tfield,+ "}" : st_strsort
+/-- A prefix-discriminated union `(c₁ | … | cₙ)` of two or more sorts. -/
+syntax "(" st_strsort " | " sepBy1(st_strsort, " | ") ")" : st_strsort
+/-- A prefix-discriminated union written with a leading bar, `(| c₁ | … | cₙ)`, which may have a
+single alternative. -/
+syntax "(" " | " sepBy1(st_strsort, " | ") ")" : st_strsort
+/-- The strings of sort `c` that contain none of the characters `d₁, …, dₖ`,
+`(c without 'd₁', …, 'dₖ')`. -/
+syntax "(" st_strsort st_without ")" : st_strsort
+syntax "without " char,+ : st_without
+
+syntax ident " : " st_strsort (" : " char)? : st_tfield
+
+syntax "sort " ident " = " st_strsort : st_sortdef
+/-- A union written as in SchemaTypes2, `sort X = | c₁ | … | cₙ`. A single alternative is the sort
+itself. -/
+syntax "sort " ident " = " (" | " st_strsort)+ : st_sortdef
 
 syntax ident : st_atom
 syntax str : st_atom
@@ -129,10 +166,10 @@ syntax st_typedef* " in " st_ty : st_ty
 /-- Parentheses, and application `(τ r₁ … rₙ)` where each `rᵢ` is an atom or `!σ`. -/
 syntax "(" st_ty st_arg* ")" : st_ty
 
-/-- A schema that declares predicates, each in scope in the signatures that follow it and in the
-body. -/
-syntax "predicates " st_preddef* " end " st_ty : st_schema
-/-- A schema that declares no predicates. -/
-syntax st_ty : st_schema
+/-- Declarations of predicates, each in scope in the signatures that follow it and in the body of
+the schema. -/
+syntax "predicates " st_preddef* " end " : st_predblock
+/-- A schema: sort definitions, optionally a `predicates` block, and the body. -/
+syntax st_sortdef* (st_predblock)? st_ty : st_schema
 
 end SchemaTypes.Surface.DSL
