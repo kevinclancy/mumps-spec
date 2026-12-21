@@ -72,7 +72,7 @@ shapes.
   field, so the printer finds the name \code{ℓ} in the sort of \code{x}, which it keeps with the
   name of each variable (\code{Pretty.Var}).
 \item A dictionary with no guards whose value is a dictionary \emph{of the same mode} is merged
-  with it, so a chain prints as one dictionary with several keys (\code{ppDict}). The mode must
+  with it, so a chain prints as one dictionary with several keys (\code{ppFam}). The mode must
   match because the elaborator gives the whole chain the mode of its innermost dictionary
   (\cref{sec:derived}). A subset dictionary whose value is a total dictionary therefore prints as
   two dictionaries, as written.

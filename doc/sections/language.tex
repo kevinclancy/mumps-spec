@@ -162,15 +162,21 @@ The message says where the error is, and lists the proofs that the context does 
 
 \paragraph{The schema command.}
 When the schema of \cref{fig:ecommerce} is well kinded and observable, the \code{schema} command
-defines four constants:
+defines the following constants:
 \begin{leanout}
-ECommerce            : Schema
-ECommerce.hasKind    : HasKind ECommerce.preds [] [] ECommerce.body Kind.star
-ECommerce.isSchema   : IsSchema ECommerce
-ECommerce.observable : ECommerce.observable = true
+ECommerce              : Schema
+ECommerce.hasKind      : HasKind ECommerce.preds [] [] ECommerce.body Kind.star
+ECommerce.isSchema     : IsSchema ECommerce
+ECommerce.normalForm   : NTy
+ECommerce.normalize_eq : ECommerce.normalize = some ECommerce.normalForm
+ECommerce.observable   : ECommerce.observable = true
 \end{leanout}
 \code{ECommerce} is the abstract syntax: the list of predicate declarations and the body. The
 first two theorems state that the body is well kinded in the predicate context of the schema, and that
-\code{ECommerce} is a schema. The third states that every predicate can be read off a conforming
-database at a fixed location (\cref{sec:observability}). The next sections describe the abstract syntax, the judgment \code{HasKind}, and how these
+\code{ECommerce} is a schema. \code{normalForm} is the body with its type definitions and operators
+evaluated, and \code{normalize\_eq} states that the normalizer computes it
+(\cref{sec:normal-forms}). The last theorem states that every predicate can be read off a conforming
+database at a fixed location (\cref{sec:observability}). A schema with sort definitions also gets, for
+each \code{sort X = c}, the sort \code{N.X} and a theorem \code{N.X.wf} that it is well formed
+(\cref{sec:sorts}). The next sections describe the abstract syntax, the judgment \code{HasKind}, and how these
 theorems are proven.

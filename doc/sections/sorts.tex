@@ -133,18 +133,20 @@ the new sorts consult.
   is nonempty, a union of nonempty sorts, and $\without{c}{D}$ when $\nonempty(c)$. Excluding
   characters cannot exclude the empty string, which has none.
 \item $\numeric_p(c)$ holds if every string of sort $c$ is a canonical number, and a positive one if
-  $p = \true$. \Cref{sec:sorts-numbers} describes it, and the case of $\disc$ for numbers.
-\item $\disc(c)$, the \emph{discriminator} of $c$, is either $\kw{exact}\ s$, when $s$ is the only
-  string $c$ can admit, or $\kw{startsWith}\ p$, when every string of $c$ begins with $p$. A
-  literal is exact. $\str$ and $\strplus$ begin with the empty prefix. A tuple whose first field
+  $p = \true$ (\cref{sec:sorts-numbers}).
+\item $\disc(c)$, the \emph{discriminator} of $c$, says what is known about how the strings of $c$
+  begin. It has four forms. Two are for sorts that are or begin with a number, $\kw{numeric}_p$ and
+  $\kw{numericThen}_p\ \delta$, and \cref{sec:sorts-numbers} describes them. The other two are
+  $\kw{exact}\ s$, when $s$ is the only string $c$ can admit, and $\kw{startsWith}\ p$, when every
+  string of $c$ begins with $p$. A literal is exact. $\str$ and $\strplus$ begin with the empty prefix. A tuple whose first field
   is exact continues with the delimiter and the discriminator of the rest of the tuple, so
   $\disc(\tcons{\lit{\texttt{P}}}{\texttt{:}}{\tone{c}}) = \kw{startsWith}\ \texttt{"P:"}$
   whenever $c$ begins with the empty prefix. A union begins with the longest common prefix of the
   discriminators of its alternatives, and $\disc(\without{c}{D}) = \disc(c)$.
 \end{itemize}
-Two discriminators are \emph{disjoint} (\code{Disc.disjoint}) if no string can satisfy both: two
-different exact strings, an exact string that does not begin with a prefix, or two prefixes neither
-of which is a prefix of the other. This is the test of SchemaTypes2, made a little sharper: its
+Two discriminators are \emph{disjoint} (\code{Disc.disjoint}) if no string can satisfy both. Without
+numbers, these are two different exact strings, an exact string and a prefix that it does not begin
+with, or two prefixes neither of which is a prefix of the other. This is the test of SchemaTypes2, made a little sharper: its
 discriminator of a tuple is the discriminator of the first field, so that \code{"A"} and
 \code{tuple ':' \{ t :\ "A", x :\ str \}} overlap there and are disjoint here.
 
