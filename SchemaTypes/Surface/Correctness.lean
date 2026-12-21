@@ -68,6 +68,7 @@ theorem StrSort.leN_sound : ∀ (n : Nat) (c d : StrSort), StrSort.leN n c d = t
     · split at h
       · exact .str
       · exact .strPlus h
+      · exact .num h
       · obtain ⟨a, ha, h⟩ := List.any_eq_true.mp h
         exact .unionR ha (leN_sound n c a h)
       · simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
@@ -95,6 +96,10 @@ theorem StrSort.leN_complete {c d : StrSort} (h : c ≤ d) :
   | strPlus h =>
     intro n hn; cases n with
     | zero => have := StrSort.size_pos .strPlus; omega
+    | succ n => simp [StrSort.leN, h]
+  | @num _ pos h =>
+    intro n hn; cases n with
+    | zero => have := StrSort.size_pos (.num pos); omega
     | succ n => simp [StrSort.leN, h]
   | @lit s =>
     intro n hn; cases n with
@@ -163,6 +168,7 @@ theorem StrSort.wf_sound : ∀ c : StrSort, c.wf = true → c.Wf
   | .str, _ => .str
   | .strPlus, _ => .strPlus
   | .lit _, _ => .lit
+  | .num _, _ => .num
   | .tuple _ c rest, h => by
     simp only [StrSort.wf, Bool.and_eq_true] at h
     exact StrSort.wfRest_sound c rest (StrSort.wf_sound c h.1) h.2
@@ -188,7 +194,7 @@ end
 
 theorem StrSort.wf_complete {c : StrSort} (h : c.Wf) : c.wf = true := by
   induction h with
-  | str | strPlus | lit => rfl
+  | str | strPlus | lit | num => rfl
   | field _ ih => simp [StrSort.wf, StrSort.wfRest, ih]
   | tuple _ hδ _ ih₁ ih₂ =>
     simp only [StrSort.wf, Bool.and_eq_true] at ih₂
@@ -438,7 +444,7 @@ theorem kindOfFields_ok_iff {Δ : PCtx} {Ω : Ctx} {Γ : KCtx} :
     · intro h; cases h with | cons h₁ h₂ => exact ⟨_, h₁.1, h₁.2, _, h₂, rfl⟩
 
 /-- The kind that the checker computes for a field (or `*` if there is none). Used to build the
-function `k` in rule `K-Record`. -/
+function `k` in rule `K-Node`. -/
 private def fieldKind (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) (f : String × Ty) : Kind :=
   match kindOf Δ Ω Γ f.2 with
   | .ok κ => κ
@@ -464,6 +470,88 @@ private theorem forall₂_map_of_forall {R : α → β → Prop} {g : α → β}
   | [], _ => .nil
   | a :: as, h => .cons (h a (by simp)) (forall₂_map_of_forall fun a' ha' => h a' (by simp [ha']))
 
+theorem StrSort.allSeparate_iff : ∀ {cs : List StrSort},
+    StrSort.allSeparate cs = true ↔ cs.Pairwise (fun c d => c.separate d = true)
+  | [] => by simp [StrSort.allSeparate]
+  | _ :: cs => by simp [StrSort.allSeparate, StrSort.allSeparate_iff (cs := cs)]
+
+mutual
+theorem checkClause_ok_iff {Δ : PCtx} :
+    ∀ {Ω : Ctx} {ψ : Clause}, checkClause Δ Ω ψ = .ok () ↔ WfClause Δ Ω ψ
+  | _, .holds _ => by
+    simp only [checkClause, checkFormula_ok_iff]
+    exact ⟨.holds, fun h => by cases h; assumption⟩
+  | Ω, .cases e bs => by
+    cases h : e.sortIn Δ Ω with
+    | none =>
+      simp only [checkClause, h, Except.bind_eq_ok, Except.throw_ne_ok, false_and, exists_false,
+        false_iff]
+      intro h'; cases h' with | cases he => simp [h] at he
+    | some q =>
+      cases q with
+      | pred S =>
+        simp only [checkClause, h, Except.bind_eq_ok, Except.throw_ne_ok, false_and, exists_false,
+          false_iff]
+        intro h'; cases h' with | cases he => simp [h] at he
+      | str c =>
+        simp only [checkClause, h, Except.bind_eq_ok, exists_unit, ensure_eq_ok,
+          checkStrSorts_ok_iff, StrSort.allSeparate_iff, StrSort.le_iff,
+          checkBranches_ok_iff (bs := bs), List.forall_mem_map]
+        constructor
+        · rintro ⟨h₁, h₂, h₃, h₄⟩; exact .cases h h₁ h₂ h₃ h₄
+        · intro h'
+          cases h' with
+          | cases he h₁ h₂ h₃ h₄ =>
+            rw [h] at he; cases he
+            exact ⟨h₁, h₂, h₃, h₄⟩
+theorem checkClauses_ok_iff {Δ : PCtx} :
+    ∀ {Ω : Ctx} {ψs : List Clause}, checkClauses Δ Ω ψs = .ok () ↔ WfClauses Δ Ω ψs
+  | _, [] => by simp only [checkClauses, Except.pure_eq_ok, true_iff]; exact .nil
+  | _, ψ :: ψs => by
+    simp only [checkClauses, Except.bind_eq_ok, exists_unit, checkClause_ok_iff (ψ := ψ),
+      checkClauses_ok_iff (ψs := ψs)]
+    exact ⟨fun ⟨h₁, h₂⟩ => .cons h₁ h₂, fun h => by cases h with | cons h₁ h₂ => exact ⟨h₁, h₂⟩⟩
+theorem checkBranches_ok_iff {Δ : PCtx} :
+    ∀ {Ω : Ctx} {bs : List (Branch Clause)}, checkBranches Δ Ω bs = .ok () ↔
+      ∀ b ∈ bs, WfClauses Δ (.var b.x (.str b.c) :: Ω) b.body
+  | _, [] => by simp [checkBranches]
+  | _, ⟨x, c, ψs⟩ :: bs => by
+    simp only [checkBranches, Except.bind_eq_ok, exists_unit, within_eq_ok,
+      checkClauses_ok_iff (ψs := ψs), checkBranches_ok_iff (bs := bs), List.forall_mem_cons]
+end
+
+theorem checkRoot_ok_iff {Δ : PCtx} {Ω : Ctx} {loc : String} :
+    ∀ {r : Option (Root (List Clause))}, checkRoot Δ Ω loc r = .ok () ↔ Root.Wf Δ Ω r
+  | none => by simp [checkRoot, Root.Wf]
+  | some ⟨x, c, φ, b⟩ => by
+    simp only [checkRoot, Root.Wf, within_eq_ok, Except.bind_eq_ok, exists_unit,
+      checkStrSort_ok_iff, checkClauses_ok_iff]
+
+theorem Family.separate_iff {G α : Type} {ls : List String} {Fs : List (Family G α)} :
+    Family.separate ls Fs = true ↔ Family.Separate ls Fs := by
+  simp [Family.separate, Family.Separate, StrSort.allDisjoint_iff]
+
+theorem kindOfFams_ok_iff {Δ : PCtx} {Ω : Ctx} {Γ : KCtx} :
+    ∀ {Fs : List (Family Formula Ty)},
+    kindOfFams Δ Ω Γ Fs = .ok () ↔
+      ∀ F ∈ Fs, F.c.Wf ∧ WfHyps Δ (.var F.x (.str F.c) :: Ω) F.guards ∧
+        ∃ κ, kindOf Δ (Ctx.assume (.var F.x (.str F.c) :: Ω) F.guards) Γ.shift F.body = .ok κ ∧
+          κ ≤ .star
+  | [] => by simp [kindOfFams]
+  | ⟨x, c, m, gs, τ⟩ :: Fs => by
+    simp only [kindOfFams, Except.bind_eq_ok, within_eq_ok, exists_unit, ensure_eq_ok,
+      Kind.le_iff, checkStrSort_ok_iff, checkHyps_ok_iff, kindOfFams_ok_iff, List.forall_mem_cons]
+    constructor
+    · rintro ⟨h₀, h₁, κ, h₂, h₃, h₄⟩; exact ⟨⟨h₀, h₁, κ, h₂, h₃⟩, h₄⟩
+    · rintro ⟨⟨h₀, h₁, κ, h₂, h₃⟩, h₄⟩; exact ⟨h₀, h₁, κ, h₂, h₃, h₄⟩
+
+/-- The kind that the checker computes for the value type of a key family (or `*` if there is
+none). Used to build the function `kf` in rule `K-Node`. -/
+private def famKind (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) (F : Family Formula Ty) : Kind :=
+  match kindOf Δ (Ctx.assume (.var F.x (.str F.c) :: Ω) F.guards) Γ.shift F.body with
+  | .ok κ => κ
+  | .error _ => .star
+
 mutual
 
 /-- **Soundness and completeness of the kind checker.** -/
@@ -479,34 +567,34 @@ theorem kindOf_ok_iff {Δ : PCtx} : ∀ (τ : Ty) (Ω : Ctx) (Γ : KCtx) (κ : K
       constructor
       · rintro rfl; exact .var h
       · intro h'; cases h' with | var h' => rw [h] at h'; cases h'; rfl
-  | .dict x c m gs τ, Ω, Γ, κ => by
-    simp only [kindOf, Except.bind_eq_ok, within_eq_ok, exists_unit, ensure_eq_ok,
-      Except.pure_eq_ok, checkHyps_ok_iff, Kind.le_iff, kindOf_ok_iff τ, checkStrSort_ok_iff]
-    constructor
-    · rintro ⟨h₀, h₁, κ', h₂, h₃, rfl⟩; exact .dict h₀ h₁ h₂ h₃
-    · intro h; cases h with | dict h₀ h₁ h₂ h₃ => exact ⟨h₀, h₁, _, h₂, h₃, rfl⟩
-  | .record fs, Ω, Γ, κ => by
+  | .node r fs Fs, Ω, Γ, κ => by
     simp only [kindOf, Except.bind_eq_ok, exists_unit, ensure_eq_ok, Except.pure_eq_ok,
-      Bool.not_eq_eq_eq_not, Bool.not_true, List.isEmpty_eq_false_iff, decide_eq_true_eq,
-      kindOfFields_ok_iff]
+      decide_eq_true_eq, kindOfFields_ok_iff, kindOfFams_ok_iff, checkRoot_ok_iff,
+      Family.separate_iff]
     constructor
-    · rintro ⟨hne, hnd, κs, hκs, rfl⟩
+    · rintro ⟨hne, hr, hnd, κs, hκs, hFs, hsep, rfl⟩
       obtain ⟨hmap, hf⟩ := forall₂_fieldKind hκs
       rw [← hmap]
-      exact .record hne hnd
+      have hF : ∀ F ∈ Fs, famKind Δ Ω Γ F ≤ .star ∧
+          HasKind Δ (Ctx.assume (.var F.x (.str F.c) :: Ω) F.guards) Γ.shift F.body
+            (famKind Δ Ω Γ F) := by
+        intro F hF
+        obtain ⟨_, _, κ', hk, hle⟩ := hFs F hF
+        have : famKind Δ Ω Γ F = κ' := by simp [famKind, hk]
+        rw [this]
+        exact ⟨hle, ((kindOf_ok_iff_fams Fs) F hF _ _ _).mp hk⟩
+      exact .node (kf := famKind Δ Ω Γ) hne hr hnd
         (fun f hf' => ((kindOf_ok_iff_fields fs Ω Γ) f hf' _).mp (hf f hf').1)
         (fun f hf' => (hf f hf').2)
+        (fun F hF' => ⟨(hFs F hF').1, (hFs F hF').2.1⟩)
+        (fun F hF' => (hF F hF').2) (fun F hF' => (hF F hF').1) hsep
     · intro h
       cases h with
-      | record hne hnd hk hle =>
-        exact ⟨hne, hnd, _, forall₂_map_of_forall fun f hf =>
-          ⟨((kindOf_ok_iff_fields fs Ω Γ) f hf _).mpr (hk f hf), hle f hf⟩, rfl⟩
-  | .refine x c φ, Ω, Γ, κ => by
-    simp only [kindOf, Except.bind_eq_ok, within_eq_ok, exists_unit, Except.pure_eq_ok,
-      checkFormula_ok_iff, checkStrSort_ok_iff]
-    constructor
-    · rintro ⟨⟨h₀, h⟩, rfl⟩; exact .refine h₀ h
-    · intro h; cases h with | refine h₀ h => exact ⟨⟨h₀, h⟩, rfl⟩
+      | node hne hr hnd hk hle hFwf hFk hFle hsep =>
+        exact ⟨hne, hr, hnd, _, forall₂_map_of_forall fun f hf =>
+          ⟨((kindOf_ok_iff_fields fs Ω Γ) f hf _).mpr (hk f hf), hle f hf⟩,
+          fun F hF => ⟨(hFwf F hF).1, (hFwf F hF).2, _,
+            ((kindOf_ok_iff_fams Fs) F hF _ _ _).mpr (hFk F hF), hFle F hF⟩, hsep, rfl⟩
   | .ilam x q τ, Ω, Γ, κ => by
     simp only [kindOf, Except.bind_eq_ok, exists_unit, Except.pure_eq_ok, checkSort_ok_iff,
       kindOf_ok_iff τ]
@@ -571,6 +659,15 @@ theorem kindOf_ok_iff_fields {Δ : PCtx} : ∀ (fs : List (String × Ty)) (Ω : 
     rcases List.mem_cons.mp hf with rfl | hf
     · exact kindOf_ok_iff τ Ω Γ κ
     · exact kindOf_ok_iff_fields fs Ω Γ f hf κ
+
+/-- `kindOf_ok_iff` for the value types of the key families of a node type. -/
+theorem kindOf_ok_iff_fams {Δ : PCtx} : ∀ (Fs : List (Family Formula Ty)),
+    ∀ F ∈ Fs, ∀ Ω Γ κ, kindOf Δ Ω Γ F.body = .ok κ ↔ HasKind Δ Ω Γ F.body κ
+  | [], _, hF, _, _, _ => nomatch hF
+  | ⟨_, _, _, _, τ⟩ :: Fs, F, hF, Ω, Γ, κ => by
+    rcases List.mem_cons.mp hF with rfl | hF
+    · exact kindOf_ok_iff τ Ω Γ κ
+    · exact kindOf_ok_iff_fams Fs F hF Ω Γ κ
 
 end
 

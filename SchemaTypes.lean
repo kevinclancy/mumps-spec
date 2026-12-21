@@ -1,4 +1,5 @@
 import SchemaTypes.Util
+import SchemaTypes.Surface.Numbers
 import SchemaTypes.Surface.Syntax
 import SchemaTypes.Surface.FunDep
 import SchemaTypes.Surface.Sorts

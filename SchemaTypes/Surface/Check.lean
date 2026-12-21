@@ -36,10 +36,11 @@ applications. The rules recurse into either sort or into both, so the recursion 
 def StrSort.leN : Nat → StrSort → StrSort → Bool
   | 0, _, _ => false
   | n + 1, c, d =>
-    -- the rules for the shape of `d`: `C-Str`, `C-StrPlus`, `C-UnionR`, `C-WithoutR`
+    -- the rules for the shape of `d`: `C-Str`, `C-StrPlus`, `C-Num`, `C-UnionR`, `C-WithoutR`
     (match d with
      | .str => true
      | .strPlus => c.nonempty
+     | .num pos => c.numeric pos
      | .union alts => alts.any (StrSort.leN n c)
      | .without d' cs => StrSort.leN n c d' && cs.all (fun ch => !c.chars ch)
      | _ => false) ||
@@ -64,7 +65,7 @@ def StrSort.le (c d : StrSort) : Bool := StrSort.leN (c.size + d.size) c d
 mutual
 /-- Decides `⊢ c strsort`. -/
 def StrSort.wf : StrSort → Bool
-  | .str | .strPlus | .lit _ => true
+  | .str | .strPlus | .lit _ | .num _ => true
   | .tuple _ c rest => c.wf && StrSort.wfRest c rest
   | .union alts => StrSort.wfAll alts && StrSort.allDisjoint alts
   | .without c _ => c.wf
@@ -85,11 +86,30 @@ def Disc.overlap : Disc → Disc → String
     s!"the string {(String.ofList s).quote} begins with the prefix {(String.ofList p).quote}"
   | .startsWith p, .startsWith q =>
     s!"the prefixes {(String.ofList p).quote} and {(String.ofList q).quote} overlap"
+  | .numeric pos, .exact s | .exact s, .numeric pos =>
+    s!"the string {(String.ofList s).quote} is a {number pos}"
+  | .numeric pos, .startsWith p | .startsWith p, .numeric pos =>
+    if p.isEmpty then s!"one admits {number pos}s, and nothing is known about how the strings of \
+      the other begin"
+    else s!"some {number pos}s begin with {(String.ofList p).quote}"
+  | .numeric _, .numeric _ => "both admit canonical numbers"
+  | .numericThen pos d, .exact s | .exact s, .numericThen pos d =>
+    s!"the string {(String.ofList s).quote} begins with a {number pos} and {Pretty.ppChar d}"
+  | .numericThen pos d, .startsWith p | .startsWith p, .numericThen pos d =>
+    if p.isEmpty then s!"one admits strings that begin with a {number pos} and \
+      {Pretty.ppChar d}, and nothing is known about how the strings of the other begin"
+    else s!"some strings that begin with a {number pos} and {Pretty.ppChar d} begin with \
+      {(String.ofList p).quote}"
+  | .numericThen _ d, .numeric _ | .numeric _, .numericThen _ d =>
+    s!"a canonical number may contain {Pretty.ppChar d}"
+  | .numericThen _ _, .numericThen _ _ => "both begin with canonical numbers"
+where
+  number (pos : Bool) : String := if pos then "positive canonical number" else "canonical number"
 
 mutual
 /-- A reason why a sort is not well formed, if it is not. Only used in error messages. -/
 def StrSort.wfProblem : StrSort → Option String
-  | .str | .strPlus | .lit _ => none
+  | .str | .strPlus | .lit _ | .num _ => none
   | .tuple x c rest => c.wfProblem <|> StrSort.wfProblemRest x c rest
   | .union alts => StrSort.wfProblemAll alts <|> StrSort.disjointProblem alts
   | .without c _ => c.wfProblem
@@ -156,7 +176,8 @@ end
 /-! ## Printing in error messages -/
 
 /-- Names for printing the index variables of `Ω`. -/
-def Ctx.displayNames (Ω : Ctx) : List String := Pretty.displayNames Ω.names
+def Ctx.displayNames (Ω : Ctx) : List Pretty.Var :=
+  (Pretty.displayNames Ω.names).zipWith (fun x (_, c) => ⟨x, c⟩) Ω.vars
 
 /-- Names for printing the type variables of `Γ`. -/
 def KCtx.displayNames (Γ : KCtx) : List String := Pretty.displayNames (Γ.map Prod.fst)
@@ -287,6 +308,90 @@ def discharge (Δ : PCtx) (Ω : Ctx) : Kind → Except String Kind
 
 /-! ## Kinding -/
 
+/-- The alternatives of `c` that are not subsorts of `d`. For error messages, and for the branch `_`
+of a `case`. -/
+def StrSort.uncovered (c d : StrSort) : List StrSort := c.alternatives.filter fun a => !a.le d
+
+/-- Whether the sorts of a list are pairwise separate. -/
+def StrSort.allSeparate : List StrSort → Bool
+  | [] => true
+  | c :: cs => cs.all (c.separate ·) && StrSort.allSeparate cs
+
+/-- Why two of the sorts `cs` are not separate, for error messages. -/
+def StrSort.separateProblem (cs : List StrSort) : String :=
+  let all := cs.zipIdx.flatMap fun (c, i) => c.alternatives.map (·, i)
+  let clashes := all.flatMap fun (a, i) => all.filterMap fun (b, j) =>
+    if i < j && !a.disc.disjoint b.disc then
+      some s!"those for {ppStrSort a} and {ppStrSort b} may both apply ({a.disc.overlap b.disc})"
+    else none
+  clashes.headD "two branches may both apply"
+
+mutual
+/-- Decides `Δ; Ω ⊢ ψ clause`. -/
+def checkClause (Δ : PCtx) (Ω : Ctx) : Clause → Except String Unit
+  | .holds φ => checkFormula Δ Ω φ
+  | .cases e bs => do
+    match e.sortIn Δ Ω with
+    | some (.str c) =>
+      ensure (c.le (Branch.sort bs)) s!"the case on {Ω.ppAtom Δ e} has no branch for \
+        {" or ".intercalate ((c.uncovered (Branch.sort bs)).map ppStrSort)}"
+    | some q => throw s!"a case needs a string, but {Ω.ppAtom Δ e} has sort {Ω.ppIdxSort Δ q}"
+    | none => throw s!"unbound index variable {Ω.ppAtom Δ e} in a case"
+    checkStrSorts (bs.map (·.c))
+    ensure (StrSort.allSeparate (bs.map (·.c))) s!"the branches of the case on {Ω.ppAtom Δ e} \
+      are not told apart by prefixes: {StrSort.separateProblem (bs.map (·.c))}"
+    checkBranches Δ Ω bs
+/-- Decides `Δ; Ω ⊢ ψ₁, …, ψₖ clauses`. -/
+def checkClauses (Δ : PCtx) (Ω : Ctx) : List Clause → Except String Unit
+  | [] => pure ()
+  | ψ :: ψs => do
+    checkClause Δ Ω ψ
+    checkClauses Δ (ψ.assume Ω) ψs
+/-- Checks the clauses of each branch of a `case`. -/
+def checkBranches (Δ : PCtx) (Ω : Ctx) : List (Branch Clause) → Except String Unit
+  | [] => pure ()
+  | ⟨x, c, ψs⟩ :: bs => do
+    within s!"in the branch for {ppStrSort c}" (checkClauses Δ (.var x (.str c) :: Ω) ψs)
+    checkBranches Δ Ω bs
+end
+
+/-- Decides `Root.Wf Δ Ω r`. `loc` says where the root is, for error messages. -/
+def checkRoot (Δ : PCtx) (Ω : Ctx) (loc : String) :
+    Option (Root (List Clause)) → Except String Unit
+  | none => pure ()
+  | some ⟨x, c, ψs, _⟩ => within loc do
+    checkStrSort c
+    checkClauses Δ (.var x (.str c) :: Ω) ψs
+
+/-- Decides whether the key families `Fs` are told apart from the labels `ls` and from each other
+by their key sorts (`Family.Separate`). -/
+def Family.separate {G α : Type} (ls : List String) (Fs : List (Family G α)) : Bool :=
+  Fs.all (fun F => ls.all fun l => F.c.disc.disjoint (.exact l.toList)) &&
+    StrSort.allDisjoint (Fs.map (·.c))
+
+/-- The first two of the key families `Fs` whose key sorts may share a string. -/
+def Family.clash {G α : Type} : List (Family G α) → Option (Family G α × Family G α)
+  | [] => none
+  | F :: Fs => ((Fs.find? fun G => !F.c.disc.disjoint G.c.disc).map (F, ·)) <|> Family.clash Fs
+
+/-- Why the key families `Fs` are not separate, for error messages. The label of an optional field
+is described like that of a field. -/
+def Family.separateProblem {G α : Type} (ls : List String) (Fs : List (Family G α)) : String :=
+  let admits (F : Family G α) (l : String) :=
+    s!"the key sort {Pretty.ppStrSort F.c} of the key family over {F.x} admits the label {l.quote}"
+  let labelClash := Fs.findSome? fun F =>
+    (ls.find? fun l => !F.c.disc.disjoint (.exact l.toList)).map (admits F)
+  match labelClash, Family.clash Fs with
+  | some msg, _ => msg
+  | none, some (F, G) =>
+    match F.optLabel?, G.optLabel? with
+    | some l, none => admits G l
+    | none, some l => admits F l
+    | _, _ => s!"the key sorts {Pretty.ppStrSort F.c} and {Pretty.ppStrSort G.c} of \
+      the key families over {F.x} and {G.x} may admit the same string \
+      ({F.c.disc.overlap G.c.disc})"
+  | none, none => "two key families may admit the same string"
+
 mutual
 
 /-- Synthesizes the kind of a type: `kindOf Δ Ω Γ τ = .ok κ` exactly when
@@ -296,26 +401,22 @@ def kindOf (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) : Ty → Except String Kind
     match Γ.lookup X with
     | some κ => pure κ
     | none => throw s!"unbound type variable #{X}"
-  | .dict x c _ gs τ => do
-    let Ω' : Ctx := Entry.var x (.str c) :: Ω
-    let loc := s!"in the dictionary over {Ω'.ppAtom Δ (.var 0)}"
-    within loc (checkStrSort c)
-    within loc (checkHyps Δ Ω' gs)
-    let κ ← within loc (kindOf Δ (Ctx.assume Ω' gs) Γ.shift τ)
-    ensure (κ.le .star) s!"{loc}: the value type has kind {(Ctx.assume Ω' gs).ppKind Δ κ}, which \
-      is not a subkind of *"
-    pure .star
-  | .record fs => do
-    ensure (!fs.isEmpty) "a record must have at least one field"
-    ensure (decide (fs.map Prod.fst).Nodup) s!"the labels of the record \
-      {Ω.ppTy Δ Γ (.record fs)} are not distinct"
+  | .node r fs Fs => do
+    ensure (r.isSome || !fs.isEmpty || !Fs.isEmpty) "a record must have at least one field"
+    let loc := match r with
+      | some ⟨x, c, φ, _⟩ =>
+        if fs.isEmpty && Fs.isEmpty then s!"in the refinement {Ω.ppTy Δ Γ (.refine x c φ)}"
+        else s!"in the root {Ω.ppTy Δ Γ (.refine x c φ)}"
+      | none => ""
+    checkRoot Δ Ω loc r
+    ensure (decide (fs.map Prod.fst).Nodup) s!"the labels of \
+      {Ω.ppTy Δ Γ (.node r fs Fs)} are not distinct"
     let κs ← kindOfFields Δ Ω Γ fs
-    pure (Kind.join κs)
-  | .refine x c φ => do
-    within s!"in the refinement {Ω.ppTy Δ Γ (.refine x c φ)}" do
-      checkStrSort c
-      checkFormula Δ (.var x (.str c) :: Ω) φ
-    pure .starPlus
+    kindOfFams Δ Ω Γ Fs
+    ensure (Family.separate (fs.map Prod.fst) Fs) s!"in {Ω.ppTy Δ Γ (.node r fs Fs)}: \
+      {Family.separateProblem (fs.map Prod.fst) Fs}, so a key of the node may belong to more than \
+      one entry"
+    pure (Kind.join (Kind.ofRoot r ++ κs))
   | .ilam x q τ => do
     checkSort Δ Ω q
     let κ ← kindOf Δ (.var x q :: Ω) Γ.shift τ
@@ -363,6 +464,23 @@ def kindOfFields (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) : List (String × Ty) → Ex
       a subkind of *"
     let κs ← kindOfFields Δ Ω Γ fs
     pure (κ :: κs)
+
+/-- Check the key families of a node type: each key sort is well formed, the guards are
+propositions, each under the ones before it, and the value type, under all of them, has a subkind
+of `*`. -/
+def kindOfFams (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) : List (Family Formula Ty) → Except String Unit
+  | [] => pure ()
+  | ⟨x, c, m, gs, τ⟩ :: Fs => do
+    let Ω' : Ctx := Entry.var x (.str c) :: Ω
+    let loc := match Family.optLabel? ⟨x, c, m, gs, τ⟩ with
+      | some l => s!"in the optional field {l}"
+      | none => s!"in the dictionary over {Ω'.ppAtom Δ (.var 0)}"
+    within loc (checkStrSort c)
+    within loc (checkHyps Δ Ω' gs)
+    let κ ← within loc (kindOf Δ (Ctx.assume Ω' gs) Γ.shift τ)
+    ensure (κ.le .star) s!"{loc}: the value type has kind {(Ctx.assume Ω' gs).ppKind Δ κ}, which \
+      is not a subkind of *"
+    kindOfFams Δ Ω Γ Fs
 
 end
 

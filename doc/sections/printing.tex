@@ -61,7 +61,16 @@ The elaborator expands several derived forms (\cref{fig:derived}). Without recov
 schema would be much longer than its source and hard to read. The printer recognizes the following
 shapes.
 \begin{itemize}
-\item $\refine{\_}{c}{\true}$ prints as \code{str} or \code{"s"}.
+\item A refinement with no formulas and the hint \code{\_} prints as its sort, \code{str} or
+  \code{"s"}, if the sort is a type. With several formulas it prints as written,
+  \code{\{ x :\ c | φ₁, …, φₖ \}}. A refinement with a name and no formulas, which only a
+  hand-built term can have, gets the formula \code{true}.
+\item A \code{case} prints with one branch for each sort, also for the branches that were written as
+  \code{\_}, and in parentheses unless it is at the end of the refinement
+  (\cref{sec:sorts-cases}).
+\item A projection prints as \code{x.ℓ}. The abstract syntax has only the delimiters around the
+  field, so the printer finds the name \code{ℓ} in the sort of \code{x}, which it keeps with the
+  name of each variable (\code{Pretty.Var}).
 \item A dictionary with no guards whose value is a dictionary \emph{of the same mode} is merged
   with it, so a chain prints as one dictionary with several keys (\code{ppDict}). The mode must
   match because the elaborator gives the whole chain the mode of its innermost dictionary
@@ -69,6 +78,8 @@ shapes.
   two dictionaries, as written.
 \item A subset dictionary prints with \code{in} before its guards, or with no guards at all if it
   has none.
+\item A subset dictionary over a literal key whose hint is \code{\_} prints as an optional field,
+  \code{ℓ? :\ τ} (\cref{sec:nodes-optional}).
 \item Index abstractions and kind parameters whose hint is \code{\_} print in the anonymous forms
   \code{q => τ} and \code{q -> κ}. Proof abstractions and proof parameters print as
   \code{prf φ => τ} and \code{prf φ -> κ}.

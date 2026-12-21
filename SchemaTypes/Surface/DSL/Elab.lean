@@ -39,10 +39,15 @@ deriving instance Lean.ToExpr for IdxSort
 deriving instance Lean.ToExpr for Entry
 deriving instance Lean.ToExpr for Kind
 deriving instance Lean.ToExpr for DictMode
+deriving instance Lean.ToExpr for Branch
+deriving instance Lean.ToExpr for Clause
+deriving instance Lean.ToExpr for Root
+deriving instance Lean.ToExpr for Family
 deriving instance Lean.ToExpr for Ty
 deriving instance Lean.ToExpr for Schema
 deriving instance Lean.ToExpr for NAtom
 deriving instance Lean.ToExpr for NApp
+deriving instance Lean.ToExpr for NClause
 deriving instance Lean.ToExpr for NTy
 
 namespace DSL
@@ -53,8 +58,8 @@ open Lean Elab Command Term Meta
 
 /-- A binder of the index level, as seen by name resolution. -/
 inductive Binder where
-  /-- An index variable, which occupies a de Bruijn slot. -/
-  | var (x : String)
+  /-- An index variable, which occupies a de Bruijn slot, with its sort if it is a string. -/
+  | var (x : String) (c : Option StrSort)
   /-- A named proof parameter, which occupies no slot. -/
   | prf (x : String)
 
@@ -72,32 +77,66 @@ def anonName : String := "_"
 
 def identName (x : Ident) : String := x.getId.eraseMacroScopes.toString
 
-def Scope.pushVar (sc : Scope) (x : String) : Scope := { sc with idx := .var x :: sc.idx }
+/-- Add the string variable `x : c`. -/
+def Scope.pushStr (sc : Scope) (x : String) (c : StrSort) : Scope :=
+  { sc with idx := .var x (some c) :: sc.idx }
+/-- Add the index variable `x : q`. -/
+def Scope.pushVar (sc : Scope) (x : String) : IdxSort → Scope
+  | .str c => sc.pushStr x c
+  | .pred _ => { sc with idx := .var x none :: sc.idx }
 def Scope.pushPrf (sc : Scope) (x : String) : Scope := { sc with idx := .prf x :: sc.idx }
 def Scope.pushTy (sc : Scope) (X : String) : Scope := { sc with tys := X :: sc.tys }
 
-/-- The atom that the name `x` refers to: an index variable, or else a declared predicate. -/
-def Scope.resolveIdx (sc : Scope) (x : Ident) : CoreM Atom :=
+/-- The atom that `name` refers to, and its sort if it is a string: an index variable, or else a
+declared predicate. `none` if the name is not bound. Errors are reported at `x`. -/
+def Scope.lookupIdx (sc : Scope) (x : Ident) (name : String) :
+    CoreM (Option (Atom × Option StrSort)) :=
   go sc.idx 0
 where
-  go : List Binder → Nat → CoreM Atom
-    | [], _ =>
-      match sc.globs.idxOf? (identName x) with
-      | some i => pure (.glob i)
-      | none => throwErrorAt x "unbound index variable '{identName x}'"
-    | .var y :: bs, n => if y == identName x then pure (.var n) else go bs (n + 1)
+  go : List Binder → Nat → CoreM (Option (Atom × Option StrSort))
+    | [], _ => pure ((sc.globs.idxOf? name).map fun i => (.glob i, none))
+    | .var y c :: bs, n => if y == name then pure (some (.var n, c)) else go bs (n + 1)
     | .prf y :: bs, n =>
-      if y == identName x then
-        throwErrorAt x "'{identName x}' names a proof. Proofs cannot be passed explicitly: \
+      if y == name then
+        throwErrorAt x "'{name}' names a proof. Proofs cannot be passed explicitly: \
           proof parameters are discharged automatically when an index is applied"
       else go bs n
+
+/-- The field `ℓ` of the atom `e`, which is written `s` and has the sort `c`, and the sort of the
+field. Errors are reported at `x`. -/
+def resolveField (x : Ident) (s : String) (e : Atom) (c : Option StrSort) (ℓ : String) :
+    CoreM (Atom × Option StrSort) := do
+  let some c := c | throwErrorAt x "'{s}' is a predicate, so it has no field '{ℓ}'"
+  match c.slots.lookup ℓ with
+  | some (before, after) => return (.proj e before after, c.proj before after)
+  | none =>
+    let fields := c.slots.map Prod.fst
+    let which := if fields.isEmpty then "which is not a sort of tuples"
+      else s!"whose fields are {", ".intercalate fields}"
+    throwErrorAt x "'{s}' has no field '{ℓ}': its sort is {Pretty.ppStrSort c}, {which}"
+
+/-- The atom that the identifier `x` refers to: an index variable or a declared predicate, or, for
+a dotted identifier `y.ℓ₁.….ℓₖ`, a field of the variable `y`. With its sort, if it is a string. -/
+def Scope.resolveIdxSort (sc : Scope) (x : Ident) : CoreM (Atom × Option StrSort) := do
+  if let some r ← sc.lookupIdx x (identName x) then return r
+  match x.getId.eraseMacroScopes.components.map (·.toString (escape := false)) with
+  | y :: ℓ :: ℓs =>
+    let some (e, c) ← sc.lookupIdx x y
+      | throwErrorAt x "unbound index variable '{y}' in '{identName x}'"
+    let (e, c, _) ← (ℓ :: ℓs).foldlM (init := (e, c, y)) fun (e, c, s) ℓ => do
+      let (e, c) ← resolveField x s e c ℓ
+      return (e, c, s!"{s}.{ℓ}")
+    return (e, c)
+  | _ => throwErrorAt x "unbound index variable '{identName x}'"
+
+def Scope.resolveIdx (sc : Scope) (x : Ident) : CoreM Atom := return (← sc.resolveIdxSort x).1
 
 /-- The de Bruijn index of the type variable `X`. -/
 def Scope.resolveTy (sc : Scope) (X : Ident) : CoreM Nat :=
   match sc.tys.idxOf? (identName X) with
   | some n => pure n
   | none =>
-    if sc.idx.any (fun | .var y | .prf y => y == identName X) || identName X ∈ sc.globs then
+    if sc.idx.any (fun | .var y _ | .prf y => y == identName X) || identName X ∈ sc.globs then
       throwErrorAt X "'{identName X}' is an index variable, not a type. An index-to-type operator \
         is applied to an index by writing (T {identName X})"
     else
@@ -113,10 +152,19 @@ def checkDistinct (what : String) (xs : List Ident) : CoreM Unit := do
       throwErrorAt x "duplicate {what} '{identName x}'"
     seen := identName x :: seen
 
+/-- Check that a definition does not take the name of a built-in string sort: where a sort or a
+type is expected, the name would still mean the built-in sort. -/
+def checkNotBuiltin (x : Ident) : CoreM Unit :=
+  if identName x ∈ ["str", "num", "pos"] then
+    throwErrorAt x "'{identName x}' is a built-in string sort, so it cannot be defined"
+  else pure ()
+
 mutual
 partial def elabStrSort (sc : Scope) : TSyntax `st_strsort → CoreM StrSort
   | `(st_strsort| str) => pure .str
   | `(st_strsort| str+) => pure .strPlus
+  | `(st_strsort| num) => pure (.num false)
+  | `(st_strsort| pos) => pure (.num true)
   | `(st_strsort| $s:str) => pure (.lit s.getString)
   | `(st_strsort| $X:ident) =>
     match sc.sorts.lookup (identName X) with
@@ -180,6 +228,57 @@ def elabFormula (sc : Scope) : TSyntax `st_formula → CoreM Formula
   | `(st_formula| $α:st_predapp) => return .app (← elabPredApp sc α)
   | stx => throwErrorAt stx "unexpected formula"
 
+/-- The string of a `case`, and its sort. -/
+def elabScrutinee (sc : Scope) (stx : TSyntax `st_atom) : CoreM (Atom × StrSort) := do
+  match stx with
+  | `(st_atom| $x:ident) =>
+    match ← sc.resolveIdxSort x with
+    | (e, some c) => return (e, c)
+    | (_, none) => throwErrorAt x "'{identName x}' is a predicate; a case needs a string"
+  | _ => throwErrorAt stx "a case needs a variable or a field of one"
+
+mutual
+partial def elabClause (sc : Scope) : TSyntax `st_clause → CoreM Clause
+  | `(st_clause| $φ:st_formula) => return .holds (← elabFormula sc φ)
+  | `(st_clause| ( $ψ:st_clause )) => elabClause sc ψ
+  | `(st_clause| case $e:st_atom $bs:st_branches) => do
+    let (a, c) ← elabScrutinee sc e
+    match bs with
+    | `(st_branches| of $bs:st_branch*) => return .cases a (← elabBranches sc c bs.toList)
+    | stx => throwErrorAt stx "unexpected branches"
+  | stx => throwErrorAt stx "unexpected clause"
+
+/-- The branches of a `case` on a string of sort `c`. The branch `_` becomes one branch for each
+alternative of `c` that the others do not cover. -/
+partial def elabBranches (sc : Scope) (c : StrSort) (stxs : List (TSyntax `st_branch)) :
+    CoreM (List (Branch Clause)) := do
+  -- the branches as written: the sort, the variable and the clauses, or no sort for `_`
+  let parsed ← stxs.mapM fun (b : TSyntax `st_branch) => do
+    if b.raw.isOfKind ``branchRest then
+      return (b, (none : Option StrSort), anonName, b.raw[3].getSepArgs)
+    else
+      let x? := b.raw[2].getOptional?
+      let x := match x? with
+        | some x => if x[0].isIdent then identName ⟨x[0]⟩ else anonName
+        | none => anonName
+      return (b, some (← elabStrSort sc ⟨b.raw[1]⟩), x, b.raw[4].getSepArgs)
+  let rest := c.uncovered (.union (parsed.filterMap (·.2.1)))
+  let mut seenRest := false
+  let mut out : List (Branch Clause) := []
+  for (b, d?, x, ψs) in parsed do
+    let branch (d : StrSort) : CoreM (Branch Clause) :=
+      return ⟨x, d, ← ψs.toList.mapM fun ψ => elabClause (sc.pushStr x d) ⟨ψ⟩⟩
+    match d? with
+    | some d => out := out ++ [← branch d]
+    | none =>
+      if seenRest then throwErrorAt b "a case has at most one branch '_'"
+      if rest.isEmpty then throwErrorAt b "the other branches cover every string of the case, so \
+        the branch '_' covers nothing"
+      seenRest := true
+      out := out ++ (← rest.mapM branch)
+  return out
+end
+
 def elabFormal (sc : Scope) : TSyntax `st_formal → CoreM (Ident × StrSort)
   | `(st_formal| $x:ident : $c) => return (x, ← elabStrSort sc c)
   | stx => throwErrorAt stx "unexpected formal"
@@ -200,7 +299,7 @@ def elabSig (sc : Scope) : TSyntax `st_sig → CoreM PredSig
     let formals ← fs.getElems.toList.mapM (elabFormal sc)
     checkDistinct "formal" (formals.map Prod.fst)
     -- the first formal is variable 0
-    let sc' := { sc with idx := formals.map (fun (x, _) => .var (identName x)) ++ sc.idx }
+    let sc' := { sc with idx := formals.map (fun (x, c) => .var (identName x) (some c)) ++ sc.idx }
     let reqs ← match rs? with
       | some rs => rs.getElems.toList.mapM (elabPredApp sc')
       | none => pure []
@@ -231,11 +330,11 @@ partial def elabKind (sc : Scope) : TSyntax `st_kind → CoreM Kind
   | `(st_kind| $κ:st_kind -> $ρ) => return .arrow (← elabKind sc κ) (← elabKind sc ρ)
   | `(st_kind| ( $x:ident : $q ) -> $κ) => do
     match ← elabSort sc q with
-    | .idx q => return .all (identName x) q (← elabKind (sc.pushVar (identName x)) κ)
+    | .idx q => return .all (identName x) q (← elabKind (sc.pushVar (identName x) q) κ)
     | .prf φ => return .imp φ (← elabKind (sc.pushPrf (identName x)) κ)
   | `(st_kind| $q:st_sort -> $κ) => do
     match ← elabSort sc q with
-    | .idx q => return .all anonName q (← elabKind (sc.pushVar anonName) κ)
+    | .idx q => return .all anonName q (← elabKind (sc.pushVar anonName q) κ)
     | .prf φ => return .imp φ (← elabKind sc κ)
   | stx => throwErrorAt stx "unexpected kind"
 
@@ -260,37 +359,42 @@ def elabKey (sc : Scope) : TSyntax `st_key → CoreM (Ident × StrSort)
     | none => return (x, .str)
   | stx => throwErrorAt stx "unexpected dictionary key"
 
+/-- An entry of a node type, elaborated. -/
+private inductive NodeEntry where
+  | root (r : Root (List Clause))
+  | field (l : String) (τ : Ty)
+  | fam (F : Family Formula Ty)
+
+/-- A label written as a string literal. -/
+def elabLabel (l : StrLit) : CoreM String := do
+  if l.getString.isEmpty then
+    throwErrorAt l "a label cannot be the empty string: MUMPS has no empty subscripts"
+  return l.getString
+
 mutual
 
 partial def elabTy (sc : Scope) : TSyntax `st_ty → CoreM Ty
-  | `(st_ty| { [ $keys,* ] in $gs,* : $τ }) => elabDict sc .subset keys.getElems.toList gs.getElems.toList τ
-  | `(st_ty| { [ $keys,* ] $gs,* : $τ }) =>
-    -- without guards, a dictionary is a subset dictionary: its keys are any strings of their sorts
-    let m := if gs.getElems.isEmpty then .subset else .total
-    elabDict sc m keys.getElems.toList gs.getElems.toList τ
-  | `(st_ty| { $fs,* }) => do
-    let fs := fs.getElems.toList
-    let labels ← fs.mapM fun (f : TSyntax `st_field) =>
-      match f with
-      | `(st_field| $l:ident : $_) => pure l
-      | stx => throwErrorAt stx "unexpected field"
-    checkDistinct "field label" labels
-    return .record (← fs.mapM (elabField sc))
-  | `(st_ty| { $x:ident : $c | $φ }) => do
-    return .refine (identName x) (← elabStrSort sc c) (← elabFormula (sc.pushVar (identName x)) φ)
+  | `(st_ty| { $es,* }) => elabNode sc es.getElems.toList
+  | `(st_ty| { $x:ident : $c | $ψs,* }) => do
+    let c ← elabStrSort sc c
+    let sc' := sc.pushStr (identName x) c
+    return .refine (identName x) c (← ψs.getElems.toList.mapM (elabClause sc'))
   | `(st_ty| ( $x:ident : $q ) => $τ) => do
     match ← elabSort sc q with
-    | .idx q => return .ilam (identName x) q (← elabTy (sc.pushVar (identName x)) τ)
+    | .idx q => return .ilam (identName x) q (← elabTy (sc.pushVar (identName x) q) τ)
     | .prf φ => return .plam φ (← elabTy (sc.pushPrf (identName x)) τ)
   | `(st_ty| ( $X:ident :: $κ ) => $τ) => do
+    checkNotBuiltin X
     return .tlam (identName X) (← elabKind sc κ) (← elabTy (sc.pushTy (identName X)) τ)
   | `(st_ty| $q:st_sort => $τ) => do
     match ← elabSort sc q with
-    | .idx q => return .ilam anonName q (← elabTy (sc.pushVar anonName) τ)
+    | .idx q => return .ilam anonName q (← elabTy (sc.pushVar anonName q) τ)
     | .prf φ => return .plam φ (← elabTy sc τ)
-  | `(st_ty| str) => pure (.refine anonName .str .true)
-  | `(st_ty| str+) => pure (.refine anonName .strPlus .true)
-  | `(st_ty| $s:str) => pure (.refine anonName (.lit s.getString) .true)
+  | `(st_ty| str) => pure (.refine anonName .str [])
+  | `(st_ty| str+) => pure (.refine anonName .strPlus [])
+  | `(st_ty| num) => pure (.refine anonName (.num false) [])
+  | `(st_ty| pos) => pure (.refine anonName (.num true) [])
+  | `(st_ty| $s:str) => pure (.refine anonName (.lit s.getString) [])
   | `(st_ty| $X:ident) => return .var (← sc.resolveTy X)
   | `(st_ty| $defs:st_typedef* in $τ) => elabLets sc defs.toList τ
   | `(st_ty| ( $τ $args* )) => do
@@ -301,19 +405,76 @@ partial def elabTy (sc : Scope) : TSyntax `st_ty → CoreM Ty
       | stx => throwErrorAt stx "unexpected argument"
   | stx => throwErrorAt stx "unexpected type"
 
-/-- A dictionary `{ [x₁ : c₁, …, xₙ : cₙ] φ₁, …, φₖ : τ }` of mode `m`: a chain of `n`
-dictionaries (`mkDictChain`). -/
-partial def elabDict (sc : Scope) (m : DictMode) (keys : List (TSyntax `st_key))
-    (gs : List (TSyntax `st_formula)) (τ : TSyntax `st_ty) : CoreM Ty := do
+/-- A key family `[x₁ : c₁, …, xₙ : cₙ] φ₁, …, φₖ : τ` of mode `m`: the family over `x₁`, whose
+values are a chain of `n - 1` dictionaries (`mkDictChain`). -/
+partial def elabFam (sc : Scope) (m : DictMode) (keys : List (TSyntax `st_key))
+    (gs : List (TSyntax `st_formula)) (τ : TSyntax `st_ty) : CoreM (Family Formula Ty) := do
   let keyNames := (← keys.mapM (elabKey sc)).map fun (x, c) => (identName x, c)
-  let inner := keyNames.foldl (fun sc (x, _) => sc.pushVar x) sc
+  let inner := keyNames.foldl (fun sc (x, c) => sc.pushStr x c) sc
   let guards ← gs.mapM (elabFormula inner)
   let body ← elabTy inner τ
-  return mkDictChain m keyNames guards body
+  match keyNames with
+  | [] => throwError "a key family has at least one key"
+  | [(x, c)] => return ⟨x, c, m, guards, body⟩
+  | (x, c) :: ks => return ⟨x, c, m, [], mkDictChain m ks guards body⟩
 
-partial def elabField (sc : Scope) : TSyntax `st_field → CoreM (String × Ty)
-  | `(st_field| $l:ident : $τ) => return (identName l, ← elabTy sc τ)
-  | stx => throwErrorAt stx "unexpected field"
+/-- An optional field `ℓ? : τ`, the subset family `[_ : "ℓ"] : τ`. -/
+partial def elabOptField (sc : Scope) (l : String) (τ : TSyntax `st_ty) :
+    CoreM (Family Formula Ty) :=
+  return ⟨anonName, .lit l, .subset, [], ← elabTy (sc.pushStr anonName (.lit l)) τ⟩
+
+/-- A node type `{ e₁, …, eₙ }`. The root must be a string type, and the labels distinct. -/
+partial def elabNode (sc : Scope) (es : List (TSyntax `st_entry)) : CoreM Ty := do
+  let entries ← es.mapM fun (e : TSyntax `st_entry) => do
+    match e with
+    | `(st_entry| $l:ident : $τ) =>
+      let l := identName l
+      -- `?` is a letter of Lean identifiers, so the mark of an optional field is part of the token
+      if l.endsWith "?" then
+        return (e, NodeEntry.fam (← elabOptField sc (String.ofList l.toList.dropLast) τ))
+      return (e, .field l (← elabTy sc τ))
+    | `(st_entry| $l:str : $τ) => return (e, .field (← elabLabel l) (← elabTy sc τ))
+    | `(st_entry| @ : $τ) => return (e, .root (← elabRoot sc true τ))
+    | `(st_entry| @? : $τ) => return (e, .root (← elabRoot sc false τ))
+    | `(st_entry| [ $keys,* ] in $gs,* : $τ) =>
+      return (e, .fam (← elabFam sc .subset keys.getElems.toList gs.getElems.toList τ))
+    | `(st_entry| [ $keys,* ] $gs,* : $τ) =>
+      -- without guards, a family is a subset family: its keys are any strings of their sorts
+      let m := if gs.getElems.isEmpty then .subset else .total
+      return (e, .fam (← elabFam sc m keys.getElems.toList gs.getElems.toList τ))
+    | stx =>
+      -- `"ℓ"? : τ`, matched by its kind, because a quotation reads `$l:str?` as one name
+      if stx.raw.isOfKind ``optField then
+        return (e, .fam (← elabOptField sc (← elabLabel ⟨stx.raw[0]⟩) ⟨stx.raw[3]⟩))
+      throwErrorAt stx "unexpected entry of a node type"
+  let mut root : Option (Root (List Clause)) := none
+  let mut fields : List (String × Ty) := []
+  let mut fams : List (Family Formula Ty) := []
+  let mut labels : List String := []
+  for (e, entry) in entries do
+    match entry with
+    | .root r =>
+      if root.isSome then throwErrorAt e "a node type has at most one root"
+      root := some r
+    | .field l τ =>
+      if labels.contains l then throwErrorAt e "duplicate field label '{l}'"
+      labels := l :: labels
+      fields := fields ++ [(l, τ)]
+    | .fam F =>
+      if let some l := F.optLabel? then
+        if labels.contains l then throwErrorAt e "duplicate field label '{l}'"
+        labels := l :: labels
+      fams := fams ++ [F]
+  return .node root fields fams
+
+/-- The root `@ : τ` (`required`) or `@? : τ`: `τ` must be a string type, `{ x : c | ψ }`, `c` or
+a string literal. -/
+partial def elabRoot (sc : Scope) (required : Bool) (τ : TSyntax `st_ty) :
+    CoreM (Root (List Clause)) := do
+  match ← elabTy sc τ with
+  | .refine x c ψs => return ⟨x, c, ψs, required⟩
+  | _ => throwErrorAt τ "the root of a node type holds a string, so its type must be a string \
+      type, such as str or \{ x : c | φ }"
 
 /-- `type X₁ = τ₁ … type Xₙ = τₙ in σ`: each `Xᵢ` is in scope in the definitions after it. -/
 partial def elabLets (sc : Scope) : List (TSyntax `st_typedef) → TSyntax `st_ty → CoreM Ty
@@ -321,6 +482,7 @@ partial def elabLets (sc : Scope) : List (TSyntax `st_typedef) → TSyntax `st_t
   | d :: ds, σ => do
     match d with
     | `(st_typedef| type $X:ident = $τ) =>
+      checkNotBuiltin X
       let τ ← elabTy sc τ
       let σ ← elabLets (sc.pushTy (identName X)) ds σ
       return .tlet (identName X) τ σ
@@ -346,6 +508,7 @@ def elabSortDefs (defs : List (TSyntax `st_sortdef)) : CoreM Scope := do
         | [c] => pure (X, ← elabStrSort sc c)
         | cs => pure (X, .union (← cs.mapM (elabStrSort sc)))
       | stx => throwErrorAt stx "unexpected sort definition"
+    checkNotBuiltin X
     if (sc.sorts.lookup (identName X)).isSome then
       throwErrorAt X "duplicate sort '{identName X}'"
     if let .error msg := checkStrSort c then

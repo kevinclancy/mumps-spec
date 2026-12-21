@@ -10,40 +10,46 @@
 \toprule
 File & Lines & Contents \\
 \midrule
-\code{SchemaTypes.lean} & 22 & root module; imports everything below \\
+\code{SchemaTypes.lean} & 23 & root module; imports everything below \\
 \code{SchemaTypes/Util.lean} & 38 & \code{Forall₂}, \code{all₂} and their correspondence \\
-\code{SchemaTypes/Surface/Syntax.lean} & 350 & abstract syntax, schemas, substitution \\
+\code{SchemaTypes/Surface/Syntax.lean} & 450 & abstract syntax, schemas, substitution \\
 \code{SchemaTypes/Surface/FunDep.lean} & 220 & functional dependencies, attribute closure \\
-\code{SchemaTypes/Surface/Sorts.lean} & 202 & approximations of string sorts \\
-\code{SchemaTypes/Surface/Context.lean} & 92 & predicate, sort and kind contexts, lookup, entailment \\
-\code{SchemaTypes/Surface/Judgments.lean} & 236 & the rules, as inductive propositions \\
-\code{SchemaTypes/Surface/Pretty.lean} & 243 & printing in the concrete syntax \\
-\code{SchemaTypes/Surface/Check.lean} & 393 & the kind checker \\
-\code{SchemaTypes/Surface/Correctness.lean} & 665 & the checker decides the judgments \\
-\code{SchemaTypes/Surface/Metatheory.lean} & 198 & subsorting and subkinding are preorders \\
-\code{SchemaTypes/Surface/DSL/Syntax.lean} & 175 & concrete syntax (syntax categories) \\
-\code{SchemaTypes/Surface/DSL/Elab.lean} & 498 & elaboration; \code{schema}, \code{\#kind}, \code{\#check\_schema}, \code{st\%} \\
+\code{SchemaTypes/Surface/Numbers.lean} & 318 & canonical numbers: tests, grammar, prefixes \\
+\code{SchemaTypes/Surface/Sorts.lean} & 348 & approximations of string sorts, fields of tuples \\
+\code{SchemaTypes/Surface/Context.lean} & 105 & predicate, sort and kind contexts, lookup, entailment \\
+\code{SchemaTypes/Surface/Judgments.lean} & 282 & the rules, as inductive propositions \\
+\code{SchemaTypes/Surface/Pretty.lean} & 342 & printing in the concrete syntax \\
+\code{SchemaTypes/Surface/Check.lean} & 511 & the kind checker \\
+\code{SchemaTypes/Surface/Correctness.lean} & 762 & the checker decides the judgments \\
+\code{SchemaTypes/Surface/Metatheory.lean} & 446 & subsorting and subkinding are preorders \\
+\code{SchemaTypes/Surface/DSL/Syntax.lean} & 227 & concrete syntax (syntax categories) \\
+\code{SchemaTypes/Surface/DSL/Elab.lean} & 661 & elaboration; \code{schema}, \code{\#kind}, \code{\#check\_schema}, \code{st\%} \\
 \code{SchemaTypes/Semantics/Instance.lean} & 206 & database instances, \code{SET}, \code{KILL} \\
-\code{SchemaTypes/Semantics/Types.lean} & 515 & semantics of types and schemas \\
-\code{SchemaTypes/Semantics/Sorts.lean} & 252 & semantics of string sorts and its properties \\
-\code{SchemaTypes/Semantics/Normal.lean} & 754 & normal forms, the normalizer and its correctness \\
-\code{SchemaTypes/Semantics/Observable.lean} & 580 & observability on normal forms, and its soundness \\
+\code{SchemaTypes/Semantics/Types.lean} & 624 & semantics of types and schemas \\
+\code{SchemaTypes/Semantics/Sorts.lean} & 476 & semantics of string sorts and its properties \\
+\code{SchemaTypes/Semantics/Normal.lean} & 1049 & normal forms, the normalizer and its correctness \\
+\code{SchemaTypes/Semantics/Observable.lean} & 707 & observability on normal forms, and its soundness \\
 \code{SchemaTypes/MUMPS/Basic.lean} & 165 & a MUMPS fragment and its semantics \\
 \code{SchemaTypes/MUMPS/Spec.lean} & 258 & functions and their specifications \\
 \code{SchemaTypes/MUMPS/Print.lean} & 117 & printing functions and specifications \\
-\code{SchemaTypes/MUMPS/Parse.lean} & 435 & parsing functions and specifications \\
+\code{SchemaTypes/MUMPS/Parse.lean} & 438 & parsing functions and specifications \\
 \code{SchemaTypes/MUMPS/Elab.lean} & 172 & \code{mumps\_func}, \code{mumps\_spec} \\
 \code{Examples/ECommerce.lean} & 148 & the e-commerce schema \\
-\code{Examples/Accept.lean} & 365 & accepted schemas \\
+\code{Examples/Accept.lean} & 367 & accepted schemas \\
 \code{Examples/Reject.lean} & 440 & rejected schemas with pinned messages \\
-\code{Examples/RoundTrip.lean} & 144 & printer round-trip tests \\
+\code{Examples/RoundTrip.lean} & 161 & printer round-trip tests \\
 \code{Examples/AddCard.lean} & 331 & \code{ADDCARD} meets its specification \\
 \code{Examples/OrderIndex.lean} & 438 & a secondary index; \code{REASSIGN} meets its specification \\
-\code{Examples/PackedKeys.lean} & 94 & tuple and union sorts for packed keys \\
+\code{Examples/PackedKeys.lean} & 117 & tuple and union sorts for packed keys \\
 \code{Examples/Appointments.lean} & 614 & every feature; \code{BOOK} and \code{CANCEL} meet their specifications \\
-\code{Examples/MUMPSNotation.lean} & 248 & MUMPS notation: round trips, errors \\
+\code{Examples/MUMPSNotation.lean} & 263 & MUMPS notation: round trips, errors \\
+\code{Examples/Nodes.lean} & 248 & node types: roots, labels, key families \\
+\code{Examples/Numbers.lean} & 134 & the sorts of canonical numbers \\
+\code{Examples/Fields.lean} & 240 & fields of tuples in formulas \\
+\code{Examples/Cases.lean} & 224 & refinements with cases \\
+\code{Examples/DataDictionary.lean} & 348 & the layout of FileMan's \code{\^{}DD} \\
 \midrule
-Total & 9{,}608 & \\
+Total & 13{,}018 & \\
 \bottomrule
 \end{tabular}
 \caption{Modules of the development}
@@ -61,19 +67,21 @@ uses LuaLaTeX.
 inductive HasKind (Δ : PCtx) : Ctx → KCtx → Ty → Kind → Prop
   /-- `K-Var` -/
   | var : Γ.lookup X = some κ → HasKind Δ Ω Γ (.var X) κ
-  /-- `K-Dict`: each guard is checked under the guards before it, and the value type under all of
-  them. Total and subset dictionaries are kinded alike: neither is populated, because no string
-  need satisfy the guards. -/
-  | dict : WfHyps Δ (.var x (.str c) :: Ω) gs →
-      HasKind Δ (Ctx.assume (.var x (.str c) :: Ω) gs) Γ.shift τ κ → κ ≤ .star →
-      HasKind Δ Ω Γ (.dict x c m gs τ) .star
-  /-- `K-Record`: `k f` is the kind of field `f`. -/
-  | record {k : String × Ty → Kind} :
-      fs ≠ [] → (fs.map Prod.fst).Nodup →
+  /-- `K-Node`: `k f` is the kind of field `f`, and `kf F` the kind of the value type of the key
+  family `F`. The root is a string refinement. In a key family, each guard is checked under the
+  guards before it, and the value type under all of them. A node type is populated if it must hold
+  a string at its root, or one of its fields is populated. Key families never make it populated,
+  because no string need satisfy their guards, and total and subset families are kinded alike. -/
+  | node {k : String × Ty → Kind} {kf : Family Formula Ty → Kind} :
+      (r.isSome || !fs.isEmpty || !Fs.isEmpty) = true → Root.Wf Δ Ω r →
+      (fs.map Prod.fst).Nodup →
       (∀ f ∈ fs, HasKind Δ Ω Γ f.2 (k f)) → (∀ f ∈ fs, k f ≤ .star) →
-      HasKind Δ Ω Γ (.record fs) (Kind.join (fs.map k))
-  /-- `K-Refine` -/
-  | refine : WfFormula Δ (.var x (.str c) :: Ω) φ → HasKind Δ Ω Γ (.refine x c φ) .starPlus
+      (∀ F ∈ Fs, F.c.Wf ∧ WfHyps Δ (.var F.x (.str F.c) :: Ω) F.guards) →
+      (∀ F ∈ Fs, HasKind Δ (Ctx.assume (.var F.x (.str F.c) :: Ω) F.guards) Γ.shift F.body
+        (kf F)) →
+      (∀ F ∈ Fs, kf F ≤ .star) →
+      Family.Separate (fs.map Prod.fst) Fs →
+      HasKind Δ Ω Γ (.node r fs Fs) (Kind.join (Kind.ofRoot r ++ fs.map k))
   /-- `K-IndAbs` -/
   | ilam : WfSort Δ Ω q → HasKind Δ (.var x q :: Ω) Γ.shift τ κ →
       HasKind Δ Ω Γ (.ilam x q τ) (.all x q κ)
@@ -105,24 +113,22 @@ def kindOf (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) : Ty → Except String Kind
     match Γ.lookup X with
     | some κ => pure κ
     | none => throw s!"unbound type variable #{X}"
-  | .dict x c _ gs τ => do
-    let Ω' : Ctx := Entry.var x (.str c) :: Ω
-    let loc := s!"in the dictionary over {Ω'.ppAtom Δ (.var 0)}"
-    within loc (checkHyps Δ Ω' gs)
-    let κ ← within loc (kindOf Δ (Ctx.assume Ω' gs) Γ.shift τ)
-    ensure (κ.le .star) s!"{loc}: the value type has kind {(Ctx.assume Ω' gs).ppKind Δ κ}, which \
-      is not a subkind of *"
-    pure .star
-  | .record fs => do
-    ensure (!fs.isEmpty) "a record must have at least one field"
-    ensure (decide (fs.map Prod.fst).Nodup) s!"the labels of the record \
-      {Ω.ppTy Δ Γ (.record fs)} are not distinct"
+  | .node r fs Fs => do
+    ensure (r.isSome || !fs.isEmpty || !Fs.isEmpty) "a record must have at least one field"
+    let loc := match r with
+      | some ⟨x, c, φ, _⟩ =>
+        if fs.isEmpty && Fs.isEmpty then s!"in the refinement {Ω.ppTy Δ Γ (.refine x c φ)}"
+        else s!"in the root {Ω.ppTy Δ Γ (.refine x c φ)}"
+      | none => ""
+    checkRoot Δ Ω loc r
+    ensure (decide (fs.map Prod.fst).Nodup) s!"the labels of \
+      {Ω.ppTy Δ Γ (.node r fs Fs)} are not distinct"
     let κs ← kindOfFields Δ Ω Γ fs
-    pure (Kind.join κs)
-  | .refine x c φ => do
-    within s!"in the refinement {Ω.ppTy Δ Γ (.refine x c φ)}" <|
-      checkFormula Δ (.var x (.str c) :: Ω) φ
-    pure .starPlus
+    kindOfFams Δ Ω Γ Fs
+    ensure (Family.separate (fs.map Prod.fst) Fs) s!"in {Ω.ppTy Δ Γ (.node r fs Fs)}: \
+      {Family.separateProblem (fs.map Prod.fst) Fs}, so a key of the node may belong to more than \
+      one entry"
+    pure (Kind.join (Kind.ofRoot r ++ κs))
   | .ilam x q τ => do
     checkSort Δ Ω q
     let κ ← kindOf Δ (.var x q :: Ω) Γ.shift τ
@@ -170,6 +176,23 @@ def kindOfFields (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) : List (String × Ty) → Ex
       a subkind of *"
     let κs ← kindOfFields Δ Ω Γ fs
     pure (κ :: κs)
+
+/-- Check the key families of a node type: each key sort is well formed, the guards are
+propositions, each under the ones before it, and the value type, under all of them, has a subkind
+of `*`. -/
+def kindOfFams (Δ : PCtx) (Ω : Ctx) (Γ : KCtx) : List (Family Formula Ty) → Except String Unit
+  | [] => pure ()
+  | ⟨x, c, m, gs, τ⟩ :: Fs => do
+    let Ω' : Ctx := Entry.var x (.str c) :: Ω
+    let loc := match Family.optLabel? ⟨x, c, m, gs, τ⟩ with
+      | some l => s!"in the optional field {l}"
+      | none => s!"in the dictionary over {Ω'.ppAtom Δ (.var 0)}"
+    within loc (checkStrSort c)
+    within loc (checkHyps Δ Ω' gs)
+    let κ ← within loc (kindOf Δ (Ctx.assume Ω' gs) Γ.shift τ)
+    ensure (κ.le .star) s!"{loc}: the value type has kind {(Ctx.assume Ω' gs).ppKind Δ κ}, which \
+      is not a subkind of *"
+    kindOfFams Δ Ω Γ Fs
 
 end
 \end{lean}

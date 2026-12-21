@@ -78,7 +78,8 @@ parameter is written as an anonymous abstraction \code{prf CustId(cust) => \ldot
 the body: the dictionary guard \code{CardId(cust, card)} is well formed only if a proof of
 \code{CustId(cust)} is available. Besides \code{str} and string literals, this development has a
 third string sort, \code{str+}, which admits the nonempty strings, the strings that can be MUMPS
-subscripts. The specification does not have it (\cref{sec:comparison}).
+subscripts. The specification does not have it (\cref{sec:comparison}). \Cref{sec:sorts} adds
+further string sorts.
 
 The top-level record has five fields. The field \code{customers} is a \emph{dictionary} whose keys
 \code{x} are strings that satisfy the guard \code{CustId(x)}. The value at key \code{x} has type

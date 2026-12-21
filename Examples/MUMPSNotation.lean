@@ -99,6 +99,21 @@ info: SPEC MOVE(x:str+,y:"gold") FOR S
 
 #guard roundTripSpec everything "S" everythingSpec
 
+/-- Parameters whose arguments are canonical numbers. -/
+def numberSpec : FuncSpec where
+  sorts := [("a", .num false), ("b", .num true)]
+  cases := [{ name := "only", requires := [.pred "P" [.var "a", .var "b"]] }]
+
+/--
+info: SPEC PACK(a:num,b:pos) FOR S
+ CASE only
+  REQUIRES P(a,b)
+-/
+#guard_msgs in
+#eval IO.println (Print.spec pack "S" numberSpec)
+
+#guard roundTripSpec pack "S" numberSpec
+
 /-! ## Errors in functions -/
 
 -- Errors are reported at their position in the text; the messages are pinned here.
@@ -186,14 +201,14 @@ SPEC ADDCARD(c,k,a,t) FOR ECommerce
   REQUIRES c
 "#
 
--- A sort is `str`, `str+`, a literal, or a sort that the schema defines.
+-- A sort is `str`, `str+`, `num`, `pos`, a literal, or a sort that the schema defines.
 /-- error: the schema ECommerce defines no sort int -/
 #guard_msgs in
 mumps_spec bad for addCard := r#"
 SPEC ADDCARD(c:int,k,a,t) FOR ECommerce
 "#
 
-/-- error: expected a sort (str, str+, a string literal or the name of a sort), found '+' -/
+/-- error: expected a sort (str, str+, num, pos, a string literal or the name of a sort), found '+' -/
 #guard_msgs in
 mumps_spec bad for addCard := r#"
 SPEC ADDCARD(c:+,k,a,t) FOR ECommerce

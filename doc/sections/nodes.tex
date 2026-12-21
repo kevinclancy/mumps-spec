@@ -1,0 +1,411 @@
+\section{Node types}
+\label{sec:nodes}
+
+The type formers of the specification describe a node of a MUMPS tree in one of three ways. A
+\emph{record} gives its children at a fixed set of labels. A \emph{dictionary} gives its children
+at the keys of one string sort, all with one value type. A \emph{refinement} gives the string stored
+at the node itself, and no children. Real globals mix the three. VistA FileMan's data dictionary,
+for instance, stores a header string at \code{\textasciicircum{}DD(f,0)} and also has children
+below it, and it keeps fixed subscripts such as \code{"B"} and \code{"IX"} next to the numeric
+subscripts of the fields of a file. None of these nodes has a type in the specification's
+language.
+
+\emph{Node types} replace the three formers by one. A node type lists the \emph{entries} of a
+node:
+\begin{lean}
+{ @ : σ,  ℓ₁ : τ₁, …, ℓₙ : τₙ,  [x₁ : c₁] gs₁ : σ₁, …, [xₘ : cₘ] in gsₘ : σₘ }
+\end{lean}
+\begin{itemize}
+\item a \emph{root} \code{@ :\ σ}, the string stored at the node itself, of the string type
+  $\sigma$ (\code{str}, a string literal, or a refinement \code{\{ x :\ c | ψ₁, …, ψₖ \}}). An
+  \emph{optional root} \code{@?\ :\ σ} may also be absent. A node has at most one root;
+\item \emph{fields} \code{ℓ :\ τ}, the child at the label $\ell$. A label that is not an identifier,
+  or that is a keyword, is written as a string literal, \code{"0" :\ τ}. Labels are distinct and
+  nonempty;
+\item \emph{optional fields} \code{ℓ? :\ τ} or \code{"0"? :\ τ}, for a child that may be absent. They
+  are a short form for a key family (\cref{sec:nodes-optional});
+\item \emph{key families} \code{[x :\ c] φ₁, …, φₖ :\ τ}, total, or subset with \code{in}, exactly
+  as the dictionaries of \cref{sec:dict-modes}, including several keys \code{[x, y]}, which
+  abbreviate a chain.
+\end{itemize}
+A dictionary is a node type with one key family, a record one with only fields, and a refinement
+one with only a required root. The concrete syntax for these is unchanged, and so are their kinds,
+their denotations and their normal forms. Every schema of the earlier sections elaborates to the
+same terms as before, with the same messages, which the test suite checks.
+
+\subsection{Abstract syntax}
+
+A root and a key family are structures, parameterized by the type of their conditions and, for a
+family, of its value type, so that types and normal forms share them:
+\begin{lean}
+structure Root (F : Type) where
+  x : String
+  c : StrSort
+  φ : F
+  required : Bool
+
+structure Family (G α : Type) where
+  x : String
+  c : StrSort
+  mode : DictMode
+  guards : List G
+  body : α
+
+inductive Ty where
+  | var (X : Nat)
+  | node (root : Option (Root (List Clause))) (fields : List (String × Ty))
+      (fams : List (Family Formula Ty))
+  | ilam … | plam … | tlam … | tapp … | iapp … | tlet …
+\end{lean}
+\code{Ty} is a nested inductive type through \code{List}, \code{Prod} and \code{Family}. Lean
+accepts it, derives \code{Repr} and \code{Lean.ToExpr} for it, and recursion through it is
+structural, provided that a function over the families destructures each family in its pattern,
+as \code{⟨x, c, m, gs, τ⟩ :: Fs}. The three special shapes are definitions:
+\begin{lean}
+@[match_pattern, reducible] def Ty.record (fields : List (String × Ty)) : Ty := .node none fields []
+@[match_pattern, reducible] def Ty.dict (x : String) (c : StrSort) (mode : DictMode)
+    (guards : List Formula) (body : Ty) : Ty :=
+  .node none [] [⟨x, c, mode, guards, body⟩]
+@[match_pattern, reducible] def Ty.refine (x : String) (c : StrSort)
+    (ψs : List Clause) : Ty :=
+  .node (some ⟨x, c, ψs, true⟩) [] []
+\end{lean}
+\code{match\_pattern} lets them appear in patterns, as in the printer. \code{reducible} lets the
+discrimination trees of \code{simp} see through them, so that a \code{simp} lemma stated for
+\code{Ty.dict} applies to a term built by the elaborator, which contains \code{Ty.node}.
+
+\subsection{Kinding}
+
+Rule \rulename{K-Node} (\cref{fig:kinding-rules}) checks the root as \rulename{K-Refine} checks a
+refinement, each field as \rulename{K-Record} does, and each family as \rulename{K-Dict} does. Its
+kind is $\populated$ if the root is required or a field is populated. Two premises are new.
+
+\paragraph{Separation.}
+A key of a node must belong to at most one entry. Otherwise the semantics would have to choose an
+entry for it, and the observability check (below) could not tell from a key what is stored there.
+\code{Family.Separate} requires that the discriminator of each family's key sort is disjoint from
+each label, and that the discriminators of the families are pairwise disjoint:
+\begin{lean}
+def Family.Separate {G α} (ls : List String) (Fs : List (Family G α)) : Prop :=
+  (∀ F ∈ Fs, ∀ l ∈ ls, F.c.disc.disjoint (.exact l.toList) = true) ∧
+    (Fs.map (·.c)).Pairwise (fun a b => a.disc.disjoint b.disc = true)
+\end{lean}
+This is the test that discriminates the alternatives of a union sort (\cref{sec:sorts}), applied
+to a label as the discriminator \code{exact} of a literal. \code{Disc.disjoint\_sound} makes it
+sound: no string is admitted by two sorts whose discriminators are disjoint. A family over
+\code{str} therefore cannot sit beside a label, and two families over \code{str} cannot sit
+together. A family whose keys begin with a fixed prefix can:
+\begin{lean}
+{ "count" : str, [a : tuple { t : "A" : ':', x : str }] : str,
+  [b : tuple { t : "B" : ':', x : str }] : str }
+\end{lean}
+is accepted, and \code{\{ "0" :\ str, [k :\ str] :\ str \}} is rejected with
+\begin{leanout}
+in { "0" : str, [k : str] : str }: the key sort str of the key family over k admits the
+label "0", so a key of the node may belong to more than one entry
+\end{leanout}
+
+\paragraph{Some entry.}
+A node type with no entry would denote the empty instance only. The specification forbids the
+empty record, and \rulename{K-Node} keeps that restriction, with the message of the empty record.
+
+\paragraph{The checker.}
+\code{kindOf} has one case for node types. It checks the root (with the message prefix
+``in the refinement'' when the node is a refinement, as before, and ``in the root'' otherwise),
+the labels, the fields with \code{kindOfFields}, the families with a new function
+\code{kindOfFams} in the same mutual block, and separation, with \code{Family.separate}, whose
+message names the first clash. The correctness proof follows the proof for records. A function
+\code{famKind} picks the kind that the checker computes for the value type of a family, to
+instantiate the function \code{kf} of \code{HasKind.node}, and a lemma \code{kindOf\_ok\_iff\_fams}
+in the mutual block of \code{kindOf\_ok\_iff} gives the induction hypothesis for the value types.
+
+\paragraph{The elaborator.}
+The concrete syntax has a category \code{st\_entry} with seven productions: \code{ℓ :\ τ},
+\code{"ℓ" :\ τ}, \code{"ℓ"? :\ τ}, \code{@ :\ τ}, \code{@?\ :\ τ}, \code{[keys] in gs :\ τ} and \code{[keys] gs :\ τ}.
+The brace form \code{\{ e₁, …, eₙ \}} replaces the separate brace forms of dictionaries and
+records. The elaborator rejects a second root (``a node type has at most one root''), a root
+whose type is not a string type, an empty label, and a duplicate label, at the entry that causes
+the error. The printer prints a node with only fields, only one family or only a required root as
+before, and any other node with its entries in the order root, fields, families. A label is
+quoted when it is not a simple identifier or is a keyword (\code{Pretty.ppLabel}).
+
+\subsection{Optional fields}
+\label{sec:nodes-optional}
+
+A subset family whose key sort is a literal, \code{[a :\ "AUDIT"] :\ τ}, has at most one key. If the
+key is present, its value belongs to $\tau$, so the family describes a field that may be absent. The
+short form \code{AUDIT? :\ τ} stands for this family, with an anonymous key:
+\[
+  \sem{\texttt{\{ }\ell\texttt{? : }\tau\texttt{ \}}} \;=\; \sdict{\_}{\lit{\ell}}{}{\sem{\tau}}
+\]
+and likewise beside other entries. The abstract syntax does not
+change, and neither do the rules, the semantics and the proofs. In particular, an optional field
+does not populate its node, and separation keeps its label apart from the key families beside it. A
+node can thus combine fields, optional fields and families:
+\begin{lean}
+schema Notes :=
+  predicates Note(n : pos) end
+  {
+    notes : {
+      "0"? : str,
+      [n : pos] Note(n) : {
+        text : str,
+        author? : str+,
+        "x-ref"? : { [k : pos] : { page? : num } },
+        tags? : { [t : str+] : "" }
+      }
+    }
+  }
+\end{lean}
+In Lean, a question mark can end an identifier, so \code{author?} is a single token. The elaborator
+takes the question mark off. A label that ends with a question mark must therefore be quoted, as in
+\code{"author?"\ :\ str}. After a string literal the question mark is a token of its own, which must
+follow the literal without a space.
+
+The anonymous key marks the short form. \code{Family.optLabel?}\ returns the label of a family that has
+one, and only the elaborator, the printers and the messages use it:
+\begin{itemize}
+\item the elaborator rejects an optional field whose label is already the label of a field or of
+  another optional field, with the message of a duplicate label;
+\item types and normal forms print the short form, and the printer does not merge an optional field
+  with the dictionary around it into a family with several keys. A family that was written out, with a
+  named key, prints as it was written;
+\item messages say ``in the optional field \code{a}'' instead of naming a dictionary, and describe a clash
+  with a family as they do for a field.
+\end{itemize}
+A predicate that guards a dictionary below an optional field is not observable there, since nothing
+is stored when the field is absent. The observability check says so:
+\begin{leanout}
+P is not observable: the dictionary at ^a(k) is guarded by P, but it is below the
+optional field "a", which may be absent
+\end{leanout}
+
+\subsection{Semantics}
+
+The root of a node type admits a value at the root of an instance as follows:
+\begin{lean}
+def Root.Sem {F : Type} (sat : String → F → Prop) : Option (Root F) → Option String → Prop
+  | none, v => v = none
+  | some r, none => r.required = false
+  | some r, some s => r.c.Admits s ∧ sat s r.φ
+\end{lean}
+The clause of \code{Ty.Mem} for node types replaces the clauses for dictionaries, records and
+refinements:
+\begin{lean}
+  | node {η δ r fs Fs I} :
+      Root.Sem (fun s ψs => ∀ ψ ∈ ψs, ψ.Holds ρ (.str s :: η)) r (I []) →
+      (∀ t, (I.sub t).Nonempty → t ∈ fs.map Prod.fst ∨
+        ∃ F ∈ Fs, t ≠ "" ∧ F.c.Admits t ∧ ∀ φ ∈ F.guards, φ.Holds ρ (.str t :: η)) →
+      (∀ f ∈ fs, Ty.Mem ρ η δ f.2 [] (I.sub f.1)) →
+      (∀ F ∈ Fs, ∀ t, F.c.Admits t → (∀ φ ∈ F.guards, φ.Holds ρ (.str t :: η)) →
+        F.mode.Covers I t → Ty.Mem ρ (.str t :: η) δ F.body [] (I.sub t)) →
+      Ty.Mem ρ η δ (.node r fs Fs) [] I
+\end{lean}
+The root constrains the value at the node. Each key present is a label, or a nonempty key of some
+family that satisfies the family's guards. Each field holds a member of its type, and each family
+covers what it must cover. For the special shapes the clause is equivalent to the old ones. A
+refinement's clause, ``$I$ is the leaf $s$'', follows from ``the root is $s$, and no key is
+present'' by \code{Instance.eq\_leaf\_iff}. The \code{simp} lemmas \code{Ty.Mem.dict\_nil},
+\code{record\_nil} and \code{refine\_nil} state the old clauses, with priority \code{high}, so that
+\code{simp} prefers them to the general lemma \code{Ty.Mem.node\_nil}. The proofs of the earlier
+sections, which unfold concrete schemas with \code{simp}, are unchanged.
+
+\subsection{Normal forms}
+
+\code{NTy} has the single constructor \code{node}, with roots whose conditions are lists of
+\code{NClause}, and with provenance. The root string of a node at depth $d$ is \code{key d}, the level
+at which the key of a family of that node also is; the root and the families are never in scope
+of each other, so the two uses do not clash. \code{nf} normalizes the root with
+\code{nfRoot}, the fields as before, and each family as it normalized a dictionary:
+\begin{lean}
+    | .node r fs Fs, [] => do
+      let σ' := SVal.str (.key ks.length) :: σ
+      let r' ← nfRoot σ' r
+      let fs' ← fs.mapM fun f => (nf Δ n ks σ δ src f.2 []).map (f.1, ·)
+      let Fs' ← Fs.mapM fun F => (resolveFormulas σ' F.guards).bind fun gs' =>
+        (nf Δ n (ks ++ [F.c]) σ' δ src F.body []).map fun b' => ⟨F.x, F.c, F.mode, gs', b'⟩
+      pure (.node r' fs' Fs' src)
+\end{lean}
+The node case of \code{nf\_iff} combines the cases for refinements, records and dictionaries. The
+keys premise needs one more lemma, \code{forall₂\_exists\_iff}: related lists satisfy related
+existentials. The normal form keeps the key sorts and the labels, so a normal form of a
+well-kinded schema still has separate families.
+
+\subsection{Observability}
+
+Observability (\cref{sec:observability}) reads a predicate off the data stored at a location. Two
+things change when a node may have labels and several families.
+
+\paragraph{Choosing a family.}
+A component of the tuple at a node selects a family: the first whose key sort includes the sort of
+the component's formal (\code{chooseFam}). The template is unchanged (\code{Seg.comp m} names a
+component, not a family), so the locations of the earlier schemas are the same.
+
+\paragraph{Exclusivity.}
+At a node with only one family, a key present is a key of that family, so it satisfies the
+family's guards; this gave the direction from the data to the tuple. At a node with a label
+\code{"0"}, \code{\$DATA(\textasciicircum{}patients(0))} may be 1 because of the field at
+\code{"0"}, whatever the predicate says. The walk therefore records, for each family on the path,
+whether its key sort is disjoint from the labels and from the other families' key sorts
+(\code{exclusive}), and \code{locCheck} requires it. The kind checker already guarantees it for
+well-kinded schemas, but the check is stated for any normal form. For the key to fall into the
+family's key sort, the tuple must lie in the domain of the predicate, so \code{Schema.observe} and
+\code{locCheck\_sound} now assume \code{sig.Dom ts} instead of \code{ts.length = sig.arity}. The
+assumption costs nothing in the other direction, where every tuple of the predicate lies in its
+domain.
+
+\paragraph{Populated nodes.}
+\code{pop} accepts a node with a required root, as it accepted a refinement, and a node with a
+populated field, as it accepted a record. A patient node \code{\{ @ :\ str, dob :\ str, … \}} is
+populated by its root even if \code{dob} were optional.
+
+\subsection{An example}
+
+\code{Examples/Nodes.lean} defines a register of patients:
+\begin{lean}
+schema Registry :=
+  sort PatCode = tuple { tag : "P" : '-', n : str+ }
+
+  predicates
+    PatId(p : PatCode)
+    Allergy(p : PatCode, a : str+ | PatId(p))
+  end
+
+  {
+    patients : {
+      @? : str,
+      "0" : { name : str, created : str },
+      [p : PatCode] PatId(p) : {
+        @ : str,
+        dob : str,
+        allergies : { [a : str+] Allergy(p, a) : { @ : str, "severity" : str } }
+      }
+    }
+  }
+\end{lean}
+The node \code{\textasciicircum{}patients} may hold a count, has a header \code{"0"}, and has a
+child for each patient. Patient codes begin with \code{P-}, so the family is separate from the
+label \code{"0"}. The schema is observable: \code{PatId} at
+\code{\textasciicircum{}patients(p)}, populated by the patient's name at the node itself, and
+\code{Allergy} at \code{\textasciicircum{}patients(p,"allergies",a)}. The file proves
+\begin{lean}
+theorem patId_iff {p : String} (hp : Registry.PatCode.Admits p) :
+    ρ.get 0 [p] ↔ glo.Active ["patients", p]
+
+theorem name_stored {p : String} (h : ρ.get 0 [p]) : ∃ s, glo ["patients", p] = some s
+\end{lean}
+for every $\rho \models \Delta$ and every conforming \code{glo}. The hypothesis \code{hp} of
+\code{patId\_iff} cannot be dropped, since \code{\textasciicircum{}patients(0)} may hold data. The
+second theorem unfolds the normal form with \code{NTy.Mem.node\_iff} and uses the required root of
+a patient node. The file also pins the messages of the rejected node types listed above, and
+\code{Registry} is one of the round-trip tests of the printer.
+
+\subsection{A second example: FileMan's data dictionary}
+\label{sec:nodes-dd}
+
+VA FileMan, the database system of VistA, keeps its schema in a global \code{\textasciicircum{}DD}.
+A separate note, \code{dd-translation.pdf}, explains its layout and what a schema can say about it.
+The schema \code{FileManDD} in \code{Examples/DataDictionary.lean} describes the logical
+core of \code{\textasciicircum{}DD} at the subscripts that FileMan uses. The entry of a file reads:
+\begin{lean}
+type FileDef = (f : num) => prf File(f) => {
+  "0" : {
+    @ : { h : FileHdr | true },
+    "NM" : { [nm : str+] FileName(f, nm) : "" },
+    "PT" : { [g : num, m : pos] File(g), Field(g, m), PointedBy(f, g, m) : str },
+    "IX" : { [x : str+, g : num, m : pos] File(g), Field(g, m), Xref(f, x, g, m) : str }
+  },
+  "B" : { [l : Label, n : pos] Field(f, n), Label(f, n, l) : str },
+  "GL" : { [node : Node, loc : Loc, n : pos] Field(f, n), Stored(f, n, node, loc) : str },
+  "IX" : { [n : pos] Field(f, n), Indexed(f, n) : str },
+  "RQ" : { [n : pos] Field(f, n), Required(f, n) : str },
+  "SB" : { [s : num, n : pos] Field(f, n), File(s), Sub(f, n, s) : "" },
+  [n : pos] Field(f, n) : (FieldDef f n)
+}
+\end{lean}
+The schema needs every kind of entry. The header \code{\textasciicircum{}DD(f,0)} holds a string and
+has children, so it has a root. The indexes and the header are labels beside the fields of the file,
+which are a key family. FileMan numbers fields with positive numbers such as \code{.01}, \code{1}
+and \code{2.5}. No common prefix tells them apart from \code{"0"}, but the sort \code{pos}
+does (\cref{sec:sorts-numbers}). Files have the sort \code{num}, because file \code{0} is the
+description of the data dictionary itself. The nodes of a field that are not always present are
+optional fields, as in \code{"AUDIT"? :\ \{ a :\ Audit | true \}}. The header of a field is a packed
+string whose first piece is the label of the field, and a formula about that piece
+(\cref{sec:sorts-proj}) says that it is the label recorded in the index \code{"B"}:
+\begin{lean}
+type FieldDef = (f : num) => prf File(f) => (n : pos) => prf Field(f, n) => {
+  "0" : { h : FieldHdr | Label(f, n, h.label),
+    case h.rest.pos of
+    | InMultiple m => Stored(f, n, h.rest.node, m)
+    | InPiece p => Stored(f, n, h.rest.node, p.piece)
+    | InChars c => Stored(f, n, h.rest.node, c.chars)
+    | Computed => true },
+  "1"? : (Multiple !{ "0" : { x : XrefHdr | File(x.file) }, "1"? : str, "2"? : str }),
+  …
+  "V"? : (Multiple !{ "0" : { v : VEntry | File(v.file) } })
+}
+\end{lean}
+The \code{case} (\cref{sec:sorts-cases}) is about where the field is stored. The fourth piece of the
+header is \code{node;position}, and the form of the position says what kind of field it is and what
+follows:
+\begin{lean}
+sort InMultiple = "0"
+sort InPiece = tuple '^' { piece : pos, transform : str }
+sort InChars = tuple '^' { chars : tuple 'E' { t : "", range : Piece }, transform : str }
+sort Computed = tuple '^' { blank : " ", code : str }
+sort Position = | InMultiple | InPiece | InChars | Computed
+sort FieldHdr = tuple '^' { label : Label, spec : Piece, ref : Piece,
+                            rest : tuple ';' { node : Node, pos : Position } }
+\end{lean}
+The position is \code{0} for a multiple, whose header ends there, a positive number for a field in a
+\code{\^{}}-piece, \code{E1,30} for one in the characters 1 to 30, and a blank for a computed field,
+which is not stored. In the first three cases the location must be the one in the index \code{"GL"}.
+
+All ten predicates are observable, at the locations where a FileMan programmer would look:
+\begin{leanout}
+File at ^DD(f)
+FileName at ^DD(f,"0","NM",nm)
+Field at ^DD(f,n)
+Label at ^DD(f,"B",l,n)
+Stored at ^DD(f,"GL",node,loc,n)
+Required at ^DD(f,"RQ",n)
+Indexed at ^DD(f,"IX",n)
+Sub at ^DD(f,"SB",s,n)
+PointedBy at ^DD(f,"0","PT",g,m)
+Xref at ^DD(f,"0","IX",x,g,m)
+\end{leanout}
+The file proves four theorems about a conforming global:
+\begin{lean}
+theorem field_iff {f n : String} (hf : isCanon false f.toList = true)
+    (hn : isCanon true n.toList = true) :
+    ρ.get 2 [f, n] ↔ glo.Active ["DD", f, n]
+
+theorem subscript_cases {f t : String} (hfile : ρ.get 0 [f])
+    (h : glo.Active ["DD", f, t]) :
+    ρ.get 2 [f, t] ∨ t ∈ ["0", "B", "GL", "IX", "RQ", "SB"]
+
+theorem header_label_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield : ρ.get 2 [f, n])
+    (hv : glo ["DD", f, n, "0"] = some v) :
+    glo.Active ["DD", f, "B", projStr [] (some '^') v, n]
+
+theorem header_location_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield : ρ.get 2 [f, n])
+    (hv : glo ["DD", f, n, "0"] = some v) (hs : ¬ FileManDD.Computed.Admits (position v)) :
+    glo.Active ["DD", f, "GL", node v, projStr [] (some '^') (position v), n]
+\end{lean}
+As for patients, the hypothesis on \code{n} is needed, because \code{\textasciicircum{}DD(f,0)}
+and \code{\textasciicircum{}DD(f,"B")} hold data and are not fields. The third theorem says that the
+header of a field and the index agree: \code{projStr [] (some '\^{}') v} is
+\code{\$PIECE(v,"\^{}",1)}, and it is a subscript of \code{\textasciicircum{}DD(f,"B")}. The fourth says
+the same of the location and the index \code{"GL"}. Here \code{node v} and \code{position v} are the
+parts of \code{\$PIECE(v,"\^{}",4)} before and after the semicolon, the latter with the pieces that
+follow it. The proof uses the fact that the four forms are all there are, so a position that is not
+that of a computed field has one of the first three. The schema does not relate the type of a
+field, such as \code{P200'}, to the index \code{"PT"}, because FileMan writes the type among other
+flags in any order (\cref{sec:sorts-cases}).
+
+\subsection{What node types leave out}
+
+Type-level unions, a type
+$\tau_1 \mid \tau_2$ whose members are those of either, were considered and deferred: they would
+reintroduce the existential choice that the semantics avoids (\cref{sec:mumps-types}), and the
+cases that motivate them are handled by key families whose sorts are discriminated.

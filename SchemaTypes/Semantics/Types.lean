@@ -1,4 +1,5 @@
 import SchemaTypes.Util
+import SchemaTypes.Surface.Numbers
 import SchemaTypes.Surface.Context
 import SchemaTypes.Semantics.Instance
 
@@ -23,11 +24,12 @@ pushes its argument onto `args`, and an abstraction pops it. A proof abstraction
 because proofs are irrelevant: a well-kinded application only reaches one after the context has
 discharged its proposition (rule `D-Prf`).
 
-Proper types denote sets of instances. The clauses follow `doc/sections/mumps.tex`. The keys of a
-dictionary satisfy its guards. A *total* dictionary must also cover every string that satisfies
-its guards: each has a value of the value type, which may be the empty instance. A *subset*
-dictionary covers only the keys present. There are no unions, so membership involves no
-existential choice of predicates: every declared predicate is interpreted by `ρ`.
+Proper types denote sets of instances. The clauses follow `doc/sections/mumps.tex`. A node type
+constrains the value at the root of the instance (`Root.Sem`), and its keys: each is a label of a
+field, or a key of a family, which satisfies the family's guards. A *total* family must also cover
+every string that satisfies its guards: each has a value of the value type, which may be the empty
+instance. A *subset* family covers only the keys present. There are no unions, so membership
+involves no existential choice of predicates: every declared predicate is interpreted by `ρ`.
 
 A schema denotes, for each interpretation `ρ` of its predicates, the set of instances that belong
 to its body: `S.Conforms ρ I`. The predicates are parameters, interpreted from outside, and
@@ -35,7 +37,7 @@ to its body: `S.Conforms ρ I`. The predicates are parameters, interpreted from 
 the sorts of its formals and satisfies its requirements. A predicate *variable* is read more weakly
 (`IdxSort.Sem`): its sorts are a domain, outside which it is unconstrained.
 
-`Ty.Mem` is an inductive relation. The `simp` lemmas `Ty.Mem.var_iff`, `Ty.Mem.dict_nil`, … unfold
+`Ty.Mem` is an inductive relation. The `simp` lemmas `Ty.Mem.var_iff`, `Ty.Mem.node_nil`, … unfold
 it one type former at a time, so `simp` turns the membership of an instance in a concrete schema
 into an ordinary formula.
 -/
@@ -64,6 +66,7 @@ inductive StrSort.Matches : StrSort → List Char → Prop
   | str : StrSort.Matches .str l
   | strPlus : l ≠ [] → StrSort.Matches .strPlus l
   | lit : l = s.toList → StrSort.Matches (.lit s) l
+  | num : isCanon pos l = true → StrSort.Matches (.num pos) l
   /-- The last field of a tuple. -/
   | field : StrSort.Matches c l → StrSort.Matches (.tuple x c []) l
   /-- A field of a tuple, its delimiter, and the rest of the tuple. -/
@@ -83,11 +86,45 @@ def StrSort.Admits (c : StrSort) (s : String) : Prop := c.Matches s.toList
   ⟨fun h => by cases h with | lit h => exact String.toList_inj.mp h,
    fun h => .lit (h ▸ rfl)⟩
 
+@[simp] theorem StrSort.admits_num (pos : Bool) (s : String) :
+    (StrSort.num pos).Admits s ↔ isCanon pos s.toList = true :=
+  ⟨fun h => by cases h with | num h => exact h, .num⟩
+
+/-- What follows the first occurrences of the characters `ds` in `l`, in order. -/
+def skipPast : List Char → List Char → List Char
+  | [], l => l
+  | δ :: ds, l => skipPast ds (l.dropWhile (· != δ)).tail
+
+/-- `l` up to the first occurrence of `δ`, or all of it for `none`. -/
+def upTo : Option Char → List Char → List Char
+  | none, l => l
+  | some δ, l => l.takeWhile (· != δ)
+
+/-- The field of the string `s` that comes after the delimiters `before` and before the delimiter
+`after`. If all the delimiters are `δ`, this is `$PIECE(s, δ, before.length + 1)` in MUMPS, except
+that the last field (`after = none`) extends to the end of the string. -/
+def projStr (before : List Char) (after : Option Char) (s : String) : String :=
+  String.ofList (upTo after (skipPast before s.toList))
+
+theorem skipPast_append : ∀ (ds ds' l : List Char),
+    skipPast (ds ++ ds') l = skipPast ds' (skipPast ds l)
+  | [], _, _ => rfl
+  | _ :: ds, ds', _ => skipPast_append ds ds' _
+
+/-- A field of the last field of a tuple is a field of the string: the delimiters are joined. -/
+theorem projStr_projStr (ds ds' : List Char) (after : Option Char) (s : String) :
+    projStr ds' after (projStr ds none s) = projStr (ds ++ ds') after s := by
+  simp [projStr, upTo, skipPast_append]
+
 /-- The value of an atom. -/
 def Atom.val (ρ : Interp) (η : Env) : Atom → Option Val
   | .var i => η[i]?
   | .glob i => some (.rel (ρ.get i))
   | .lit s => some (.str s)
+  | .proj e before after =>
+    match e.val ρ η with
+    | some (.str s) => some (.str (projStr before after s))
+    | _ => none
 
 /-- The strings denoted by a list of atoms, if they all denote strings. -/
 def Atom.strs (ρ : Interp) (η : Env) : List Atom → Option (List String)
@@ -107,6 +144,37 @@ def PredApp.Holds (ρ : Interp) (η : Env) (α : PredApp) : Prop :=
 def Formula.Holds (ρ : Interp) (η : Env) : Formula → Prop
   | .true => True
   | .app α => α.Holds ρ η
+
+mutual
+/-- `ρ; η ⊨ ψ`. In a `case`, the clauses of every branch whose sort admits the string must hold.
+The rule `CL-Case` ensures that there is exactly one (`Clause.holds_case`). -/
+def Clause.Holds (ρ : Interp) : Env → Clause → Prop
+  | η, .holds φ => φ.Holds ρ η
+  | η, .cases e bs =>
+    match e.val ρ η with
+    | some (.str s) => Clause.HoldBranches ρ η s bs
+    | _ => False
+/-- `ρ; η ⊨ ψ₁, …, ψₖ`. -/
+def Clause.HoldAll (ρ : Interp) : Env → List Clause → Prop
+  | _, [] => True
+  | η, ψ :: ψs => ψ.Holds ρ η ∧ Clause.HoldAll ρ η ψs
+/-- The clauses of the branches whose sorts admit `s` hold of `s`. -/
+def Clause.HoldBranches (ρ : Interp) : Env → String → List (Branch Clause) → Prop
+  | _, _, [] => True
+  | η, s, ⟨_, c, ψs⟩ :: bs =>
+    (c.Admits s → Clause.HoldAll ρ (.str s :: η) ψs) ∧ Clause.HoldBranches ρ η s bs
+end
+
+@[simp] theorem Clause.holdAll_iff {ρ : Interp} {η : Env} : ∀ {ψs : List Clause},
+    Clause.HoldAll ρ η ψs ↔ ∀ ψ ∈ ψs, ψ.Holds ρ η
+  | [] => by simp [Clause.HoldAll]
+  | _ :: ψs => by simp [Clause.HoldAll, Clause.holdAll_iff (ψs := ψs)]
+
+@[simp] theorem Clause.holdBranches_iff {ρ : Interp} {η : Env} {s : String} :
+    ∀ {bs : List (Branch Clause)}, Clause.HoldBranches ρ η s bs ↔
+      ∀ b ∈ bs, b.c.Admits s → ∀ ψ ∈ b.body, ψ.Holds ρ (.str s :: η)
+  | [] => by simp [Clause.HoldBranches]
+  | _ :: bs => by simp [Clause.HoldBranches, Clause.holdBranches_iff (bs := bs)]
 
 /-- The *domain* of a signature: the tuples whose components lie in the sorts of the formals. -/
 def PredSig.Dom (S : PredSig) (ts : List String) : Prop :=
@@ -180,32 +248,40 @@ def DictMode.Covers : DictMode → Instance → String → Prop
 @[simp] theorem DictMode.covers_subset {I t} :
     DictMode.subset.Covers I t ↔ (I.sub t).Nonempty := Iff.rfl
 
+/-- The root of a node type admits the value `v` at the root of an instance. With no root, there
+is no value. With a root `@ : {x : c | φ}`, there is a string of `c` that satisfies `φ` (read by
+`sat`), or, if the root is optional (`@?`), no value. -/
+def Root.Sem {F : Type} (sat : String → F → Prop) : Option (Root F) → Option String → Prop
+  | none, v => v = none
+  | some r, none => r.required = false
+  | some r, some s => r.c.Admits s ∧ sat s r.φ
+
+@[simp] theorem Root.sem_none {F : Type} {sat : String → F → Prop} {v : Option String} :
+    Root.Sem sat none v ↔ v = none := Iff.rfl
+@[simp] theorem Root.sem_some_none {F : Type} {sat : String → F → Prop} {r : Root F} :
+    Root.Sem sat (some r) none ↔ r.required = false := Iff.rfl
+@[simp] theorem Root.sem_some_some {F : Type} {sat : String → F → Prop} {r : Root F} {s : String} :
+    Root.Sem sat (some r) (some s) ↔ r.c.Admits s ∧ sat s r.φ := Iff.rfl
+
 /-- `I ∈ ⟦τ⟧_{ρ,η,δ}(args)`. See the module documentation. -/
 inductive Ty.Mem (ρ : Interp) : Env → List Closure → Ty → List Arg → Instance → Prop
   /-- A type variable denotes its definition. -/
   | var {η δ X τ η' δ' args I} :
       δ[X]? = some (.mk τ η' δ') → Ty.Mem ρ η' δ' τ args I → Ty.Mem ρ η δ (.var X) args I
-  /-- A dictionary: no value at the root; every key is a nonempty string (MUMPS has no empty
-  subscripts) that satisfies the guards; and every string that satisfies the guards and that the
-  dictionary must cover maps to a member of the value type.
-  For a total dictionary that is every string that satisfies the guards; for a subset dictionary,
-  every key present. -/
-  | dict {η δ x c m gs τ I} :
-      I [] = none →
-      (∀ t, (I.sub t).Nonempty → t ≠ "" ∧ c.Admits t ∧ ∀ φ ∈ gs, φ.Holds ρ (.str t :: η)) →
-      (∀ t, c.Admits t → (∀ φ ∈ gs, φ.Holds ρ (.str t :: η)) → m.Covers I t →
-        Ty.Mem ρ (.str t :: η) δ τ [] (I.sub t)) →
-      Ty.Mem ρ η δ (.dict x c m gs τ) [] I
-  /-- A record: no value at the root; every key is a label; and each field is a member of its
-  type. -/
-  | record {η δ fs I} :
-      I [] = none →
-      (∀ t, (I.sub t).Nonempty → t ∈ fs.map Prod.fst) →
+  /-- A node type: the root admits the value at the root of the instance; every key is a label
+  or belongs to a key family (a nonempty string, since MUMPS has no empty subscripts, of the
+  family's key sort, that satisfies its guards); each field is a member of its type; and every
+  string of a key family's sort that satisfies its guards and that the family must cover maps to a
+  member of its value type. A total family covers every such string; a subset family, every key
+  present. -/
+  | node {η δ r fs Fs I} :
+      Root.Sem (fun s ψs => ∀ ψ ∈ ψs, ψ.Holds ρ (.str s :: η)) r (I []) →
+      (∀ t, (I.sub t).Nonempty → t ∈ fs.map Prod.fst ∨
+        ∃ F ∈ Fs, t ≠ "" ∧ F.c.Admits t ∧ ∀ φ ∈ F.guards, φ.Holds ρ (.str t :: η)) →
       (∀ f ∈ fs, Ty.Mem ρ η δ f.2 [] (I.sub f.1)) →
-      Ty.Mem ρ η δ (.record fs) [] I
-  /-- A refinement: one string of the sort, satisfying the formula, stored at the root. -/
-  | refine {η δ x c φ s} :
-      c.Admits s → φ.Holds ρ (.str s :: η) → Ty.Mem ρ η δ (.refine x c φ) [] (Instance.leaf s)
+      (∀ F ∈ Fs, ∀ t, F.c.Admits t → (∀ φ ∈ F.guards, φ.Holds ρ (.str t :: η)) →
+        F.mode.Covers I t → Ty.Mem ρ (.str t :: η) δ F.body [] (I.sub t)) →
+      Ty.Mem ρ η δ (.node r fs Fs) [] I
   | ilam {η δ x q τ v args I} :
       q.Sem ρ η v → Ty.Mem ρ (v :: η) δ τ args I → Ty.Mem ρ η δ (.ilam x q τ) (.idx v :: args) I
   /-- Proofs are irrelevant, so a proof abstraction is transparent. -/
@@ -239,39 +315,65 @@ variable {ρ : Interp} {η : Env} {δ : List Closure} {args : List Arg} {I : Ins
   · intro h; cases h with | var h₁ h₂ => exact ⟨_, h₁, h₂⟩
   · rintro ⟨⟨τ, η', δ'⟩, h₁, h₂⟩; exact .var h₁ h₂
 
-@[simp] theorem dict_nil {x c m gs τ} :
+@[simp] theorem node_nil {r fs Fs} :
+    Ty.Mem ρ η δ (.node r fs Fs) [] I ↔
+      Root.Sem (fun s ψs => ∀ ψ ∈ ψs, ψ.Holds ρ (.str s :: η)) r (I []) ∧
+      (∀ t, (I.sub t).Nonempty → t ∈ fs.map Prod.fst ∨
+        ∃ F ∈ Fs, t ≠ "" ∧ F.c.Admits t ∧ ∀ φ ∈ F.guards, φ.Holds ρ (.str t :: η)) ∧
+      (∀ f ∈ fs, Ty.Mem ρ η δ f.2 [] (I.sub f.1)) ∧
+      (∀ F ∈ Fs, ∀ t, F.c.Admits t → (∀ φ ∈ F.guards, φ.Holds ρ (.str t :: η)) →
+        F.mode.Covers I t → Ty.Mem ρ (.str t :: η) δ F.body [] (I.sub t)) := by
+  constructor
+  · intro h; cases h with | node h₁ h₂ h₃ h₄ => exact ⟨h₁, h₂, h₃, h₄⟩
+  · rintro ⟨h₁, h₂, h₃, h₄⟩; exact .node h₁ h₂ h₃ h₄
+
+@[simp] theorem node_cons {r fs Fs a} : Ty.Mem ρ η δ (.node r fs Fs) (a :: args) I ↔ False :=
+  ⟨nofun, False.elim⟩
+
+/-! The derived forms unfold to the clauses of the separate type formers they replace. -/
+
+@[simp high] theorem dict_nil {x c m gs τ} :
     Ty.Mem ρ η δ (.dict x c m gs τ) [] I ↔
       I [] = none ∧
       (∀ t, (I.sub t).Nonempty → t ≠ "" ∧ c.Admits t ∧ ∀ φ ∈ gs, φ.Holds ρ (.str t :: η)) ∧
       (∀ t, c.Admits t → (∀ φ ∈ gs, φ.Holds ρ (.str t :: η)) → m.Covers I t →
         Ty.Mem ρ (.str t :: η) δ τ [] (I.sub t)) := by
-  constructor
-  · intro h; cases h with | dict h₁ h₂ h₃ => exact ⟨h₁, h₂, h₃⟩
-  · rintro ⟨h₁, h₂, h₃⟩; exact .dict h₁ h₂ h₃
+  simp [node_nil]
 
-@[simp] theorem dict_cons {x c m gs τ a} : Ty.Mem ρ η δ (.dict x c m gs τ) (a :: args) I ↔ False :=
-  ⟨nofun, False.elim⟩
-
-@[simp] theorem record_nil {fs} :
+@[simp high] theorem record_nil {fs} :
     Ty.Mem ρ η δ (.record fs) [] I ↔
       I [] = none ∧ (∀ t, (I.sub t).Nonempty → t ∈ fs.map Prod.fst) ∧
       ∀ f ∈ fs, Ty.Mem ρ η δ f.2 [] (I.sub f.1) := by
+  simp [node_nil]
+
+/-- An instance with a value at the root and no subtrees is a leaf. -/
+theorem _root_.SchemaTypes.Surface.Instance.eq_leaf_iff {I : Instance} {s : String} :
+    I = Instance.leaf s ↔ I [] = some s ∧ ∀ t, ¬ (I.sub t).Nonempty := by
   constructor
-  · intro h; cases h with | record h₁ h₂ h₃ => exact ⟨h₁, h₂, h₃⟩
-  · rintro ⟨h₁, h₂, h₃⟩; exact .record h₁ h₂ h₃
+  · rintro rfl; simp
+  · rintro ⟨h₁, h₂⟩
+    funext l
+    cases l with
+    | nil => simpa using h₁
+    | cons t l =>
+      have := Instance.not_nonempty_iff.mp (h₂ t)
+      change I.sub t l = (Instance.leaf s).sub t l
+      rw [this, Instance.leaf_sub]
 
-@[simp] theorem record_cons {fs a} : Ty.Mem ρ η δ (.record fs) (a :: args) I ↔ False :=
-  ⟨nofun, False.elim⟩
-
-@[simp] theorem refine_nil {x c φ} :
-    Ty.Mem ρ η δ (.refine x c φ) [] I ↔
-      ∃ s, I = Instance.leaf s ∧ c.Admits s ∧ φ.Holds ρ (.str s :: η) := by
+@[simp high] theorem refine_nil {x c ψs} :
+    Ty.Mem ρ η δ (.refine x c ψs) [] I ↔
+      ∃ s, I = Instance.leaf s ∧ c.Admits s ∧ ∀ ψ ∈ ψs, ψ.Holds ρ (.str s :: η) := by
+  have hk : (∀ t, (I.sub t).Nonempty → t ∈ ([] : List (String × Ty)).map Prod.fst ∨
+      ∃ F ∈ ([] : List (Family Formula Ty)), t ≠ "" ∧ F.c.Admits t ∧
+        ∀ φ ∈ F.guards, φ.Holds ρ (.str t :: η)) ↔ ∀ t, ¬ (I.sub t).Nonempty := by simp
+  rw [node_nil, hk]
+  simp only [Instance.eq_leaf_iff, List.not_mem_nil, false_imp_iff, implies_true, and_true]
   constructor
-  · intro h; cases h with | refine h₁ h₂ => exact ⟨_, rfl, h₁, h₂⟩
-  · rintro ⟨s, rfl, h₁, h₂⟩; exact .refine h₁ h₂
-
-@[simp] theorem refine_cons {x c φ a} : Ty.Mem ρ η δ (.refine x c φ) (a :: args) I ↔ False :=
-  ⟨nofun, False.elim⟩
+  · rintro ⟨h₁, h₂⟩
+    cases h : I [] with
+    | none => simp [h] at h₁
+    | some s => simp only [h, Root.sem_some_some] at h₁; exact ⟨s, ⟨rfl, h₂⟩, h₁⟩
+  · rintro ⟨s, ⟨h₁, h₂⟩, h₃⟩; simp only [h₁, Root.sem_some_some]; exact ⟨h₃, h₂⟩
 
 @[simp] theorem ilam_idx {x q τ v} :
     Ty.Mem ρ η δ (.ilam x q τ) (.idx v :: args) I ↔ q.Sem ρ η v ∧ Ty.Mem ρ (v :: η) δ τ args I := by
@@ -331,6 +433,11 @@ def Schema.Conforms (S : Schema) (ρ : Interp) (I : Instance) : Prop := Ty.Mem �
 @[simp] theorem Atom.val_glob (ρ : Interp) (η : Env) (i : Nat) :
     (Atom.glob i).val ρ η = some (.rel (ρ.get i)) := rfl
 @[simp] theorem Atom.val_lit (ρ : Interp) (η : Env) (s : String) : (Atom.lit s).val ρ η = some (.str s) := rfl
+@[simp] theorem Atom.val_proj (ρ : Interp) (η : Env) (e : Atom) (b : List Char) (a : Option Char) :
+    (Atom.proj e b a).val ρ η =
+      match e.val ρ η with
+      | some (.str s) => some (.str (projStr b a s))
+      | _ => none := rfl
 
 @[simp] theorem Atom.strs_nil (ρ : Interp) (η : Env) : Atom.strs ρ η [] = some [] := rfl
 @[simp] theorem Atom.strs_cons (ρ : Interp) (η : Env) (e : Atom) (es : List Atom) :
@@ -339,6 +446,8 @@ def Schema.Conforms (S : Schema) (ρ : Interp) (I : Instance) : Prop := Ty.Mem �
       | some (.str s), some ss => some (s :: ss)
       | _, _ => none := rfl
 
+@[simp] theorem Clause.holds_holds (ρ : Interp) (η : Env) (φ : Formula) :
+    (Clause.holds φ).Holds ρ η ↔ φ.Holds ρ η := by simp [Clause.Holds]
 @[simp] theorem Formula.holds_true (ρ : Interp) (η : Env) : Formula.true.Holds ρ η := trivial
 @[simp] theorem Formula.holds_app (ρ : Interp) (η : Env) (α : PredApp) :
     (Formula.app α).Holds ρ η ↔ α.Holds ρ η := Iff.rfl

@@ -9,12 +9,13 @@ sorts and union sorts, which come from the SchemaTypes2 implementation, describe
 
 The schema below records visits to clinics. A visit is packed as `clinic^yyyy-mm-dd`, and the
 party seen is a patient `P:id`, a member of staff `S:id`, or `anon`. Clinic codes and ids may not
-contain `^` or `:`, so that the delimiters split the keys unambiguously.
+contain `^` or `:`, so that the delimiters split the keys unambiguously. Every visit is to a clinic
+of the database: the guard `Clinic(v.clinic)` speaks about the first piece of the key.
 -/
 
 namespace Examples.PackedKeys
 
-open SchemaTypes.Surface SchemaTypes.Surface.DSL
+open SchemaTypes SchemaTypes.Surface SchemaTypes.Surface.DSL
 
 /-- Visits to clinics, keyed by packed strings. -/
 schema Visits :=
@@ -27,10 +28,32 @@ schema Visits :=
   sort Party = | Patient | Staff | "anon"
   predicates
     Clinic(c : Code)
-    Saw(v : Visit, p : Party)
+    Saw(v : Visit, p : Party | Clinic(v.clinic))
   end
   { clinics : { [c : Code] Clinic(c) : { name : str } },
-    visits : { [v : Visit, p : Party] Saw(v, p) : "*" } }
+    visits : { [v : Visit, p : Party] Clinic(v.clinic), Saw(v, p) : "*" } }
+
+theorem loc_clinic : Visits.locate 0 = [.field "clinics", .comp 0] := by decide
+
+/-- The clinic of a visit, `$PIECE(v,"^",1)`, is a subscript of `^clinics` with data below it. -/
+theorem visit_clinic {ρ : Interp} {glo : Instance} (hρ : ρ.Sat Visits.preds)
+    (hI : Visits.Conforms ρ glo) {v p : String} (h : glo.Active ["visits", v, p]) :
+    glo.Active ["clinics", projStr [] (some '^') v] := by
+  have hN := (Visits.conforms_iff Visits.normalize_eq hρ glo).mp hI
+  simp only [Visits.normalForm, NTy.Mem.record_iff] at hN
+  have hvisits := hN.2.2 _ (.tail _ (.head _))
+  rw [NTy.Mem.dict_iff] at hvisits
+  have h : (((glo.sub "visits").sub v).sub p).Nonempty := by simpa using h
+  obtain ⟨-, hadm, hg⟩ := hvisits.2.1 v h.of_sub
+  have hv := hvisits.2.2 v hadm hg trivial
+  rw [NTy.Mem.dict_iff] at hv
+  obtain ⟨-, -, hg⟩ := hv.2.1 p h
+  have hclinic : ρ.get 0 [projStr [] (some '^') v] := by
+    simp only [List.forall_mem_cons] at hg
+    simpa using hg.1
+  simpa [loc_clinic, Obs.Seg.inst] using
+    (Visits.observe Visits.observable hρ hI (i := 0) rfl
+      ((hρ.get (i := 0) (P := "Clinic") rfl).2.1 _ hclinic).1).mp hclinic
 
 /-! ## The sorts
 
@@ -38,7 +61,7 @@ schema Visits :=
 formed, `Visits.Visit.wf`. -/
 
 /--
-info: predicates Clinic(c : (str+ without '^', ':')) Saw(v : tuple '^' { clinic : (str+ without '^', ':'), day : tuple '-' { y : (str+ without '-'), m : (str+ without '-'), d : (str+ without '-') } }, p : (tuple ':' { kind : "P", id : (str+ without '^', ':') } | tuple ':' { kind : "S", id : (str+ without '^', ':') } | "anon")) end { clinics : { [c : (str+ without '^', ':')] Clinic(c) : { name : str } }, visits : { [v : tuple '^' { clinic : (str+ without '^', ':'), day : tuple '-' { y : (str+ without '-'), m : (str+ without '-'), d : (str+ without '-') } }, p : (tuple ':' { kind : "P", id : (str+ without '^', ':') } | tuple ':' { kind : "S", id : (str+ without '^', ':') } | "anon")] Saw(v, p) : "*" } }
+info: predicates Clinic(c : (str+ without '^', ':')) Saw(v : tuple '^' { clinic : (str+ without '^', ':'), day : tuple '-' { y : (str+ without '-'), m : (str+ without '-'), d : (str+ without '-') } }, p : (tuple ':' { kind : "P", id : (str+ without '^', ':') } | tuple ':' { kind : "S", id : (str+ without '^', ':') } | "anon") | Clinic(v.clinic)) end { clinics : { [c : (str+ without '^', ':')] Clinic(c) : { name : str } }, visits : { [v : tuple '^' { clinic : (str+ without '^', ':'), day : tuple '-' { y : (str+ without '-'), m : (str+ without '-'), d : (str+ without '-') } }, p : (tuple ':' { kind : "P", id : (str+ without '^', ':') } | tuple ':' { kind : "S", id : (str+ without '^', ':') } | "anon")] Clinic(v.clinic), Saw(v, p) : "*" } }
 -/
 #guard_msgs in
 #eval IO.println (toString Visits)

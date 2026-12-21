@@ -75,18 +75,30 @@ The core language and the translation to it are also out of scope for now.
   closed set, and the semantics reads them as constraints on the interpretation. With them a
   secondary index provably agrees with the records it indexes, and a function that moves an order
   to another customer is proven to maintain the index.
-\item \emph{Tuple and union sorts} (\cref{sec:sorts}). From SchemaTypes2 come string sorts for
+\item \emph{Tuple, union and number sorts} (\cref{sec:sorts}). From SchemaTypes2 come string sorts for
   packed strings: character-delimited tuples such as \code{tuple '\^{}' \{ clinic :\ Code, day :\ Day \}},
   prefix-discriminated unions such as \code{(Patient | Staff | "anon")}, and sorts that exclude
   characters, each a subsort of \code{str}, with named sort definitions. Formation rules make the
   tuples and unions what their names say, and theorems prove it: a string of a well-formed tuple
   splits at its delimiters in exactly one way, as \code{\$PIECE} reads it, and no string belongs to
-  two alternatives of a well-formed union.
+  two alternatives of a well-formed union. The sorts \code{num} and \code{pos} admit the canonical
+  numbers of MUMPS, and are told apart from other sorts by their form instead of a prefix.
+  Formulas can speak about the fields of a packed string, as in \code{Clinic(v.clinic)}, so a schema
+  can say that a piece of a key or of a stored string is a key elsewhere (\cref{sec:sorts-proj}).
+  A refinement can distinguish the alternatives of a union by cases, for strings in which a type code
+  determines the meaning of the rest (\cref{sec:sorts-cases}).
 \item \emph{An example with every feature} (\cref{sec:appointments}). A schema of clinic
   appointments uses tuple sorts, union sorts, a secondary index and a functional dependency. The
   function \code{BOOK} builds a packed key with the concatenation operator and books it, and
   \code{CANCEL} removes a booking and its index entry. Both are proven to meet their
   specifications, whose headers name the schema's sorts.
+\item \emph{Node types} (\cref{sec:nodes}), one type former that replaces the dictionary, the
+  record and the refinement of the specification. A node may hold a string at the node itself
+  (\code{@ :\ σ}, or optionally \code{@?\ :\ σ}), fields at labels, some of them optional (\code{ℓ? :\ τ}), and several key families,
+  which the kind checker requires to be separated by their key sorts. The semantics, the normal
+  forms, the observability check and their proofs cover node types; schemas written without them
+  mean what they meant before. An example describes the data dictionary of VA FileMan, whose
+  nodes have numeric subscripts beside fixed ones.
 \item \emph{A pretty printer} (\cref{sec:printing}) that turns nameless terms back into the
   concrete syntax and recovers the derived forms. Shadowed names are renamed in printed types and
   marked in error messages.
@@ -94,7 +106,7 @@ The core language and the translation to it are also out of scope for now.
   the F\# implementation, with pinned error messages, and round-trip tests for the printer.
 \end{itemize}
 
-The development has 9{,}608 lines of Lean in 32 files, including the examples and tests. It
+The development has 13{,}018 lines of Lean in 38 files, including the examples and tests. It
 requires Lean \code{v4.36.0} and nothing else; in particular it does not use Mathlib. It contains no
 \code{sorry}, and it does not use \code{native\_decide}. \Cref{sec:appendix} lists the modules.
 
@@ -119,7 +131,8 @@ and the F\# implementation. \Cref{sec:mumps} describes a first prototype of the 
 semantics of schemas over database instances, the observability of predicates, a small fragment
 of MUMPS, specifications of MUMPS functions in a MUMPS-like notation, parsers that let both be
 written in that notation, and a proof that one function meets its specification relative to the
-e-commerce schema.
+e-commerce schema. \Cref{sec:sorts} adds the string sorts of SchemaTypes2, \cref{sec:appointments}
+an example that uses every feature, and \cref{sec:nodes} node types.
 
 \paragraph{Conventions.}
 Rule names are set in small capitals (\rulename{K-IndApp}). Lean identifiers are set in typewriter

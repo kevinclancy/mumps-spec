@@ -53,7 +53,8 @@ The two kinds of name in a schema (\cref{sec:globals}) are interpreted separatel
   entries of $\Omega$ (\code{Env}).
 \end{itemize}
 The value of an atom is $\eta(i)$ for $\db{i}$, $\rho(i)$ for $\glob{i}$, and $s$ for a literal $s$.
-We write $\sem{e}$ for it. Formulas are interpreted as propositions:
+The value of a projection is the part of the string between its delimiters
+(\cref{sec:sorts-proj}). We write $\sem{e}$ for the value of $e$. Formulas are interpreted as propositions:
 \[
   \rho; \eta \models \true \qquad\qquad
   \rho; \eta \models e_0(e_1, \ldots, e_n) \iff
@@ -65,6 +66,8 @@ lists of characters (\code{StrSort.Matches}, \cref{sec:sorts-semantics}):
 \begin{array}{lcl}
 \sem{\str}_{\rho;\eta} & = & \mathrm{String} \qquad\qquad \sem{\lit{s}}_{\rho;\eta} \ =\ \{s\} \\
 \sem{\strplus}_{\rho;\eta} & = & \{ s \in \mathrm{String} \mid s \neq \texttt{""} \} \\
+\sem{\num}_{\rho;\eta} & = & \{ s \in \mathrm{String} \mid s \text{ is a canonical number} \} \\
+\sem{\pos}_{\rho;\eta} & = & \{ s \in \sem{\num}_{\rho;\eta} \mid s \text{ is positive} \} \\
 \sem{\tone{c}}_{\rho;\eta} & = & \sem{c}_{\rho;\eta} \\
 \sem{\tcons{c}{\delta}{t}}_{\rho;\eta} & = & \{ s\,\delta\,s' \mid s \in \sem{c}_{\rho;\eta},\ s' \in \sem{t}_{\rho;\eta} \} \\
 \sem{(c_1 \mid \cdots \mid c_n)}_{\rho;\eta} & = & \textstyle\bigcup_i \sem{c_i}_{\rho;\eta} \\
@@ -138,7 +141,7 @@ proposition. The proper types are interpreted with no pending arguments. Here $\
 are the keys of $I$ at the root.
 \[
 \begin{array}{lcl}
-\sem{\refine{a}{c}{\varphi}}_\eta & = & \{ \{[\,] \mapsto s\} \mid s \in \sem{c},\ (\eta, s) \models \varphi \} \\[3pt]
+\sem{\refine{a}{c}{\overline{\psi}}}_\eta & = & \{ \{[\,] \mapsto s\} \mid s \in \sem{c},\ (\eta, s) \models \overline{\psi} \} \\[3pt]
 \sem{\{\ell_1 : \tau_1, \ldots, \ell_n : \tau_n\}}_\eta & = &
   \{ I \mid I([\,]) \text{ undefined},\ \mathrm{keys}(I) \subseteq \{\overline{\ell}\},\
   \forall i.\ I / \ell_i \in \sem{\tau_i}_\eta \} \\[3pt]
@@ -150,9 +153,12 @@ are the keys of $I$ at the root.
   & & \phantom{\{ I \mid{}} \forall t \in \mathrm{keys}(I).\ I / t \in \sem{\tau}_{(\eta, t)} \}
 \end{array}
 \]
-The two dictionary clauses differ only in which strings must have a value of type $\tau$: every
-string that satisfies the guards (a \emph{total} dictionary), or only the keys present (a
-\emph{subset} dictionary). In Lean they are one constructor, whose last premise is guarded by
+These are the special cases of the one clause for node types (\cref{sec:nodes}), which
+\code{Ty.Mem} has instead of three: a node type constrains the value at the root, and each of its
+keys is a label or a key of one of its families. The two dictionary clauses differ only in which
+strings must have a value of type $\tau$: every string that satisfies the guards (a \emph{total}
+dictionary), or only the keys present (a \emph{subset} dictionary). In Lean they are one premise
+of the node clause, whose last premise is guarded by
 \code{m.Covers I t}, which is \code{True} for a total dictionary and ``$t$ is a key of $I$'' for a
 subset one. A key present is never the empty string, which MUMPS does not allow as a subscript
 (\cref{sec:observability}). There is no union, so membership involves no existential choice: every
@@ -161,7 +167,8 @@ in the denotation of its body, which has no free index or type variables:
 $\sem{S}_\rho = \sem{\tau_S}_{\emptyctx,\emptyset}()$ (\code{Schema.Conforms S ρ}).
 
 \code{Ty.Mem} is an inductive relation, since a type variable's clause continues with a term that
-is not a subterm. For each type former there is a \code{simp} lemma that unfolds it, so for a
+is not a subterm. For each type former there is a \code{simp} lemma that unfolds it, and for each
+of the three special shapes of node types one of high priority, so for a
 concrete schema \code{simp} turns $I \in \sem{S}_\rho$ into an ordinary formula. Proofs about a
 concrete schema instead unfold its normal form (\cref{sec:normal-forms}), which gives the same
 formula without evaluating type variables and applications. For the e-commerce schema, with $\rho$
@@ -226,27 +233,29 @@ A normal form has its own inductive type, so its shape is guaranteed by its type
 inductive NAtom where
   | key (ℓ : Nat)
   | lit (s : String)
+  | proj (a : NAtom) (before : List Char) (after : Option Char)
 
 structure NApp where
   pred : Nat
   args : List NAtom
 
 inductive NTy where
-  | dict (x : String) (c : StrSort) (mode : DictMode) (guards : List NApp) (body : NTy)
-      (src : List String)
-  | record (fields : List (String × NTy)) (src : List String)
-  | refine (x : String) (c : StrSort) (φ : List NApp) (src : List String)
+  | node (root : Option (Root (List NClause))) (fields : List (String × NTy))
+      (fams : List (Family NApp NTy)) (src : List String)
 \end{lean}
-The only index variables left are the keys of the enclosing dictionaries, and the string of a
-refinement. They are numbered by \emph{level}, from the root: \code{key 0} is the key of the
-outermost dictionary on the path, and the key of a dictionary (or the string of a refinement) below
-$d$ dictionaries is \code{key d}. Unlike a de Bruijn index, a level does not change when a binder is
+Every normal form is a node type (\cref{sec:nodes}). \code{NTy.dict}, \code{NTy.record} and
+\code{NTy.refine} are its special shapes, as for \code{Ty}. The only index variables left are the
+keys of the enclosing key families (dictionaries), and the string at the root of a node. They are
+numbered by \emph{level}, from the root: \code{key 0} is the key of the outermost dictionary on the
+path, and the key of a dictionary (or the root string of a node) below $d$ dictionaries is
+\code{key d}. Unlike a de Bruijn index, a level does not change when a binder is
 crossed. The only predicates left are the declared ones: every predicate variable has been
 instantiated by the predicate passed for it. So a guard is an \code{NApp}, a declared predicate
-applied to keys and literals. For example, the guard \code{CardId(cust, card)} of the dictionary
+applied to keys, literals, and fields of keys (\cref{sec:sorts-proj}). For example, the guard \code{CardId(cust, card)} of the dictionary
 \code{card} in \code{Customer} becomes $\code{CardId}(\code{key 0}, \code{key 1})$: \code{cust} is
 the key of \code{customers}, at level 0, and \code{card} is at level 1. A guard \code{true} is
-dropped, and a refinement has a list of formulas, empty for \code{true}.
+dropped, and a root has a list of clauses, empty for \code{true}. A clause is an \code{NApp} or a
+\code{case} (\code{NClause}, \cref{sec:sorts-cases}).
 
 \paragraph{Provenance.}
 Each node records \code{src}, the type definitions it was \emph{written in}, outermost first, such as
@@ -257,11 +266,14 @@ semantic clause looks at it.
 
 \paragraph{Semantics.}
 \code{NTy.Mem ρ keys N I} says that $I$ belongs to $N$, given the keys of the enclosing
-dictionaries, in level order. Its three clauses are those of \code{Ty.Mem} for dictionaries, records
-and refinements (\cref{sec:mumps-types}). A dictionary extends the keys at the end, so the key of a
+dictionaries, in level order. Its one clause is that of \code{Ty.Mem} for node types
+(\cref{sec:nodes}). The \code{simp} lemmas \code{NTy.Mem.dict\_iff}, \code{record\_iff} and
+\code{refine\_iff}, of high priority, unfold the special shapes to the clauses of the three type
+formers that node types replaced, so proofs about a schema written without node types see the same
+formulas as before. A dictionary extends the keys at the end, so the key of a
 dictionary below $d$ others is at position $d$. A guard $P(a_1, \ldots, a_n)$ holds of the keys when
 $\rho(P)$ holds of the strings of the atoms (\code{NApp.Holds}), where \code{key ℓ} is the $\ell$-th
-key and \code{lit s} is $s$.
+key, \code{lit s} is $s$, and \code{proj} takes the field of the string of its atom.
 
 \paragraph{The normalizer.}
 \code{nf} evaluates a type in environments, as the semantics does: it never substitutes. An index
@@ -275,7 +287,7 @@ inductive SVal where
 inductive NClosure where
   | mk (ty : Ty) (env : List SVal) (tenv : List NClosure) (src : List String)
 \end{lean}
-\code{pred i} stands for the relation $\rho(i)$, and \code{str a} for a key or a literal. The
+\code{pred i} stands for the relation $\rho(i)$, and \code{str a} for a key, a literal, or a field. The
 normalizer takes the sorts \code{ks} of the keys of the enclosing dictionaries (so the depth is
 \code{ks.length}), the environments, the provenance, the type and its pending arguments:
 \begin{lean}
@@ -305,8 +317,8 @@ def nf (Δ : PCtx) : Nat → List StrSort → List SVal → List NClosure → Li
       | _, _ => none
     | .record fs, [] =>
       (fs.mapM fun f => (nf Δ n ks σ δ src f.2 []).map (f.1, ·)).map (.record · src)
-    | .refine x c φ, [] =>
-      (resolveFormulas (.str (.key ks.length) :: σ) [φ]).map fun φs => .refine x c φs src
+    | .refine x c ψs, [] =>
+      (resolveClauses (.str (.key ks.length) :: σ) ψs).map fun ψs' => .refine x c ψs' src
     | _, _ => none
 \end{lean}
 Case by case:
@@ -320,12 +332,13 @@ Case by case:
 \item an index or type abstraction consumes the first pending argument. An index argument must
   first pass \code{argOk} (below);
 \item a dictionary binds its key to the next level, resolves its guards, and normalizes its value
-  type one level deeper; a record normalizes its fields; a refinement resolves its formula, with its
+  type one level deeper; a record normalizes its fields; a refinement resolves its clauses, with its
   string at the next level;
 \item anything else fails, for example a dictionary with pending arguments.
 \end{itemize}
 \code{resolveFormulas} turns a formula into an \code{NApp}. It fails unless the head is a declared
-predicate and the arguments are strings, which the kind checker ensures.
+predicate and the arguments are strings, which the kind checker ensures. \code{resolveClauses} does
+the same for the clauses of a refinement.
 
 \paragraph{Checking arguments.}
 The semantics of an index abstraction requires its argument to lie in the sort of the parameter
@@ -333,8 +346,9 @@ The semantics of an index abstraction requires its argument to lie in the sort o
 the abstraction, so the normalizer must establish the condition itself, or the normal form could have
 more members than the type. \code{argOk Δ ks σ q v} checks it symbolically:
 \begin{itemize}
-\item For a string sort $c$, the argument is a literal admitted by $c$, or a key whose sort in
-  \code{ks} is a subsort of $c$.
+\item For a string sort $c$, the sort of the argument is a subsort of $c$. The sort of a key is the
+  one in \code{ks}, and the sort of a field is computed from the sort of its atom
+  (\code{NAtom.sortIn}).
 \item For a predicate sort $S$, the argument is a declared predicate $P$, and each requirement of
   $S$ is a requirement of $P$, instantiated with the same formals. The formals are represented by
   the keys $d, \ldots, d + n - 1$, beyond the $d$ keys of the enclosing dictionaries. A requirement
@@ -592,16 +606,20 @@ schema on particular ones. It works on the tuple symbolically instead. Along a t
 dictionary at level $\ell$ is keyed by a component $t_{k_\ell}$ of the tuple, so a guard of the
 normal form, which mentions keys by level, becomes a statement about the tuple once each
 \code{key ℓ} is renamed to the component $k_\ell$. \code{walk n comps N π} follows the template
-$\pi$ through the normal form $N$, for a tuple of length $n$. \code{comps} are the components that
-key the dictionaries above.
+$\pi$ through the normal form $N$, for a tuple of length $n$ whose components have the sorts
+\code{sorts} of the formals. \code{comps} are the components that key the dictionaries above.
 \begin{itemize}
-\item At a record, with $\pi = \code{field l} :: \pi'$, it continues with the field $l$.
-\item At a dictionary, with $\pi = \code{comp k} :: \pi'$, it records a \emph{level} for the
-  dictionary, whose key is the component $t_k$, with its guards renamed to components. If $\pi'$ is
-  empty, it stops and returns the levels and the dictionary's value type. Otherwise it continues
-  with the value type.
-\item In any other case it fails, for example when a label is not a field of the record, or when
-  the template ends at a record.
+\item At a node, with $\pi = \code{field l} :: \pi'$, it continues with the field $l$.
+\item At a node, with $\pi = \code{comp k} :: \pi'$, it selects the key family whose key sort
+  includes the sort of $t_k$ (\code{chooseFam}; the first family if none does, so that the check
+  fails with a message about the key sort). It records a \emph{level} for that family, the
+  \emph{dictionary} on the path, whose key is the component $t_k$, with its guards renamed to
+  components. The level also records whether the family is \emph{exclusive} in its node: whether
+  its key sort is disjoint from the labels and from the key sorts of the other families
+  (\code{exclusive}). If $\pi'$ is empty, the walk stops and returns the levels and the family's
+  value type. Otherwise it continues with the value type.
+\item In any other case it fails, for example when a label is not a field of the node, or when
+  the template ends at a node.
 \end{itemize}
 \begin{lean}
 structure Level where
@@ -610,17 +628,23 @@ structure Level where
   comp : Nat
   guards : List NApp
   src : List String
+  excl : Bool
 
-def walk (n : Nat) (comps : List Nat) : NTy → List Seg → Option (List Level × NTy)
-  | .record fs _, .field l :: π =>
+def walk (n : Nat) (sorts : List StrSort) (comps : List Nat) :
+    NTy → List Seg → Option (List Level × NTy)
+  | .node _ fs _ _, .field l :: π =>
     match findField l fs with
-    | some N => walk n comps N π
+    | some N => walk n sorts comps N π
     | none => none
-  | .dict _ c m gs b src, .comp k :: π =>
-    let lv : Level := ⟨c, m, k, gs.map (renameApp (toComps (comps ++ [k]) n)), src⟩
-    match π with
-    | [] => some ([lv], b)
-    | _ :: _ => (walk n (comps ++ [k]) b π).map fun (lvs, N) => (lv :: lvs, N)
+  | .node _ fs Fs src, .comp k :: π =>
+    match chooseFam (sorts.getD k .str) Fs with
+    | some (pre, ⟨x, c, m, gs, b⟩, post) =>
+      let lv : Level := ⟨c, m, k, gs.map (renameApp (toComps (comps ++ [k]) n)), src,
+        exclusive (fs.map Prod.fst) (pre ++ post) ⟨x, c, m, gs, b⟩⟩
+      match π with
+      | [] => some ([lv], b)
+      | _ :: _ => (walk n sorts (comps ++ [k]) b π).map fun (lvs, N) => (lv :: lvs, N)
+    | none => none
   | _, _ => none
 \end{lean}
 \code{toComps comps n} sends the level $\ell$ to the component \code{comps[ℓ]}, and a level beyond
@@ -662,16 +686,15 @@ The value at the location must never be empty, because \code{\$DATA} sees only w
 \begin{lean}
 mutual
 def pop : NTy → Bool
-  | .refine .. => true
-  | .record fs _ => popFields fs
-  | .dict .. => false
+  | .node r fs _ _ => Root.req? r || popFields fs
 def popFields : List (String × NTy) → Bool
   | [] => false
   | (_, N) :: fs => pop N || popFields fs
 end
 \end{lean}
-A refinement denotes leaves, which hold a string. A record is nonempty if one of its fields is. A
-dictionary is never populated, because the empty instance is a member whenever no key is required.
+A node with a required root holds a string at the node itself; a refinement is such a node. A node
+is also nonempty if one of its fields is. Key families never populate a node, because the empty
+instance is a member of a family whenever no key is required.
 This is the kind $\populated$ of \cref{sec:kinds}, computed on the normal form, so that it sees
 through type variables and applications. ``Populated'' does not mean that the type has members,
 only that every member stores something (\code{pop\_sound}).
@@ -684,12 +707,13 @@ def locCheck (Δ : PCtx) (N : NTy) (i : Nat) (π : List Seg) : Bool :=
   | some (_, sig) =>
     let n := sig.arity
     let E := predApp i n :: sig.reqs.filterMap (resolveApp (formalEnv 0 n))
-    match walk n [] N π with
+    match walk n sig.sorts [] N π with
     | some (lvs, Nf) =>
       lvs.any (fun lv => lv.guards.contains (predApp i n)) &&
       (List.range n).all (fun m => lvs.any (·.comp == m)) &&
       lvs.all (fun lv => lv.mode == .total && decide (lv.comp < n) &&
-        StrSort.le (sig.sorts.getD lv.comp .str) lv.sort && lv.guards.all E.contains) &&
+        StrSort.le (sig.sorts.getD lv.comp .str) lv.sort && lv.excl &&
+        lv.guards.all E.contains) &&
       pop Nf
     | none => false
   | none => false
@@ -701,7 +725,8 @@ end, and the template is accepted when the following four conditions hold.
 \item \emph{Guarded}: some level has the predicate guard $P(t_0, \ldots, t_{n-1})$.
 \item \emph{Covered}: every component $t_m$ with $m < n$ is the key of some level.
 \item \emph{Open}: every level is total, and its key is a component $t_k$ with $k < n$ whose
-  formal's sort is a subsort of the key sort. Every guard of the level is justified.
+  formal's sort is a subsort of the key sort. The level is exclusive in its node. Every guard of
+  the level is justified.
 \item \emph{Populated}: \code{pop} holds of $N_f$.
 \end{enumerate}
 
@@ -723,25 +748,29 @@ theorem walk_forward (hn : ts.length = n) : ∀ (π : List Seg) (comps : List Na
 By condition~4 and \code{pop\_sound}, that sub-instance is nonempty, so $I$ is active at the
 location.
 
-\emph{From the data to the tuple.} Suppose $I$ is active at the location. Then every key along the
-location is present. In both modes the keys present in a dictionary satisfy its guards, and are
-nonempty strings:
+\emph{From the data to the tuple.} Suppose $I$ is active at the location, and that $\overline{t}$
+lies in the domain of $P$: each component is admitted by the sort of its formal. Then every key
+along the location is present. The key sort of each level admits its key, by the subsort in
+condition~3, so by exclusivity the key is not a label of the node, nor a key of another family. It
+is therefore a key of the level's family, which, in both modes, satisfies the family's guards and
+is a nonempty string:
 \begin{lean}
 theorem walk_backward (hn : ts.length = n) : ∀ (π : List Seg) (comps : List Nat) (N : NTy)
     (lvs : List Level) (Nf : NTy) (I : Instance),
-    walk n comps N π = some (lvs, Nf) → NTy.Mem ρ (keysOf ts comps) N I →
+    walk n sorts comps N π = some (lvs, Nf) → NTy.Mem ρ (keysOf ts comps) N I →
     (I.subPath (Seg.inst ts π)).Nonempty →
+    (∀ lv ∈ lvs, lv.excl = true ∧ lv.sort.Admits (ts.getD lv.comp "")) →
     ∀ lv ∈ lvs, (∀ a ∈ lv.guards, a.Holds ρ ts) ∧ ts.getD lv.comp "" ≠ ""
 \end{lean}
-By condition~1, one of these guards is $P(\overline{t})$. Conditions~3 and~4 are not needed in this
-direction. Condition~2 is needed in neither. It serves \code{observe\_nonempty}: every component is
+By condition~1, one of these guards is $P(\overline{t})$. Of condition~3 this direction needs the
+subsorts and exclusivity, but not totality or justified guards; condition~4 is not needed. Condition~2 is needed in neither. It serves \code{observe\_nonempty}: every component is
 a key, so every component is nonempty.
 
 The theorem \code{locCheck\_sound} combines the two directions for a database that belongs to the
 normal form. Then \code{Schema.conforms\_iff} transfers the result to the schema:
 \begin{theorem}[\code{locCheck\_sound}, \code{Schema.observe}]
 If \code{S.observable = true}, $\rho \models \Delta_S$ and $I \in \sem{S}_\rho$, then for every
-predicate $i$ of $S$ and every tuple $\overline{t}$ of its arity,
+predicate $i$ of $S$ and every tuple $\overline{t}$ in its domain,
 $\overline{t} \in \rho(i)$ if and only if $I$ is active at the location of $\overline{t}$.
 \end{theorem}
 In Lean:
@@ -749,9 +778,15 @@ In Lean:
 theorem Schema.observe {S : Schema} (hS : S.observable = true)
     {ρ : Interp} {I : Instance} (hρ : ρ.Sat S.preds) (hI : S.Conforms ρ I) {i : Nat} {P : String}
     {sig : PredSig} (hi : S.preds[i]? = some (P, sig)) {ts : List String}
-    (hts : ts.length = sig.arity) :
+    (hts : sig.Dom ts) :
     ρ.get i ts ↔ I.Active (Seg.inst ts (S.locate i))
 \end{lean}
+The hypothesis on the sorts of $\overline{t}$ replaced one on its length when node types were
+added. It is needed at a node that has labels or several families: in \code{Examples/Nodes.lean},
+\code{\textasciicircum{}patients(0)} holds data, but \code{0} is not a patient, and it is not a
+patient code either. For a tuple outside the domain the predicate is false, since every tuple of a
+declared predicate lies in its domain, while the location may hold data. A proof supplies the
+hypothesis with \code{simp} when the formals have the sort \code{str}, as in \code{AddCard.lean}.
 
 \paragraph{Why each condition is needed.}
 Each of conditions 1, 3 and 4 rules out a counterexample to the theorem. Each schema below is
@@ -870,7 +905,7 @@ of the path, distinct, and include every key of the path. The template then repl
 placeholder by the position of that key among the arguments:
 \begin{lean}
 def template (path : List Seg) (args : List NAtom) : Option (List Seg) :=
-  let keys := args.filterMap fun | .key ℓ => some ℓ | .lit _ => none
+  let keys := args.filterMap fun | .key ℓ => some ℓ | _ => none
   let levels := path.filterMap fun | .comp ℓ => some ℓ | .field _ => none
   if keys.length == args.length && keys.Nodup && levels.all (keys.contains ·) then
     some (path.map fun
@@ -1189,7 +1224,7 @@ literal, \code{""} stands for \code{"}. An expression is a literal, a variable, 
 concatenation \code{e\_f}, which associates to the left, as in MUMPS. Parentheses group, and the
 printer adds them only around a concatenation on the right of another. A specification is a header
 \code{SPEC NAME(params) FOR Schema}, where a parameter may have a sort (\code{x:str+},
-\code{x:str}, \code{x:"s"}, or \code{x:Name} for a sort \code{Name} that the schema defines),
+\code{x:str}, \code{x:num}, \code{x:pos}, \code{x:"s"}, or \code{x:Name} for a sort \code{Name} that the schema defines),
 followed by lines that each begin with a keyword: \code{CASE name}
 starts a case, and \code{REQUIRES}, \code{ADDS}, \code{REMOVES}, \code{PRESERVES} and
 \code{ENSURES} add comma-separated items to it. Indentation is not significant in

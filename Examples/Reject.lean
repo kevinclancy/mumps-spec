@@ -354,7 +354,7 @@ it. -/
 #guard_msgs in
 #eval match checkSchema
     { preds := [("P", { formals := [("a", .str)], reqs := [], fds := [⟨[], [0]⟩] })],
-      body := .record [("d", .dict "a" .str .total [.app ⟨.glob 0, [.var 0]⟩] (.refine "_" .str .true))] } with
+      body := .record [("d", .dict "a" .str .total [.app ⟨.glob 0, [.var 0]⟩] (.refine "_" .str []))] } with
   | .ok _ => IO.println "ok"
   | .error e => IO.println e
 

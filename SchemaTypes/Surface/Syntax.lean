@@ -44,8 +44,8 @@ the argument of an index application. Such applications are never needed, becaus
 
 namespace SchemaTypes.Surface
 
-/-- An atom is an index variable, a declared predicate, or a string literal. Atoms are the only
-indices that can be passed as arguments. -/
+/-- An atom is an index variable, a declared predicate, a string literal, or a field of an atom.
+Atoms are the only indices that can be passed as arguments. -/
 inductive Atom where
   /-- An index variable, as a de Bruijn index. -/
   | var (i : Nat)
@@ -53,6 +53,12 @@ inductive Atom where
   | glob (i : Nat)
   /-- A string literal. -/
   | lit (s : String)
+  /-- `e.ℓ`: a field of the packed string `e`, whose sort is a tuple. The field is given by the
+  delimiters that surround it: it comes after the first occurrences of the characters `before`, in
+  order, and extends to the first occurrence of `after`, or to the end if it is the last field. The
+  name `ℓ` that the schema author wrote is resolved to this position, because field names are only
+  documentation: subsorting ignores them, but keeps the delimiters. -/
+  | proj (e : Atom) (before : List Char) (after : Option Char)
   deriving DecidableEq, Repr, Inhabited
 
 /-- A predicate applied to all of its string arguments, `P(e₁, …, eₙ)`.
@@ -72,8 +78,8 @@ inductive Formula where
 
 /-- String sorts. Every string sort is a subsort of `str`.
 
-The last three formers are not in the specification; they come from the SchemaTypes2
-implementation, and describe strings that are packed out of smaller strings, as MUMPS programs
+`str+`, `num` and `pos` are not in the specification. The last three formers are not either; they
+come from the SchemaTypes2 implementation, and describe strings that are packed out of smaller strings, as MUMPS programs
 do with `$PIECE`. -/
 inductive StrSort where
   /-- `str`: all strings -/
@@ -83,6 +89,10 @@ inductive StrSort where
   | strPlus
   /-- `lit s`: only the string `s` -/
   | lit (s : String)
+  /-- `num`: the MUMPS canonical numbers, such as `0`, `-3` and `2.5`; or `pos`, the positive ones,
+  if `pos` (`isCanon`). These are the strings that MUMPS collates as numbers when they are
+  subscripts. -/
+  | num (pos : Bool)
   /-- `tuple { x₀ : c₀ : d₁, x₁ : c₁ : d₂, …, xₙ : cₙ }`: a character-delimited tuple, the strings
   `s₀ d₁ s₁ d₂ … sₙ` with each `sᵢ` of sort `cᵢ`. The field `x₀ : c₀` comes first, and `rest`
   holds each later field with the delimiter that precedes it. The field names are documentation:
@@ -105,6 +115,8 @@ def StrSort.decEq : (a b : StrSort) → Decidable (a = b)
   | .strPlus, .strPlus => isTrue rfl
   | .lit s, .lit t =>
     if h : s = t then isTrue (h ▸ rfl) else isFalse fun e => by injection e; contradiction
+  | .num p, .num q =>
+    if h : p = q then isTrue (h ▸ rfl) else isFalse fun e => by injection e; contradiction
   | .tuple x c r, .tuple x' c' r' =>
     if hx : x = x' then
       match StrSort.decEq c c', StrSort.decEqRest r r' with
@@ -122,6 +134,9 @@ def StrSort.decEq : (a b : StrSort) → Decidable (a = b)
       | isTrue hc => isTrue (by subst hc hcs; rfl)
       | isFalse hc => isFalse fun e => by injection e; contradiction
     else isFalse fun e => by injection e; contradiction
+  | .num _, .str | .num _, .strPlus | .num _, .lit _ | .num _, .tuple .. | .num _, .union _
+  | .num _, .without .. | .str, .num _ | .strPlus, .num _ | .lit _, .num _ | .tuple .., .num _
+  | .union _, .num _ | .without .., .num _
   | .str, .strPlus | .str, .lit _ | .str, .tuple .. | .str, .union _ | .str, .without .. 
   | .strPlus, .str | .strPlus, .lit _ | .strPlus, .tuple .. | .strPlus, .union _
   | .strPlus, .without .. | .lit _, .str | .lit _, .strPlus | .lit _, .tuple .. | .lit _, .union _
@@ -222,18 +237,72 @@ inductive DictMode where
   | subset
   deriving DecidableEq, Repr, Inhabited
 
+/-- A branch `| c x => ψ₁, …, ψₖ` of a `case`: the clauses `ψ₁, …, ψₖ` on a string `x` of sort
+`c`. The variable `x` is bound in them. The type `α` is that of clauses in types, and that of
+normalized clauses in normal forms. -/
+structure Branch (α : Type) where
+  x : String
+  c : StrSort
+  body : List α
+  deriving Repr, Inhabited
+
+/-- The union of the sorts of the branches of a `case`. -/
+def Branch.sort {α : Type} (bs : List (Branch α)) : StrSort := .union (bs.map (·.c))
+
+/-- A *clause* on the string of a refinement: a formula, or a `case` over the alternatives of a
+union. Clauses are not propositions of the index level: they cannot be guards or be proven, so
+nothing compares them. -/
+inductive Clause where
+  /-- `φ`: the formula holds. -/
+  | holds (φ : Formula)
+  /-- `case e of | c₁ x₁ => … | cₙ xₙ => …`: the clauses of the branch whose sort `cᵢ` admits the
+  string `e` hold of it. The sorts of the branches cover the sort of `e` and are discriminated by
+  prefixes, so exactly one branch applies. Its variable `xᵢ` stands for `e`, but has the smaller
+  sort `cᵢ`, so the fields that only this alternative has can be named. -/
+  | cases (e : Atom) (branches : List (Branch Clause))
+  deriving Repr, Inhabited
+
+/-- The *root* of a node type: the string stored at the node itself, `@ : {x : c | ψ₁, …, ψₖ}`, or
+`@? : {x : c | ψ₁, …, ψₖ}` if the node need not hold one. The string is a string `x` of sort `c`
+that satisfies the clauses; they bind `x`. The type `F` is a list of clauses in types, and a
+list of normalized clauses in normal forms. -/
+structure Root (F : Type) where
+  x : String
+  c : StrSort
+  φ : F
+  /-- Whether the node must hold a string (`@`) or may hold none (`@?`). -/
+  required : Bool
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A *key family* of a node type, `[x : c] φ₁, …, φₖ : τ` or `[x : c] in φ₁, …, φₖ : τ`: the
+keys `x` of sort `c` that satisfy the guards, each mapped to a member of the value type `τ`; `mode`
+says whether every such string is covered. The key `x` is bound in the guards and in `τ`. The types
+`G` of the guards and `α` of the value type are those of types or of normal forms. -/
+structure Family (G α : Type) where
+  x : String
+  c : StrSort
+  mode : DictMode
+  guards : List G
+  body : α
+  deriving Repr, Inhabited
+
+/-- The label of an *optional field* `ℓ? : τ`, the short form of the subset family `[_ : "ℓ"] : τ`,
+which has at most the key `ℓ`. The anonymous name tells the short form from a family that was
+written out. Only the printer and the error messages distinguish the two. -/
+def Family.optLabel? {G α : Type} : Family G α → Option String
+  | ⟨"_", .lit l, .subset, [], _⟩ => if l == "" then none else some l
+  | _ => none
+
 /-- Types. -/
 inductive Ty where
   /-- A type variable, as a de Bruijn index into the kind context. -/
   | var (X : Nat)
-  /-- `{[x : c] φ₁, …, φₖ : τ}` or `{[x : c] in φ₁, …, φₖ : τ}`: a dictionary whose keys are
-  strings `x` of sort `c` satisfying the guards; `mode` says whether every such string is covered.
-  Binds the index variable `x` in the guards and in `τ`. -/
-  | dict (x : String) (c : StrSort) (mode : DictMode) (guards : List Formula) (body : Ty)
-  /-- `{ℓ₁ : τ₁, …, ℓₙ : τₙ}`: a record. -/
-  | record (fields : List (String × Ty))
-  /-- `{x : c | φ}`: a string refinement. Binds the index variable `x` in `φ`. -/
-  | refine (x : String) (c : StrSort) (φ : Formula)
+  /-- `{ @ : ρ, ℓ₁ : τ₁, …, ℓₙ : τₙ, F₁, …, Fₘ }`: a *node type*. A node may hold a string, its
+  root `ρ`, and has children: one at each label `ℓᵢ`, and one at each key of each key family `Fⱼ`.
+  A record, a dictionary and a string refinement are the node types with only labels, only one
+  family, and only a root (`Ty.record`, `Ty.dict` and `Ty.refine`). -/
+  | node (root : Option (Root (List Clause))) (fields : List (String × Ty))
+      (fams : List (Family Formula Ty))
   /-- `(x : q) => τ`: index-to-type abstraction. Binds the index variable `x` in `τ`. -/
   | ilam (x : String) (q : IdxSort) (body : Ty)
   /-- `(b : prf φ) => τ`: proof abstraction. Binds no variable; `τ` is checked under `φ`. -/
@@ -247,6 +316,27 @@ inductive Ty where
   /-- `type X = τ in σ`: type definition. Binds the type variable `X` in `σ`. -/
   | tlet (X : String) (τ σ : Ty)
   deriving Repr, Inhabited
+
+/-! The record, the dictionary and the string refinement of the specification are node types of
+special shapes. They can be used as constructors and in patterns. -/
+
+/-- `{ℓ₁ : τ₁, …, ℓₙ : τₙ}`: a record, the node type with only labels. -/
+@[match_pattern, reducible] def Ty.record (fields : List (String × Ty)) : Ty := .node none fields []
+
+/-- `{[x : c] φ₁, …, φₖ : τ}` or `{[x : c] in φ₁, …, φₖ : τ}`: a dictionary, the node type with
+only one key family. -/
+@[match_pattern, reducible] def Ty.dict (x : String) (c : StrSort) (mode : DictMode)
+    (guards : List Formula) (body : Ty) : Ty :=
+  .node none [] [⟨x, c, mode, guards, body⟩]
+
+/-- `{x : c | ψ₁, …, ψₖ}`: a string refinement, the node type with only a required root. -/
+@[match_pattern, reducible] def Ty.refine (x : String) (c : StrSort) (ψs : List Clause) : Ty :=
+  .node (some ⟨x, c, ψs, true⟩) [] []
+
+/-- Whether a node type with root `r` must hold a string at its root. -/
+def Root.req? {F : Type} : Option (Root F) → Bool
+  | some r => r.required
+  | none => false
 
 /-- A predicate context `Δ`: the declared predicates of a schema, with their names and signatures,
 in declaration order. `Atom.glob i` refers to `Δ[i]`. The signature of `Δ[i]` may mention only
@@ -269,6 +359,13 @@ structure Schema where
 
 /-! ## Substitution of atoms for index variables -/
 
+/-- Shift the variable of an atom up by `k`. -/
+def Atom.shift (k : Nat) : Atom → Atom
+  | .var i => .var (i + k)
+  | .glob i => .glob i
+  | .lit s => .lit s
+  | .proj e b a => .proj (e.shift k) b a
+
 /-- A substitution maps each de Bruijn index to an atom. -/
 abbrev Subst := Nat → Atom
 
@@ -282,10 +379,7 @@ def shift (k : Nat := 1) : Subst := fun i => .var (i + k)
 /-- `σ.liftN n` is `σ` pushed under `n` binders: the `n` innermost variables are left alone, and
 the results of `σ` are shifted past them. -/
 def liftN (n : Nat) (σ : Subst) : Subst := fun i =>
-  if i < n then .var i
-  else match σ (i - n) with
-    | .var j => .var (j + n)
-    | e => e
+  if i < n then .var i else (σ (i - n)).shift n
 
 /-- `single e` instantiates the innermost binder with `e` and shifts the other variables down. -/
 def single (e : Atom) : Subst
@@ -304,6 +398,7 @@ def Atom.subst (σ : Subst) : Atom → Atom
   | .var i => σ i
   | .glob i => .glob i
   | .lit s => .lit s
+  | .proj e b a => .proj (e.subst σ) b a
 
 def PredApp.subst (σ : Subst) (α : PredApp) : PredApp :=
   ⟨α.head.subst σ, α.args.map (Atom.subst σ)⟩
@@ -342,9 +437,14 @@ def Kind.inst (κ : Kind) (e : Atom) : Kind := κ.subst (Subst.single e)
 contains `α`. -/
 def PredApp.inst (α : PredApp) (args : List Atom) : PredApp := α.subst (Subst.ofList args)
 
-/-- The join of the kinds of the fields of a record: `**` if some field is populated, and `*`
+/-- The join of the kinds of the fields of a node type: `**` if some field is populated, and `*`
 otherwise. -/
 def Kind.join (κs : List Kind) : Kind :=
   if Kind.starPlus ∈ κs then .starPlus else .star
+
+/-- What the root `r` contributes to the kind of a node type: a node that must hold a string is
+populated. The kind of a node type is the join of this and the kinds of its fields. -/
+def Kind.ofRoot {F : Type} (r : Option (Root F)) : List Kind :=
+  if Root.req? r then [.starPlus] else []
 
 end SchemaTypes.Surface

@@ -7,15 +7,16 @@ import SchemaTypes.Semantics.Sorts
 
 The body of a schema has a kind of at most `*`, mentions no free type or index variable, and its
 type definitions are not recursive. Evaluating its type variables, applications, abstractions and
-type definitions therefore leaves a *first-order* tree, built only from dictionaries, records and
-refinements. `NTy` is the type of these trees, so the shape is guaranteed by the type.
+type definitions therefore leaves a *first-order* tree, built only from node types (with
+dictionaries, records and refinements as special cases). `NTy` is the type of these trees, so the
+shape is guaranteed by the type.
 
 ## Variables in a normal form
 
-The only index variables left in a normal form are the keys of the enclosing dictionaries (and the
-string of a refinement). They are numbered by *level*, from the root: `NAtom.key 0` is the key of
-the outermost dictionary on the path, and the string of a refinement at depth `d` (below `d`
-dictionaries) is `NAtom.key d`. The declared predicates are the only predicates: every predicate
+The only index variables left in a normal form are the keys of the enclosing key families
+(dictionaries), and the string at the root of a node. They are numbered by *level*, from the root:
+`NAtom.key 0` is the key of the outermost family on the path, and the key of a family, or the root
+string of a node, at depth `d` (below `d` families) is `NAtom.key d`. The declared predicates are the only predicates: every predicate
 variable has been instantiated by one. A guard is therefore an `NApp`, a declared predicate applied
 to keys and literals.
 
@@ -47,10 +48,12 @@ namespace SchemaTypes.Surface
 
 /-! ## Normal forms -/
 
-/-- A string in a normal form: the key at a level, or a literal. -/
+/-- A string in a normal form: the key at a level, a literal, or a field of a string
+(`Atom.proj`). -/
 inductive NAtom where
   | key (ℓ : Nat)
   | lit (s : String)
+  | proj (a : NAtom) (before : List Char) (after : Option Char)
   deriving DecidableEq, Repr, Inhabited
 
 /-- A declared predicate applied to strings. -/
@@ -59,16 +62,35 @@ structure NApp where
   args : List NAtom
   deriving DecidableEq, Repr, Inhabited
 
-/-- Normal forms: first-order types. -/
-inductive NTy where
-  /-- A dictionary. Its key is at the level `d` of the number of dictionaries above it. -/
-  | dict (x : String) (c : StrSort) (mode : DictMode) (guards : List NApp) (body : NTy)
-      (src : List String)
-  | record (fields : List (String × NTy)) (src : List String)
-  /-- A refinement. Its string is at the level `d` of the number of dictionaries above it, and it
-  satisfies every formula of `φ` (none for `true`). -/
-  | refine (x : String) (c : StrSort) (φ : List NApp) (src : List String)
+/-- A clause of a root (`Clause`), normalized. The variable of a branch has been replaced by the
+string `a` that it stands for, so the branches bind nothing; its name is a hint for the printer. -/
+inductive NClause where
+  | holds (a : NApp)
+  | cases (a : NAtom) (branches : List (Branch NClause))
   deriving Repr, Inhabited
+
+/-- Normal forms: first-order types, all node types. The string at the root, and the key of a key
+family, are at the level `d` of the number of key families above the node; a root satisfies every
+clause of its list (none for `true`). -/
+inductive NTy where
+  | node (root : Option (Root (List NClause))) (fields : List (String × NTy))
+      (fams : List (Family NApp NTy)) (src : List String)
+  deriving Repr, Inhabited
+
+/-- A dictionary: a node with only one key family. -/
+@[match_pattern, reducible] def NTy.dict (x : String) (c : StrSort) (mode : DictMode)
+    (guards : List NApp) (body : NTy) (src : List String) : NTy :=
+  .node none [] [⟨x, c, mode, guards, body⟩] src
+
+/-- A record: a node with only fields. -/
+@[match_pattern, reducible] def NTy.record (fields : List (String × NTy)) (src : List String) :
+    NTy :=
+  .node none fields [] src
+
+/-- A refinement: a node with only a required root. -/
+@[match_pattern, reducible] def NTy.refine (x : String) (c : StrSort) (ψs : List NClause)
+    (src : List String) : NTy :=
+  .node (some ⟨x, c, ψs, true⟩) [] [] src
 
 /-! ## Semantics -/
 
@@ -76,62 +98,109 @@ inductive NTy where
 def NAtom.str (keys : List String) : NAtom → String
   | .key ℓ => keys.getD ℓ ""
   | .lit s => s
+  | .proj a before after => projStr before after (a.str keys)
 
 /-- `P(a₁, …, aₙ)` holds of the keys. -/
 def NApp.Holds (ρ : Interp) (keys : List String) (a : NApp) : Prop :=
   ρ.get a.pred (a.args.map (NAtom.str keys))
 
-/-- `I ∈ ⟦N⟧_{ρ,keys}`: the clauses of `Ty.Mem` for dictionaries, records and refinements. -/
+mutual
+/-- The normalized clause holds of the keys. The definition follows `Clause.Holds`. -/
+def NClause.Holds (ρ : Interp) (keys : List String) : NClause → Prop
+  | .holds a => a.Holds ρ keys
+  | .cases a bs => NClause.HoldBranches ρ keys (a.str keys) bs
+def NClause.HoldAll (ρ : Interp) (keys : List String) : List NClause → Prop
+  | [] => True
+  | ψ :: ψs => ψ.Holds ρ keys ∧ NClause.HoldAll ρ keys ψs
+def NClause.HoldBranches (ρ : Interp) (keys : List String) (s : String) :
+    List (Branch NClause) → Prop
+  | [] => True
+  | ⟨_, c, ψs⟩ :: bs =>
+    (c.Admits s → NClause.HoldAll ρ keys ψs) ∧ NClause.HoldBranches ρ keys s bs
+end
+
+@[simp] theorem NClause.holdAll_iff {ρ : Interp} {keys : List String} : ∀ {ψs : List NClause},
+    NClause.HoldAll ρ keys ψs ↔ ∀ ψ ∈ ψs, ψ.Holds ρ keys
+  | [] => by simp [NClause.HoldAll]
+  | _ :: ψs => by simp [NClause.HoldAll, NClause.holdAll_iff (ψs := ψs)]
+
+@[simp] theorem NClause.holdBranches_iff {ρ : Interp} {keys : List String} {s : String} :
+    ∀ {bs : List (Branch NClause)}, NClause.HoldBranches ρ keys s bs ↔
+      ∀ b ∈ bs, b.c.Admits s → ∀ ψ ∈ b.body, ψ.Holds ρ keys
+  | [] => by simp [NClause.HoldBranches]
+  | _ :: bs => by simp [NClause.HoldBranches, NClause.holdBranches_iff (bs := bs)]
+
+@[simp] theorem NClause.holds_holds {ρ : Interp} {keys : List String} {a : NApp} :
+    (NClause.holds a).Holds ρ keys ↔ a.Holds ρ keys := by simp [NClause.Holds]
+@[simp] theorem NClause.holds_cases {ρ : Interp} {keys : List String} {a : NAtom}
+    {bs : List (Branch NClause)} : (NClause.cases a bs).Holds ρ keys ↔
+      ∀ b ∈ bs, b.c.Admits (a.str keys) → ∀ ψ ∈ b.body, ψ.Holds ρ keys := by simp [NClause.Holds]
+
+/-- `I ∈ ⟦N⟧_{ρ,keys}`: the clause of `Ty.Mem` for node types. -/
 inductive NTy.Mem (ρ : Interp) : List String → NTy → Instance → Prop
-  | dict {keys x c m gs b src I} :
-      I [] = none →
-      (∀ t, (I.sub t).Nonempty → t ≠ "" ∧ c.Admits t ∧ ∀ a ∈ gs, a.Holds ρ (keys ++ [t])) →
-      (∀ t, c.Admits t → (∀ a ∈ gs, a.Holds ρ (keys ++ [t])) → m.Covers I t →
-        NTy.Mem ρ (keys ++ [t]) b (I.sub t)) →
-      NTy.Mem ρ keys (.dict x c m gs b src) I
-  | record {keys fs src I} :
-      I [] = none →
-      (∀ t, (I.sub t).Nonempty → t ∈ fs.map Prod.fst) →
+  | node {keys r fs Fs src I} :
+      Root.Sem (fun s φ => ∀ a ∈ φ, a.Holds ρ (keys ++ [s])) r (I []) →
+      (∀ t, (I.sub t).Nonempty → t ∈ fs.map Prod.fst ∨
+        ∃ F ∈ Fs, t ≠ "" ∧ F.c.Admits t ∧ ∀ a ∈ F.guards, a.Holds ρ (keys ++ [t])) →
       (∀ f ∈ fs, NTy.Mem ρ keys f.2 (I.sub f.1)) →
-      NTy.Mem ρ keys (.record fs src) I
-  | refine {keys x c φ src s} :
-      c.Admits s → (∀ a ∈ φ, a.Holds ρ (keys ++ [s])) →
-      NTy.Mem ρ keys (.refine x c φ src) (Instance.leaf s)
+      (∀ F ∈ Fs, ∀ t, F.c.Admits t → (∀ a ∈ F.guards, a.Holds ρ (keys ++ [t])) →
+        F.mode.Covers I t → NTy.Mem ρ (keys ++ [t]) F.body (I.sub t)) →
+      NTy.Mem ρ keys (.node r fs Fs src) I
 
 namespace NTy.Mem
 
 variable {ρ : Interp} {keys : List String} {I : Instance}
 
-@[simp] theorem dict_iff {x c m gs b src} :
+@[simp] theorem node_iff {r fs Fs src} :
+    NTy.Mem ρ keys (.node r fs Fs src) I ↔
+      Root.Sem (fun s φ => ∀ a ∈ φ, a.Holds ρ (keys ++ [s])) r (I []) ∧
+      (∀ t, (I.sub t).Nonempty → t ∈ fs.map Prod.fst ∨
+        ∃ F ∈ Fs, t ≠ "" ∧ F.c.Admits t ∧ ∀ a ∈ F.guards, a.Holds ρ (keys ++ [t])) ∧
+      (∀ f ∈ fs, NTy.Mem ρ keys f.2 (I.sub f.1)) ∧
+      (∀ F ∈ Fs, ∀ t, F.c.Admits t → (∀ a ∈ F.guards, a.Holds ρ (keys ++ [t])) →
+        F.mode.Covers I t → NTy.Mem ρ (keys ++ [t]) F.body (I.sub t)) := by
+  constructor
+  · intro h; cases h with | node h₁ h₂ h₃ h₄ => exact ⟨h₁, h₂, h₃, h₄⟩
+  · rintro ⟨h₁, h₂, h₃, h₄⟩; exact .node h₁ h₂ h₃ h₄
+
+/-! The derived forms unfold to the clauses of the separate type formers they replace. -/
+
+@[simp high] theorem dict_iff {x c m gs b src} :
     NTy.Mem ρ keys (.dict x c m gs b src) I ↔
       I [] = none ∧
       (∀ t, (I.sub t).Nonempty → t ≠ "" ∧ c.Admits t ∧ ∀ a ∈ gs, a.Holds ρ (keys ++ [t])) ∧
       (∀ t, c.Admits t → (∀ a ∈ gs, a.Holds ρ (keys ++ [t])) → m.Covers I t →
         NTy.Mem ρ (keys ++ [t]) b (I.sub t)) := by
-  constructor
-  · intro h; cases h with | dict h₁ h₂ h₃ => exact ⟨h₁, h₂, h₃⟩
-  · rintro ⟨h₁, h₂, h₃⟩; exact .dict h₁ h₂ h₃
+  simp [node_iff]
 
-@[simp] theorem record_iff {fs src} :
+@[simp high] theorem record_iff {fs src} :
     NTy.Mem ρ keys (.record fs src) I ↔
       I [] = none ∧ (∀ t, (I.sub t).Nonempty → t ∈ fs.map Prod.fst) ∧
       ∀ f ∈ fs, NTy.Mem ρ keys f.2 (I.sub f.1) := by
-  constructor
-  · intro h; cases h with | record h₁ h₂ h₃ => exact ⟨h₁, h₂, h₃⟩
-  · rintro ⟨h₁, h₂, h₃⟩; exact .record h₁ h₂ h₃
+  simp [node_iff]
 
-@[simp] theorem refine_iff {x c φ src} :
-    NTy.Mem ρ keys (.refine x c φ src) I ↔
-      ∃ s, I = Instance.leaf s ∧ c.Admits s ∧ ∀ a ∈ φ, a.Holds ρ (keys ++ [s]) := by
+@[simp high] theorem refine_iff {x c ψs src} :
+    NTy.Mem ρ keys (.refine x c ψs src) I ↔
+      ∃ s, I = Instance.leaf s ∧ c.Admits s ∧ ∀ ψ ∈ ψs, ψ.Holds ρ (keys ++ [s]) := by
+  have hk : (∀ t, (I.sub t).Nonempty → t ∈ ([] : List (String × NTy)).map Prod.fst ∨
+      ∃ F ∈ ([] : List (Family NApp NTy)), t ≠ "" ∧ F.c.Admits t ∧
+        ∀ a ∈ F.guards, a.Holds ρ (keys ++ [t])) ↔ ∀ t, ¬ (I.sub t).Nonempty := by simp
+  rw [node_iff, hk]
+  simp only [Instance.eq_leaf_iff, List.not_mem_nil, false_imp_iff, implies_true, and_true]
   constructor
-  · intro h; cases h with | refine h₁ h₂ => exact ⟨_, rfl, h₁, h₂⟩
-  · rintro ⟨s, rfl, h₁, h₂⟩; exact .refine h₁ h₂
+  · rintro ⟨h₁, h₂⟩
+    cases h : I [] with
+    | none => simp [h] at h₁
+    | some s => simp only [h, Root.sem_some_some] at h₁; exact ⟨s, ⟨rfl, h₂⟩, h₁⟩
+  · rintro ⟨s, ⟨h₁, h₂⟩, h₃⟩; simp only [h₁, Root.sem_some_some]; exact ⟨h₃, h₂⟩
 
 end NTy.Mem
 
 @[simp] theorem NAtom.str_key (keys : List String) (ℓ : Nat) :
     (NAtom.key ℓ).str keys = keys.getD ℓ "" := rfl
 @[simp] theorem NAtom.str_lit (keys : List String) (s : String) : (NAtom.lit s).str keys = s := rfl
+@[simp] theorem NAtom.str_proj (keys : List String) (a : NAtom) (b : List Char) (f : Option Char) :
+    (NAtom.proj a b f).str keys = projStr b f (a.str keys) := rfl
 @[simp] theorem NApp.holds_mk (ρ : Interp) (keys : List String) (i : Nat) (args : List NAtom) :
     NApp.Holds ρ keys ⟨i, args⟩ ↔ ρ.get i (args.map (NAtom.str keys)) := Iff.rfl
 
@@ -186,9 +255,14 @@ end Den
 The levels in an environment are those of the dictionaries already entered. So extending the keys
 with the key of a new dictionary does not change the value of anything in the environment. -/
 
+def NAtom.Scoped (d : Nat) : NAtom → Prop
+  | .key ℓ => ℓ < d
+  | .lit _ => True
+  | .proj a _ _ => a.Scoped d
+
 def SVal.Scoped (d : Nat) : SVal → Prop
-  | .str (.key ℓ) => ℓ < d
-  | _ => True
+  | .str a => a.Scoped d
+  | .pred _ => True
 
 mutual
 def NClosure.Scoped (d : Nat) : NClosure → Prop
@@ -202,9 +276,13 @@ def NArg.Scoped (d : Nat) : NArg → Prop
   | .idx v => v.Scoped d
   | .ty c => c.Scoped d
 
+theorem NAtom.Scoped.mono {d d' : Nat} (h : d ≤ d') : ∀ {a : NAtom}, a.Scoped d → a.Scoped d'
+  | .key ℓ, ha => by simp only [NAtom.Scoped] at ha ⊢; omega
+  | .lit _, _ => trivial
+  | .proj a _ _, ha => NAtom.Scoped.mono (a := a) h ha
+
 theorem SVal.Scoped.mono {d d' : Nat} (h : d ≤ d') : ∀ {v : SVal}, v.Scoped d → v.Scoped d'
-  | .str (.key ℓ), hv => by simp only [SVal.Scoped] at hv ⊢; omega
-  | .str (.lit _), _ => trivial
+  | .str _, hv => NAtom.Scoped.mono h hv
   | .pred _, _ => trivial
 
 mutual
@@ -226,12 +304,17 @@ section Stable
 
 variable {ρ : Interp} {keys : List String}
 
+theorem NAtom.str_append {d : Nat} (hd : keys.length = d) (ext : List String) :
+    ∀ {a : NAtom}, a.Scoped d → a.str (keys ++ ext) = a.str keys
+  | .key ℓ, ha => by
+    simp only [NAtom.Scoped] at ha
+    simp [List.getD_eq_getElem?_getD, List.getElem?_append_left (show ℓ < keys.length by omega)]
+  | .lit _, _ => rfl
+  | .proj a _ _, ha => by simp only [NAtom.str_proj, NAtom.str_append hd ext (a := a) ha]
+
 theorem SVal.den_append {d : Nat} (hd : keys.length = d) (ext : List String) :
     ∀ {v : SVal}, v.Scoped d → v.den ρ (keys ++ ext) = v.den ρ keys
-  | .str (.key ℓ), hv => by
-    simp only [SVal.Scoped] at hv
-    simp [SVal.den, List.getD_eq_getElem?_getD, List.getElem?_append_left (show ℓ < keys.length by omega)]
-  | .str (.lit _), _ => rfl
+  | .str a, hv => by simp only [SVal.den, NAtom.str_append hd ext (a := a) hv]
   | .pred _, _ => rfl
 
 theorem SVal.map_den_append {d : Nat} (hd : keys.length = d) (ext : List String) {σ : List SVal}
@@ -260,6 +343,10 @@ def resolveAtom (σ : List SVal) : Atom → Option SVal
   | .var i => σ[i]?
   | .glob i => some (.pred i)
   | .lit s => some (.str (.lit s))
+  | .proj e before after =>
+    match resolveAtom σ e with
+    | some (.str a) => some (.str (.proj a before after))
+    | _ => none
 
 /-- The strings of a list of atoms, if they all denote strings. -/
 def resolveArgs (σ : List SVal) : List Atom → Option (List NAtom)
@@ -285,20 +372,61 @@ def resolveFormulas (σ : List SVal) : List Formula → Option (List NApp)
     | some a, some as => some (a :: as)
     | _, _ => none
 
+mutual
+/-- The normal forms of a list of clauses. `true` is dropped. In a branch of a `case`, the
+variable denotes the string that the `case` is about. -/
+def resolveClauses (σ : List SVal) : List Clause → Option (List NClause)
+  | [] => some []
+  | ψ :: ψs =>
+    match resolveClause σ ψ, resolveClauses σ ψs with
+    | some as, some bs => some (as ++ bs)
+    | _, _ => none
+/-- The normal form of a clause, as a list: empty for `true`. -/
+def resolveClause (σ : List SVal) : Clause → Option (List NClause)
+  | .holds .true => some []
+  | .holds (.app α) => (resolveApp σ α).map fun a => [.holds a]
+  | .cases e bs =>
+    match resolveAtom σ e with
+    | some (.str a) => (resolveBranches σ a bs).map fun bs' => [.cases a bs']
+    | _ => none
+def resolveBranches (σ : List SVal) (a : NAtom) :
+    List (Branch Clause) → Option (List (Branch NClause))
+  | [] => some []
+  | ⟨x, c, ψs⟩ :: bs =>
+    match resolveClauses (.str a :: σ) ψs, resolveBranches σ a bs with
+    | some ψs', some bs' => some (⟨x, c, ψs'⟩ :: bs')
+    | _, _ => none
+end
+
 section Resolve
 
 variable {ρ : Interp} {keys : List String}
 
 theorem resolveAtom_val {σ : List SVal} {e : Atom} {v : SVal} (h : resolveAtom σ e = some v) :
     e.val ρ (σ.map (SVal.den ρ keys)) = some (v.den ρ keys) := by
-  cases e with
+  induction e generalizing v with
+  | proj e b a ih =>
+    simp only [resolveAtom] at h
+    split at h
+    · rename_i x hx
+      simp only [Option.some.injEq] at h; subst h
+      simp [ih hx, SVal.den]
+    · simp at h
   | var i => simp only [resolveAtom] at h; simp [Atom.val, h]
   | glob j => simp only [resolveAtom, Option.some.injEq] at h; subst h; rfl
   | lit s => simp only [resolveAtom, Option.some.injEq] at h; subst h; rfl
 
 theorem resolveAtom_scoped {d : Nat} {σ : List SVal} (hσ : ∀ v ∈ σ, v.Scoped d) {e : Atom}
     {v : SVal} (h : resolveAtom σ e = some v) : v.Scoped d := by
-  cases e with
+  induction e generalizing v with
+  | proj e b a ih =>
+    simp only [resolveAtom] at h
+    split at h
+    · rename_i x hx
+      simp only [Option.some.injEq] at h; subst h
+      have hx' : SVal.Scoped d (.str x) := ih hx
+      exact hx'
+    · simp at h
   | var i => exact hσ v (List.mem_of_getElem? h)
   | glob j => simp only [resolveAtom, Option.some.injEq] at h; subst h; trivial
   | lit s => simp only [resolveAtom, Option.some.injEq] at h; subst h; trivial
@@ -340,14 +468,72 @@ theorem resolveFormulas_holds {σ : List SVal} : ∀ {φs : List Formula} {as : 
       simp [resolveApp_holds ha, resolveFormulas_holds has]
     · simp at h
 
+mutual
+theorem resolveClauses_holds {σ : List SVal} : ∀ {ψs : List Clause} {as : List NClause},
+    resolveClauses σ ψs = some as →
+    ((∀ ψ ∈ ψs, ψ.Holds ρ (σ.map (SVal.den ρ keys))) ↔ ∀ a ∈ as, a.Holds ρ keys)
+  | [], as, h => by simp only [resolveClauses, Option.some.injEq] at h; subst h; simp
+  | ψ :: ψs, as, h => by
+    simp only [resolveClauses] at h
+    split at h
+    · rename_i as₁ as₂ h₁ h₂
+      simp only [Option.some.injEq] at h; subst h
+      simp only [List.forall_mem_cons, List.forall_mem_append, resolveClause_holds h₁,
+        resolveClauses_holds h₂]
+    · simp at h
+theorem resolveClause_holds {σ : List SVal} : ∀ {ψ : Clause} {as : List NClause},
+    resolveClause σ ψ = some as →
+    (ψ.Holds ρ (σ.map (SVal.den ρ keys)) ↔ ∀ a ∈ as, a.Holds ρ keys)
+  | .holds .true, as, h => by
+    simp only [resolveClause, Option.some.injEq] at h; subst h; simp
+  | .holds (.app α), as, h => by
+    simp only [resolveClause, Option.map_eq_some_iff] at h
+    obtain ⟨a, ha, rfl⟩ := h
+    simp [resolveApp_holds ha]
+  | .cases e bs, as, h => by
+    simp only [resolveClause] at h
+    split at h
+    · rename_i a ha
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨bs', hbs, rfl⟩ := h
+      have := resolveBranches_holds hbs
+      simp only [Clause.Holds, resolveAtom_val ha, SVal.den, List.mem_singleton, forall_eq,
+        NClause.Holds, this]
+    · simp at h
+theorem resolveBranches_holds {σ : List SVal} {a : NAtom} :
+    ∀ {bs : List (Branch Clause)} {bs' : List (Branch NClause)}, resolveBranches σ a bs = some bs' →
+    (Clause.HoldBranches ρ (σ.map (SVal.den ρ keys)) (a.str keys) bs ↔
+      NClause.HoldBranches ρ keys (a.str keys) bs')
+  | [], bs', h => by
+    simp only [resolveBranches, Option.some.injEq] at h; subst h
+    simp [Clause.HoldBranches, NClause.HoldBranches]
+  | ⟨x, c, ψs⟩ :: bs, bs', h => by
+    simp only [resolveBranches] at h
+    split at h
+    · rename_i ψs' bs'' h₁ h₂
+      simp only [Option.some.injEq] at h; subst h
+      have h₁ := resolveClauses_holds h₁
+      simp only [List.map_cons, SVal.den] at h₁
+      simp only [Clause.HoldBranches, NClause.HoldBranches, Clause.holdAll_iff,
+        NClause.holdAll_iff, h₁, resolveBranches_holds h₂]
+    · simp at h
+end
+
 end Resolve
 
 /-! ## Checking arguments -/
 
+/-- The sort of the string `a`, if the keys lie in the sorts `ks`. -/
+def NAtom.sortIn (ks : List StrSort) : NAtom → Option StrSort
+  | .key ℓ => if ℓ < ks.length then some (ks.getD ℓ .str) else none
+  | .lit s => some (.lit s)
+  | .proj a before after => (a.sortIn ks).bind (·.proj before after)
+
 /-- The string `a` lies in the sort `c`, if the keys lie in the sorts `ks`. -/
-def admitsAt (ks : List StrSort) : NAtom → StrSort → Bool
-  | .key ℓ, c => decide (ℓ < ks.length) && StrSort.le (ks.getD ℓ .str) c
-  | .lit s, c => StrSort.le (.lit s) c
+def admitsAt (ks : List StrSort) (a : NAtom) (c : StrSort) : Bool :=
+  match a.sortIn ks with
+  | some d => StrSort.le d c
+  | none => false
 
 /-- The environment of the requirements of a signature with `n` formals, at depth `d`: the formals
 are the keys `d, …, d + n - 1`, beyond those of the enclosing dictionaries. -/
@@ -374,6 +560,12 @@ def argOk (Δ : PCtx) (ks : List StrSort) (σ : List SVal) : IdxSort → SVal �
 
 /-! ## The normalizer -/
 
+/-- The normal form of the root of a node type. `σ'` is the environment extended with the string at
+the root. -/
+def nfRoot (σ' : List SVal) : Option (Root (List Clause)) → Option (Option (Root (List NClause)))
+  | none => some none
+  | some ⟨x, c, ψs, b⟩ => (resolveClauses σ' ψs).map fun ψs => some ⟨x, c, ψs, b⟩
+
 /-- Normalize `τ`, applied to `args`, at the depth `ks.length` (the sorts of the keys of the
 enclosing dictionaries). `σ` and `δ` are the environments, and `src` the provenance of `τ`. -/
 def nf (Δ : PCtx) : Nat → List StrSort → List SVal → List NClosure → List String → Ty →
@@ -395,15 +587,13 @@ def nf (Δ : PCtx) : Nat → List StrSort → List SVal → List NClosure → Li
     | .ilam _ q τ', .idx v :: args =>
       if argOk Δ ks σ q v then nf Δ n ks (v :: σ) δ src τ' args else none
     | .tlam _ _ τ', .ty c :: args => nf Δ n ks σ (c :: δ) src τ' args
-    | .dict x c m gs b, [] =>
-      let σ' := .str (.key ks.length) :: σ
-      match resolveFormulas σ' gs, nf Δ n (ks ++ [c]) σ' δ src b [] with
-      | some gs', some b' => some (.dict x c m gs' b' src)
-      | _, _ => none
-    | .record fs, [] =>
-      (fs.mapM fun f => (nf Δ n ks σ δ src f.2 []).map (f.1, ·)).map (.record · src)
-    | .refine x c φ, [] =>
-      (resolveFormulas (.str (.key ks.length) :: σ) [φ]).map fun φs => .refine x c φs src
+    | .node r fs Fs, [] => do
+      let σ' := SVal.str (.key ks.length) :: σ
+      let r' ← nfRoot σ' r
+      let fs' ← fs.mapM fun f => (nf Δ n ks σ δ src f.2 []).map (f.1, ·)
+      let Fs' ← Fs.mapM fun F => (resolveFormulas σ' F.guards).bind fun gs' =>
+        (nf Δ n (ks ++ [F.c]) σ' δ src F.body []).map fun b' => ⟨F.x, F.c, F.mode, gs', b'⟩
+      pure (.node r' fs' Fs' src)
     | _, _ => none
 
 /-- The default number of evaluation steps. -/
@@ -429,6 +619,12 @@ theorem forall₂_forall_iff {R : α → β → Prop} {P : α → Prop} {Q : β 
     ((∀ a ∈ l, P a) ↔ ∀ b ∈ l', Q b)
   | [], [], .nil => by simp
   | _ :: _, _ :: _, .cons h hs => by simp [hPQ _ _ h, forall₂_forall_iff hPQ hs]
+
+theorem forall₂_exists_iff {R : α → β → Prop} {P : α → Prop} {Q : β → Prop}
+    (hPQ : ∀ a b, R a b → (P a ↔ Q b)) : ∀ {l : List α} {l' : List β}, Forall₂ R l l' →
+    ((∃ a ∈ l, P a) ↔ ∃ b ∈ l', Q b)
+  | [], [], .nil => by simp
+  | _ :: _, _ :: _, .cons h hs => by simp [hPQ _ _ h, forall₂_exists_iff hPQ hs]
 
 theorem forall₂_map_fst {R : (String × α) → (String × β) → Prop}
     (h₁ : ∀ a b, R a b → a.1 = b.1) : ∀ {l : List (String × α)} {l' : List (String × β)},
@@ -475,15 +671,37 @@ theorem formalEnv_den {keys ts : List String} {d n : Nat} (hd : keys.length = d)
   rw [List.getElem?_append_right (by omega)]
   simp [List.getElem?_eq_getElem (by simpa using h₂)]
 
+theorem NAtom.sortIn_sound {ks : List StrSort} {keys : List String}
+    (hk : Forall₂ (fun s c => StrSort.Admits c s) keys ks) {a : NAtom} :
+    ∀ {c : StrSort}, a.sortIn ks = some c → c.Admits (a.str keys) := by
+  induction a with
+  | key ℓ =>
+    intro c h
+    simp only [NAtom.sortIn] at h
+    split at h
+    · rename_i hℓ
+      simp only [Option.some.injEq] at h; subst h
+      have hl := forall₂_length hk
+      exact forall₂_getD hk (by omega)
+    · simp at h
+  | lit s =>
+    intro c h
+    simp only [NAtom.sortIn, Option.some.injEq] at h; subst h
+    exact (StrSort.admits_lit s s).mpr rfl
+  | proj a b f ih =>
+    intro c h
+    simp only [NAtom.sortIn, Option.bind_eq_some_iff] at h
+    obtain ⟨d, hd, hc⟩ := h
+    exact StrSort.proj_admits hc (ih hd)
+
 theorem admitsAt_sound {ks : List StrSort} {keys : List String}
     (hk : Forall₂ (fun s c => StrSort.Admits c s) keys ks) {a : NAtom} {c : StrSort}
     (h : admitsAt ks a c = true) : c.Admits (a.str keys) := by
-  cases a with
-  | key ℓ =>
-    simp only [admitsAt, Bool.and_eq_true, decide_eq_true_eq] at h
-    have hl := forall₂_length hk
-    exact le_admits h.2 (forall₂_getD hk (by omega))
-  | lit s => exact le_admits (t := s) h ((StrSort.admits_lit s s).mpr rfl)
+  simp only [admitsAt] at h
+  split at h
+  · rename_i d hd
+    exact le_admits h (NAtom.sortIn_sound hk hd)
+  · simp at h
 
 /-- An argument that `argOk` accepts lies in the sort of the parameter. -/
 theorem argOk_sound (hρ : ρ.Sat Δ) {ks : List StrSort} {keys : List String}
@@ -614,69 +832,81 @@ theorem nf_iff (hρ : ρ.Sat Δ) : ∀ (n : Nat) (ks : List StrSort) (σ : List 
           rw [← nf_iff hρ n _ _ _ _ _ _ _ h keys hk hσ ⟨hc, hδ⟩
             (fun a ha => hargs a (List.mem_cons_of_mem _ ha)) I]
           simp [NArg.den, NClosure.denList]
-    | dict x c m gs b =>
+    | node r fs Fs =>
       cases args with
       | cons a args => simp [nf] at h
       | nil =>
-        simp only [nf] at h
-        split at h
-        · rename_i gs' b' hgs hb
-          simp only [Option.some.injEq] at h; subst h
-          have hσ' : ∀ v ∈ (SVal.str (.key ks.length) :: σ), v.Scoped (ks ++ [c]).length := by
-            intro v hv
-            rcases List.mem_cons.mp hv with rfl | hv
-            · simp [SVal.Scoped]
-            · exact (hσ v hv).mono (by simp)
-          have henv : ∀ t, (SVal.str (.key ks.length) :: σ).map (SVal.den ρ (keys ++ [t])) =
-              .str t :: σ.map (SVal.den ρ keys) := by
-            intro t
-            simp [SVal.den, SVal.map_den_append hl [t] hσ, ← hl]
-          have hguards : ∀ t, (∀ φ ∈ gs, φ.Holds ρ (.str t :: σ.map (SVal.den ρ keys))) ↔
-              ∀ a ∈ gs', a.Holds ρ (keys ++ [t]) := by
-            intro t
-            rw [← henv t]
-            exact resolveFormulas_holds hgs
-          simp only [List.map_nil, Ty.Mem.dict_nil, NTy.Mem.dict_iff, hguards]
-          refine and_congr Iff.rfl (and_congr Iff.rfl (forall_congr' fun t => ?_))
-          refine imp_congr_right fun hct => imp_congr_right fun _ => imp_congr_right fun _ => ?_
-          have := nf_iff hρ n _ _ _ _ _ _ _ hb (keys ++ [t]) (forall₂_append_single hk hct) hσ'
-            (hδ.mono (by simp)) (by simp) (I.sub t)
-          rw [← this, henv t, NClosure.denList_append hl [t] hδ]
-          simp
-        · simp at h
-    | record fs =>
-      cases args with
-      | cons a args => simp [nf] at h
-      | nil =>
-        simp only [nf, Option.map_eq_some_iff] at h
-        obtain ⟨fs', hfs, rfl⟩ := h
+        simp only [nf, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+          Option.some.injEq] at h
+        obtain ⟨r', hr, fs', hfs, Fs', hFs, rfl⟩ := h
+        have hσ' : ∀ d : StrSort, ∀ v ∈ (SVal.str (.key ks.length) :: σ),
+            v.Scoped (ks ++ [d]).length := by
+          intro d v hv
+          rcases List.mem_cons.mp hv with rfl | hv
+          · simp [SVal.Scoped, NAtom.Scoped]
+          · exact (hσ v hv).mono (by simp)
+        have henv : ∀ t, (SVal.str (.key ks.length) :: σ).map (SVal.den ρ (keys ++ [t])) =
+            .str t :: σ.map (SVal.den ρ keys) := by
+          intro t
+          simp [SVal.den, SVal.map_den_append hl [t] hσ, ← hl]
+        -- the root
+        have hroot : ∀ v, Root.Sem (fun s φs => ∀ φ ∈ φs, φ.Holds ρ (.str s :: σ.map (SVal.den ρ keys))) r v ↔
+            Root.Sem (fun s φs => ∀ a ∈ φs, a.Holds ρ (keys ++ [s])) r' v := by
+          cases r with
+          | none => simp only [nfRoot, Option.some.injEq] at hr; subst hr; simp
+          | some r₀ =>
+            obtain ⟨x, c, φs₀, b⟩ := r₀
+            simp only [nfRoot, Option.map_eq_some_iff] at hr
+            obtain ⟨φs, hφs, rfl⟩ := hr
+            intro v
+            cases v with
+            | none => simp
+            | some s =>
+              simp only [Root.sem_some_some]
+              refine and_congr Iff.rfl ?_
+              rw [← henv s, ← resolveClauses_holds hφs]
+        -- the fields
         have h₂ := mapM_some hfs
         have hlab : fs.map Prod.fst = fs'.map Prod.fst := by
           refine forall₂_map_fst (fun f f' hf => ?_) h₂
           simp only [Option.map_eq_some_iff] at hf
           obtain ⟨_, _, rfl⟩ := hf; rfl
-        simp only [List.map_nil, Ty.Mem.record_nil, NTy.Mem.record_iff, hlab]
-        refine and_congr Iff.rfl (and_congr Iff.rfl ?_)
-        refine forall₂_forall_iff (fun f f' hf => ?_) h₂
-        simp only [Option.map_eq_some_iff] at hf
-        obtain ⟨N', hN', rfl⟩ := hf
-        exact nf_iff hρ n _ _ _ _ _ _ _ hN' keys hk hσ hδ (by simp) _
-    | refine x c φ =>
-      cases args with
-      | cons a args => simp [nf] at h
-      | nil =>
-        simp only [nf, Option.map_eq_some_iff] at h
-        obtain ⟨φs, hφs, rfl⟩ := h
-        have henv : ∀ s, (SVal.str (.key ks.length) :: σ).map (SVal.den ρ (keys ++ [s])) =
-            .str s :: σ.map (SVal.den ρ keys) := by
-          intro s
-          simp [SVal.den, SVal.map_den_append hl [s] hσ, ← hl]
-        have hφ : ∀ s, φ.Holds ρ (.str s :: σ.map (SVal.den ρ keys)) ↔
-            ∀ a ∈ φs, a.Holds ρ (keys ++ [s]) := by
-          intro s
-          rw [← henv s, ← resolveFormulas_holds hφs]
+        -- the key families
+        have h₃ := mapM_some hFs
+        have hfam : ∀ (F : Family Formula Ty) (F' : Family NApp NTy),
+            (resolveFormulas (SVal.str (.key ks.length) :: σ) F.guards).bind (fun gs' =>
+              (nf Δ n (ks ++ [F.c]) (SVal.str (.key ks.length) :: σ) δ src F.body []).map
+                fun b' => (⟨F.x, F.c, F.mode, gs', b'⟩ : Family NApp NTy)) = some F' →
+            F'.c = F.c ∧ F'.mode = F.mode ∧
+            (∀ t, (∀ φ ∈ F.guards, φ.Holds ρ (.str t :: σ.map (SVal.den ρ keys))) ↔
+              ∀ a ∈ F'.guards, a.Holds ρ (keys ++ [t])) ∧
+            nf Δ n (ks ++ [F.c]) (SVal.str (.key ks.length) :: σ) δ src F.body [] =
+              some F'.body := by
+          intro F F' hF
+          simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hF
+          obtain ⟨gs', hgs, b', hb, rfl⟩ := hF
+          refine ⟨rfl, rfl, fun t => ?_, hb⟩
+          rw [← henv t]; exact resolveFormulas_holds hgs
+        simp only [List.map_nil, Ty.Mem.node_nil, NTy.Mem.node_iff, hlab]
+        refine and_congr (hroot _) (and_congr ?_ (and_congr ?_ ?_))
+        · refine forall_congr' fun t => imp_congr_right fun _ => or_congr Iff.rfl ?_
+          refine forall₂_exists_iff (fun F F' hF => ?_) h₃
+          obtain ⟨hc, -, hg, -⟩ := hfam F F' hF
+          rw [hc, hg t]
+        · refine forall₂_forall_iff (fun f f' hf => ?_) h₂
+          simp only [Option.map_eq_some_iff] at hf
+          obtain ⟨N', hN', rfl⟩ := hf
+          exact nf_iff hρ n _ _ _ _ _ _ _ hN' keys hk hσ hδ (by simp) _
+        · refine forall₂_forall_iff (fun F F' hF => ?_) h₃
+          obtain ⟨hc, hm, hg, hb⟩ := hfam F F' hF
+          rw [hc, hm]
+          refine forall_congr' fun t => imp_congr_right fun hct => ?_
+          rw [hg t]
+          refine imp_congr_right fun _ => imp_congr_right fun _ => ?_
+          have := nf_iff hρ n _ _ _ _ _ _ _ hb (keys ++ [t]) (forall₂_append_single hk hct)
+            (hσ' F.c) (hδ.mono (by simp)) (by simp) (I.sub t)
+          rw [← this, henv t, NClosure.denList_append hl [t] hδ]
           simp
-        simp [hφ]
 
 /-- **A schema and its normal form have the same members.** -/
 theorem _root_.SchemaTypes.Surface.Schema.conforms_iff {S : Schema} {fuel : Nat} {N : NTy}
@@ -697,12 +927,52 @@ namespace NTy
 
 open Pretty
 
-def ppAtom (names : List String) : NAtom → String
-  | .key ℓ => names.getD ℓ s!"#{ℓ}"
-  | .lit s => s.quote
+/-- An atom, with its sort if it is known. `names` are the keys in scope, by level, and `aliases`
+the variables of the enclosing branches of `case`s, with the strings that they stand for. -/
+def ppAtomSort (names : List Var) (aliases : List (NAtom × Var)) (a : NAtom) :
+    String × Option StrSort :=
+  match aliases.lookup a with
+  | some v => (v.name, v.sort)
+  | none =>
+    match a with
+    | .key ℓ =>
+      match names[ℓ]? with
+      | some v => (v.name, v.sort)
+      | none => (s!"#{ℓ}", none)
+    | .lit s => (s.quote, some (.lit s))
+    | .proj a before after =>
+      let (x, c) := ppAtomSort names aliases a
+      ppProj x c before after
 
-def ppApp (G names : List String) (a : NApp) : String :=
-  s!"{G.getD a.pred s!"#g{a.pred}"}({", ".intercalate (a.args.map (ppAtom names))})"
+def ppAtom (names : List Var) (a : NAtom) (aliases : List (NAtom × Var) := []) : String :=
+  (ppAtomSort names aliases a).1
+
+def ppApp (G : List String) (names : List Var) (a : NApp) (aliases : List (NAtom × Var) := []) :
+    String :=
+  s!"{G.getD a.pred s!"#g{a.pred}"}({", ".intercalate (a.args.map (ppAtom names · aliases))})"
+
+mutual
+/-- A clause, printed as `Pretty.ppClause` does. -/
+def ppClause (G : List String) (names : List Var) (aliases : List (NAtom × Var)) (last : Bool) :
+    NClause → String
+  | .holds a => ppApp G names a aliases
+  | .cases a bs =>
+    let body := s!"case {ppAtom names a aliases} of{ppBranches G names aliases a bs}"
+    if last then body else s!"({body})"
+def ppClauses (G : List String) (names : List Var) (aliases : List (NAtom × Var)) (last : Bool) :
+    List NClause → String
+  | [] => "true"
+  | [ψ] => ppClause G names aliases last ψ
+  | ψ :: ψs => s!"{ppClause G names aliases false ψ}, {ppClauses G names aliases last ψs}"
+def ppBranches (G : List String) (names : List Var) (aliases : List (NAtom × Var)) (a : NAtom) :
+    List (Branch NClause) → String
+  | [] => ""
+  | ⟨x, c, ψs⟩ :: bs =>
+    let x' := freshName (varNames names ++ aliases.map (·.2.name) ++ G) x
+    -- an anonymous branch gives the string no other name
+    let aliases' := if x' == "_" then aliases else (a, ⟨x', some c⟩) :: aliases
+    ppBranchHead x' c ++ ppClauses G names aliases' false ψs ++ ppBranches G names aliases a bs
+end
 
 /-- The comment naming the provenance of a node, if it differs from its parent's. -/
 def ppSrc (outer src : List String) : String :=
@@ -712,35 +982,60 @@ def ppSrc (outer src : List String) : String :=
 
 def indent (n : Nat) : String := "".pushn ' ' n
 
+/-- The refinement of a root: its sort, if it has no clause. -/
+def ppRoot (G : List String) (names : List Var) (r : Root (List NClause)) : String :=
+  if r.φ.isEmpty then ppStrSort r.c
+  else
+    let x' := freshName (varNames names ++ G) r.x
+    s!"\{ {x'} : {ppStrSort r.c} | {ppClauses G (names ++ [⟨x', some r.c⟩]) [] true r.φ} }"
+
+/-- The key part of a key family, `[x : c] guards`, or `ℓ?` for an optional field, and the names of
+the keys inside it. -/
+def ppFamHead (G : List String) (names : List Var) (x : String) (c : StrSort) (m : DictMode)
+    (gs : List NApp) : String × List Var :=
+  if let some l := Family.optLabel? ⟨x, c, m, gs, ()⟩ then (ppOptLabel l, names ++ [⟨"_", some c⟩]) else
+  let x' := freshName (varNames names ++ G) x
+  let ns := names ++ [⟨x', some c⟩]
+  let guards := ", ".intercalate (gs.map (ppApp G ns))
+  -- as in `Pretty.ppTy`: a total family without guards has the guard `true`
+  let head := match m, gs with
+    | .subset, [] => ""
+    | .subset, _ => " in " ++ guards
+    | .total, [] => " true"
+    | .total, _ => " " ++ guards
+  (s!"[{x'} : {ppStrSort c}]{head}", ns)
+
+/-- The root entry of a node, if it has one. -/
+def ppRootEntry (G : List String) (names : List Var) : Option (Root (List NClause)) → List String
+  | none => []
+  | some r => [s!"{if r.required then "@" else "@?"} : {ppRoot G names r}"]
+
 mutual
 /-- Print a normal form. `G` are the names of the declared predicates, `ind` the indentation,
-`outer` the provenance of the parent, and `names` the names of the keys, by level. -/
-def pp (G : List String) (ind : Nat) (outer names : List String) : NTy → String
-  | .refine x c φ src =>
-    ppSrc outer src ++
-      if φ.isEmpty then ppStrSort c
-      else
-        let x' := freshName (names ++ G) x
-        s!"\{ {x'} : {ppStrSort c} | {", ".intercalate (φ.map (ppApp G (names ++ [x'])))} }"
-  | .dict x c m gs b src =>
-    let x' := freshName (names ++ G) x
-    let ns := names ++ [x']
-    let guards := ", ".intercalate (gs.map (ppApp G ns))
-    -- as in `Pretty.ppTy`: a total dictionary without guards has the guard `true`
-    let head := match m, gs with
-      | .subset, [] => ""
-      | .subset, _ => " in " ++ guards
-      | .total, [] => " true"
-      | .total, _ => " " ++ guards
-    ppSrc outer src ++ s!"\{ [{x'} : {ppStrSort c}]{head} : {pp G ind src ns b} }"
-  | .record fs src =>
-    ppSrc outer src ++ "{\n" ++ ppFields G (ind + 2) src names fs ++ "\n" ++ indent ind ++ "}"
-def ppFields (G : List String) (ind : Nat) (outer names : List String) :
-    List (String × NTy) → String
-  | [] => ""
-  | [(l, N)] => indent ind ++ s!"{l} : {pp G ind outer names N}"
-  | (l, N) :: fs => indent ind ++ s!"{l} : {pp G ind outer names N},\n" ++
+`outer` the provenance of the parent, and `names` the names of the keys, by level. A pure
+refinement, a dictionary and a record are printed as before node types; any other node lists its
+entries, one per line. -/
+def pp (G : List String) (ind : Nat) (outer : List String) (names : List Var) : NTy → String
+  | .node (some r) [] [] src =>
+    ppSrc outer src ++ if r.required then ppRoot G names r else s!"\{ @? : {ppRoot G names r} }"
+  | .node none [] [⟨x, c, m, gs, b⟩] src =>
+    let (head, ns) := ppFamHead G names x c m gs
+    ppSrc outer src ++ s!"\{ {head} : {pp G ind src ns b} }"
+  | .node r fs Fs src =>
+    let entries := (ppRootEntry G names r).map (indent (ind + 2) ++ ·) ++
+      ppFields G (ind + 2) src names fs ++ ppFams G (ind + 2) src names Fs
+    ppSrc outer src ++ "{\n" ++ ",\n".intercalate entries ++ "\n" ++ indent ind ++ "}"
+def ppFields (G : List String) (ind : Nat) (outer : List String) (names : List Var) :
+    List (String × NTy) → List String
+  | [] => []
+  | (l, N) :: fs => (indent ind ++ s!"{ppLabel l} : {pp G ind outer names N}") ::
       ppFields G ind outer names fs
+def ppFams (G : List String) (ind : Nat) (outer : List String) (names : List Var) :
+    List (Family NApp NTy) → List String
+  | [] => []
+  | ⟨x, c, m, gs, b⟩ :: Fs =>
+    let (head, ns) := ppFamHead G names x c m gs
+    (indent ind ++ s!"{head} : {pp G ind outer ns b}") :: ppFams G ind outer names Fs
 end
 
 end NTy

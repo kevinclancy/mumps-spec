@@ -1,4 +1,5 @@
 import SchemaTypes.Surface.FunDep
+import SchemaTypes.Surface.Sorts
 
 /-!
 # Contexts
@@ -52,6 +53,14 @@ def names : Ctx → List String
   | .hyp _ :: Ω => names Ω
   | .var x _ :: Ω => x :: names Ω
 
+/-- The name hints of the index variables with their sorts, if they are strings, innermost first.
+Used for printing. A string sort mentions no variables, so it needs no shifting. -/
+def vars : Ctx → List (String × Option StrSort)
+  | [] => []
+  | .hyp _ :: Ω => vars Ω
+  | .var x (.str c) :: Ω => (x, some c) :: vars Ω
+  | .var x (.pred _) :: Ω => (x, none) :: vars Ω
+
 /-- Extend a context with the string formals of a predicate signature. The first formal becomes
 variable `0`. -/
 def bindStrs (Ω : Ctx) (formals : List (String × StrSort)) : Ctx :=
@@ -76,12 +85,16 @@ def PCtx.sig? (Δ : PCtx) (i : Nat) : Option PredSig := Δ[i]?.map Prod.snd
 /-- The names of the declared predicates, in declaration order. Used for printing. -/
 def PCtx.names (Δ : PCtx) : List String := Δ.map Prod.fst
 
-/-- The sort of an atom (rules `A-Var`, `A-Glob` and `A-Lit`). The signature of a declared
-predicate is closed, so it needs no shifting. -/
+/-- The sort of an atom (rules `A-Var`, `A-Glob`, `A-Lit` and `A-Proj`). The signature of a declared
+predicate is closed, so it needs no shifting. A field has the sort that the tuple gives it. -/
 def Atom.sortIn (Δ : PCtx) (Ω : Ctx) : Atom → Option IdxSort
   | .var i => Ω.lookup i
   | .glob i => (Δ.sig? i).map .pred
   | .lit s => some (.str (.lit s))
+  | .proj e b a =>
+    match e.sortIn Δ Ω with
+    | some (.str c) => (c.proj b a).map .str
+    | _ => none
 
 /-- Shift a kind context past one new index binder. -/
 def KCtx.shift (Γ : KCtx) : KCtx := Γ.map fun (X, κ) => (X, κ.shift)

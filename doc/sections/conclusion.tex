@@ -35,9 +35,9 @@ constructor, and a structurally recursive checker is proven to decide them.
 \item Observability is recognized only for predicates that one \code{\$DATA} at a location
   determined by the tuple can test. A predicate represented only by a scan, or inside a stored
   value, is rejected (\cref{sec:observability}).
-\item The fields of a tuple sort cannot be named in formulas, and the MUMPS fragment can build
-  packed strings with \code{\_} but not split them, since it has no \code{\$PIECE}
-  (\cref{sec:sorts-missing}).
+\item Formulas can name the fields of a packed string (\cref{sec:sorts-proj}), but the MUMPS
+  fragment can only build packed strings with \code{\_}, not split them, since it has no
+  \code{\$PIECE} (\cref{sec:sorts-missing}).
 \item The MUMPS fragment has no loops. Functions and specifications are written in MUMPS
   notation inside Lean files, but not yet read from \code{.m} routine files.
 \end{itemize}

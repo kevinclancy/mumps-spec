@@ -22,14 +22,18 @@ checker of `SchemaTypes.Surface.Check` decides each of them.
 * The declared predicates of a schema form a separate context `Δ` (`PCtx`), which every judgment
   takes as a parameter: `Δ; Ω ⊢ φ prop`, `Δ; Ω | Γ ⊢ τ : κ`, and so on. An atom refers to a
   declared predicate with `Atom.glob` (rule `A-Glob`). `WfPCtx` checks the declarations.
-* `K-Record` additionally requires the record to be nonempty and its labels to be distinct; the
-  paper states both as syntactic invariants.
+* The paper's dictionaries, records and string refinements are special cases of one former, the
+  node type (`Ty.node`), so `K-Dict`, `K-Record` and `K-Refine` become one rule, `K-Node`. A node
+  type may hold a string at its root, and may have labels and several key families at once. It
+  must have at least one of these, and its labels must be distinct; the paper states both as
+  syntactic invariants of records. Its key families must be told apart from its labels and from
+  each other by their key sorts (`Family.Separate`).
 * A predicate signature may declare functional dependencies among its formals, which the paper
   does not have. `S-Pred` checks that they are well formed, and `Q-Pred` that the dependencies of
   the predicate passed derive those of the signature expected.
 * String sorts include tuple, union and `without` sorts, which the paper does not have. They need
-  a formation judgment `⊢ c strsort` (`StrSort.Wf`), which `S-Str`, `S-Pred`, `K-Dict` and
-  `K-Refine` check, and more subsorting rules.
+  a formation judgment `⊢ c strsort` (`StrSort.Wf`), which `S-Str`, `S-Pred` and `K-Node` (for
+  the root and the key sorts) check, and more subsorting rules.
 -/
 
 namespace SchemaTypes.Surface
@@ -44,6 +48,9 @@ inductive StrSort.Le : StrSort → StrSort → Prop
   | strPlus : c.nonempty = true → StrSort.Le c .strPlus
   /-- `C-Lit` -/
   | lit : StrSort.Le (.lit s) (.lit s)
+  /-- `C-Num`: a sort of canonical numbers is a subsort of `num`, and one of positive canonical
+  numbers of `pos` -/
+  | num : c.numeric pos = true → StrSort.Le c (.num pos)
   /-- `C-Field`: a tuple with one field is as its field. Field names do not matter. -/
   | field : StrSort.Le c d → StrSort.Le (.tuple x c []) (.tuple y d [])
   /-- `C-Tuple`: tuples with the same delimiters are compared field by field. -/
@@ -70,6 +77,8 @@ inductive StrSort.Wf : StrSort → Prop
   | strPlus : StrSort.Wf .strPlus
   /-- `SS-Lit` -/
   | lit : StrSort.Wf (.lit s)
+  /-- `SS-Num` -/
+  | num : StrSort.Wf (.num pos)
   /-- `SS-Field`: the last field of a tuple needs no delimiter -/
   | field : StrSort.Wf c → StrSort.Wf (.tuple x c [])
   /-- `SS-Tuple`: a field followed by the delimiter `δ` may not contain `δ`, so that the field
@@ -180,24 +189,61 @@ inductive Discharge : Ctx → Kind → Kind → Prop
 
 /-! ## Kinding -/
 
+/-- The context after the clause `ψ`: a formula is a hypothesis for the clauses after it. A
+`case` is not, because no rule could use it. -/
+def Clause.assume (Ω : Ctx) : Clause → Ctx
+  | .holds φ => .hyp φ :: Ω
+  | .cases _ _ => Ω
+
+mutual
+/-- `Δ; Ω ⊢ ψ clause`: clause formation. -/
+inductive WfClause (Δ : PCtx) : Ctx → Clause → Prop
+  /-- `CL-Formula` -/
+  | holds : WfFormula Δ Ω φ → WfClause Δ Ω (.holds φ)
+  /-- `CL-Case`: the branches cover the sort of `e`, and their sorts are told apart by prefixes.
+  Each branch is checked for a variable of its sort. -/
+  | cases : e.sortIn Δ Ω = some (.str c) → c ≤ Branch.sort bs → (∀ b ∈ bs, b.c.Wf) →
+      (bs.map (·.c)).Pairwise (fun c d => c.separate d = true) →
+      (∀ b ∈ bs, WfClauses Δ (.var b.x (.str b.c) :: Ω) b.body) → WfClause Δ Ω (.cases e bs)
+/-- `Δ; Ω ⊢ ψ₁, …, ψₖ clauses`: each clause is well formed under the formulas before it. -/
+inductive WfClauses (Δ : PCtx) : Ctx → List Clause → Prop
+  | nil : WfClauses Δ Ω []
+  | cons : WfClause Δ Ω ψ → WfClauses Δ (ψ.assume Ω) ψs → WfClauses Δ Ω (ψ :: ψs)
+end
+
+/-- The root of a node type is well formed: its sort is, and its clauses are, for a variable that
+stands for the string at the root. -/
+def Root.Wf (Δ : PCtx) (Ω : Ctx) : Option (Root (List Clause)) → Prop
+  | none => True
+  | some r => r.c.Wf ∧ WfClauses Δ (.var r.x (.str r.c) :: Ω) r.φ
+
+/-- The key families `Fs` of a node type with labels `ls` are *separate*: no family's key sort can
+admit a label, and no two families' key sorts can admit the same string. Both are decided by the
+discriminators of the key sorts, as for the alternatives of a union, so a key of the node belongs to
+at most one family, and never to a family if it is a label. -/
+def Family.Separate {G α : Type} (ls : List String) (Fs : List (Family G α)) : Prop :=
+  (∀ F ∈ Fs, ∀ l ∈ ls, F.c.disc.disjoint (.exact l.toList) = true) ∧
+    (Fs.map (·.c)).Pairwise (fun a b => a.disc.disjoint b.disc = true)
+
 /-- `Δ; Ω | Γ ⊢ τ : κ`: kinding. -/
 inductive HasKind (Δ : PCtx) : Ctx → KCtx → Ty → Kind → Prop
   /-- `K-Var` -/
   | var : Γ.lookup X = some κ → HasKind Δ Ω Γ (.var X) κ
-  /-- `K-Dict`: each guard is checked under the guards before it, and the value type under all of
-  them. Total and subset dictionaries are kinded alike: neither is populated, because no string
-  need satisfy the guards. -/
-  | dict : c.Wf → WfHyps Δ (.var x (.str c) :: Ω) gs →
-      HasKind Δ (Ctx.assume (.var x (.str c) :: Ω) gs) Γ.shift τ κ → κ ≤ .star →
-      HasKind Δ Ω Γ (.dict x c m gs τ) .star
-  /-- `K-Record`: `k f` is the kind of field `f`. -/
-  | record {k : String × Ty → Kind} :
-      fs ≠ [] → (fs.map Prod.fst).Nodup →
+  /-- `K-Node`: `k f` is the kind of field `f`, and `kf F` the kind of the value type of the key
+  family `F`. The root is a string refinement. In a key family, each guard is checked under the
+  guards before it, and the value type under all of them. A node type is populated if it must hold
+  a string at its root, or one of its fields is populated. Key families never make it populated,
+  because no string need satisfy their guards, and total and subset families are kinded alike. -/
+  | node {k : String × Ty → Kind} {kf : Family Formula Ty → Kind} :
+      (r.isSome || !fs.isEmpty || !Fs.isEmpty) = true → Root.Wf Δ Ω r →
+      (fs.map Prod.fst).Nodup →
       (∀ f ∈ fs, HasKind Δ Ω Γ f.2 (k f)) → (∀ f ∈ fs, k f ≤ .star) →
-      HasKind Δ Ω Γ (.record fs) (Kind.join (fs.map k))
-  /-- `K-Refine` -/
-  | refine : c.Wf → WfFormula Δ (.var x (.str c) :: Ω) φ →
-      HasKind Δ Ω Γ (.refine x c φ) .starPlus
+      (∀ F ∈ Fs, F.c.Wf ∧ WfHyps Δ (.var F.x (.str F.c) :: Ω) F.guards) →
+      (∀ F ∈ Fs, HasKind Δ (Ctx.assume (.var F.x (.str F.c) :: Ω) F.guards) Γ.shift F.body
+        (kf F)) →
+      (∀ F ∈ Fs, kf F ≤ .star) →
+      Family.Separate (fs.map Prod.fst) Fs →
+      HasKind Δ Ω Γ (.node r fs Fs) (Kind.join (Kind.ofRoot r ++ fs.map k))
   /-- `K-IndAbs` -/
   | ilam : WfSort Δ Ω q → HasKind Δ (.var x q :: Ω) Γ.shift τ κ →
       HasKind Δ Ω Γ (.ilam x q τ) (.all x q κ)

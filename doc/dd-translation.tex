@@ -1,0 +1,1036 @@
+% Translating the VistA FileMan ^DD global into SchemaTypes.
+% Build with:  latexmk dd-translation.tex   (uses LuaLaTeX; see latexmkrc)
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{fontspec}
+\usepackage{unicode-math}
+\setmathfont{Latin Modern Math}
+\directlua{luaotfload.add_fallback("monofallback",
+  {"STIXTwoMath:mode=harf;", "Apple Symbols:mode=harf;"})}
+\setmonofont{DejaVu Sans Mono}[Scale=MatchLowercase, RawFeature={fallback=monofallback}]
+
+\usepackage{microtype}
+\usepackage{mathpartir}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{fancyvrb}
+\usepackage[section]{placeins}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+
+\setlist{itemsep=2pt, topsep=4pt}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.9}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.8}
+
+\DefineVerbatimEnvironment{lean}{Verbatim}
+  {fontsize=\small, frame=leftline, framerule=0.6pt, rulecolor=\color{black!25},
+   xleftmargin=1.2em, framesep=0.8em}
+\DefineVerbatimEnvironment{leanout}{Verbatim}
+  {fontsize=\small, frame=single, framerule=0.4pt, rulecolor=\color{black!25},
+   xleftmargin=1.2em, xrightmargin=1.2em, framesep=0.6em}
+\DefineVerbatimEnvironment{leanlong}{Verbatim}
+  {fontsize=\footnotesize, frame=leftline, framerule=0.6pt, rulecolor=\color{black!25},
+   xleftmargin=0.6em, framesep=0.6em}
+\DefineVerbatimEnvironment{mumps}{Verbatim}
+  {fontsize=\small, xleftmargin=1.2em}
+\newcommand{\code}[1]{\texttt{#1}}
+% A global reference: \g{DD(f,0)} prints ^DD(f,0).
+\newcommand{\g}[1]{\texttt{\textasciicircum{}#1}}
+\newcommand{\caret}{\texttt{\textasciicircum}}
+
+\newcommand{\kw}[1]{\mathsf{#1}}
+\newcommand{\str}{\kw{str}}
+\newcommand{\strplus}{\kw{str}^{+}}
+\newcommand{\num}{\kw{num}}
+\newcommand{\pos}{\kw{pos}}
+\newcommand{\lit}[1]{\kw{lit}\,#1}
+\newcommand{\chars}{\mathrm{chars}}
+\newcommand{\nonempty}{\mathrm{nonempty}}
+\newcommand{\disc}{\mathrm{disc}}
+\newcommand{\proper}{\ast}
+\newcommand{\populated}{\ast^{+}}
+\newcommand{\sem}[1]{\lBrack #1 \rBrack}
+\newcommand{\rulename}[1]{\textsc{#1}}
+\newcommand{\U}[1]{\textbf{U#1}}
+\newcommand{\E}[1]{\textbf{E#1}}
+
+\newtcolorbox{notebox}{colback=black!3, colframe=black!40, boxrule=0.5pt, arc=1pt,
+  left=6pt, right=6pt, top=4pt, bottom=4pt}
+
+\title{\textbf{Translating the FileMan \texttt{\textasciicircum{}DD} global into SchemaTypes}\\[4pt]
+  \large What carries over, what needs an extension, and what cannot be said}
+\author{}
+\date{Design note \textperiodcentered{} December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+VA FileMan keeps the definition of every file of a VistA system in one global, \g{DD}, the
+\emph{data dictionary}. This note works out how the layout of \g{DD} could be written as a
+SchemaTypes schema in the surface language of this project. It starts from the language at commit
+\code{8b6dd8a}, called the \emph{base language} below. The logical core of \g{DD} carries over well. Files, fields and
+subfiles become predicates. FileMan's own indexes of its dictionary (\code{"B"}, \code{"GL"},
+\code{"SB"}, \code{"PT"}, \ldots) become total dictionaries that make those predicates
+observable, and functional dependencies state their uniqueness rules. Packed 0-nodes become
+tuple sorts. A schema of this core is accepted by the \code{schema} command, observability check
+included (\cref{sec:core}). The physical layout of \g{DD} as FileMan writes it does not fit the
+base language, though. It mixes fixed subscripts with numeric data subscripts at the same
+level, stores a value and children at the same node, and makes most nodes optional. Four
+extensions let a schema follow it node for node (\cref{sec:extensions}): node types, canonical
+numbers, values with children, and formulas about the pieces of a packed string. All four have since
+been implemented, and with them the \code{schema} command accepts the logical core in FileMan's own
+layout, including the agreement between the label in a field's 0-node and the index \code{"B"}. Twelve aspects of
+\g{DD} remain that the language cannot express, some because of a missing feature and some
+because they lie outside what a schema language is for. \Cref{sec:untranslatable} gives the
+reason for each.
+\end{abstract}
+
+\tableofcontents
+
+%==============================================================================================
+\section{Introduction}
+\label{sec:intro}
+
+FileMan is VistA's database manager. A FileMan \emph{file} is stored in some global, such as
+\g{DPT} for patients, and its structure (its fields, their types, where each is stored, how it is
+cross-referenced) is described in \g{DD}. \g{DD} is therefore metadata: a schema of the other
+globals, kept as data. Writing a SchemaTypes schema \emph{for} \g{DD} means typing that metadata:
+saying which shapes of \g{DD} are well formed, and which relations among its nodes FileMan
+maintains. It is a natural first target for this project. Every FileMan routine that edits a
+dictionary (\code{DICATT}, \code{DIU0}, KIDS installs) is a MUMPS program that should preserve
+it, and the \g{DD} conventions are documented in detail.
+
+This note has three parts.
+\begin{itemize}
+\item \Cref{sec:layout} summarizes the layout being translated, with sources.
+\item \Cref{sec:principles,sec:core} give the translation scheme and a schema of the logical
+  core in the base language. The schema is checked by the \code{schema} command.
+\item \Cref{sec:extensions} describes four extensions, \E1--\E4, under which a schema can follow
+  the real layout, and gives that schema. \Cref{sec:untranslatable} lists the aspects of \g{DD}
+  that remain untranslatable, \U1--\U{12}, and explains each.
+\end{itemize}
+\Cref{tab:summary} summarizes the outcome.
+
+\paragraph{Status.}
+All four extensions are implemented. The report on this development describes them in its sections
+on node types and on string sorts. \code{Examples/DataDictionary.lean} contains a schema of the
+logical core in the real layout, which is accepted and observable (\cref{sec:implemented}).
+\Cref{sec:core} and the explanations in \cref{sec:untranslatable} speak
+about the base language, without the extensions, so that the need for each extension stays on
+record.
+
+\begin{table}[tbp]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X l l@{}}
+\toprule
+Aspect of \g{DD} & Status & Where \\
+\midrule
+Files, fields, subfiles as predicates & base & \cref{sec:core} \\
+Indexes \code{"B"}, \code{"GL"}, \code{"IX"}, \code{"RQ"}, \code{"SB"}, \code{"NM"}, \code{"PT"},
+  \code{0,"IX"} & base & \cref{sec:core} \\
+Uniqueness rules of those indexes & base (FDs) & \cref{sec:core} \\
+0-nodes of files and fields, variable-pointer entries & base (tuple sorts) & \cref{sec:core} \\
+Fixed subscripts beside numeric subscripts & done (\E1 + \E2) & \U1 \\
+Optional nodes & done (\E1) & \U2 \\
+Nodes present only under a condition & partly done (\E1) & \U2 \\
+A value and children at one node, \g{DD(f,0)} & done (\E3) & \U3 \\
+File and field numbers, dates & done, approximately (\E2) & \U4 \\
+Flag strings in piece 2 & no & \U5 \\
+Pieces whose meaning depends on another piece & partly done (cases) & \U6 \\
+Omitted trailing pieces & partly (nesting, cases) & \U7 \\
+Lists inside a piece (sets of codes) & no & \U8 \\
+A piece agreeing with an index & partly done (\E4, cases) & \U9 \\
+A relation stored only in a value (\code{"UP"}) & no & \U9 \\
+Counts, maxima, contiguous numbering & no & \U{10} \\
+Embedded M code & as strings only & \U{11} \\
+\g{DD} as the schema of other globals; FileMan files kept inside \g{DD} & no & \U{12} \\
+\bottomrule
+\end{tabularx}
+\caption{What happens to each aspect of \g{DD}. ``Base'' means expressible in the base
+language, and ``done'' expressible now, by an extension that has been implemented. \E{n} names an extension of \cref{sec:extensions}, and \U{n} an item of
+\cref{sec:untranslatable}.}
+\label{tab:summary}
+\end{table}
+
+%==============================================================================================
+\section{The layout of \texttt{\textasciicircum{}DD}}
+\label{sec:layout}
+
+\paragraph{Sources.}
+The layout below follows the VA FileMan~22.2 Programmer Manual, chapter ``Global File
+Structure'' \cite{fm-gfs3a,fm-gfs3b,fm-gfs3c,fm-gfs3d,fm-gfs2b}, and, for nodes that the manual
+does not describe, the FileMan routines that read and write them \cite{vivian}. Three nodes,
+marked \textdagger{} below, appear in neither: \g{DD(f,"B",\ldots)}, \g{DD(f,"IX",n)} and
+\g{DD(f,"RQ",n)}. Their shape is the one commonly seen on running systems, and should be checked
+against a live \g{DD} before a schema relies on it. Throughout, $f$ is a file or subfile number,
+$n$ a field number, and both are MUMPS canonical numbers such as \code{2}, \code{200},
+\code{3.01} or \code{.01}.
+
+\paragraph{The first subscript.}
+\g{DD(f,\ldots)} holds the definition of file $f$. A subfile (a \emph{multiple}) has a dictionary
+of its own at a non-integer number, such as \code{3.01} for a multiple of file~3. Besides file
+numbers, the first subscript also takes a few fixed strings. \g{DD("IX",\ldots)} holds the
+entries of the INDEX file (\#.11) and \g{DD("KEY",\ldots)} those of the KEY file (\#.31); the
+routine \code{DICATT4} reads both \cite{vivian}.
+
+\paragraph{File level.}
+\Cref{tab:file-level} lists the nodes of one file. The node \g{DD(f,0)} holds a header value
+\emph{and} has children. The manual gives the header only by example, as
+\code{\textasciicircum{}DD(3.01,0)="SKILL subfield\textasciicircum\textasciicircum1\textasciicircum2"}.
+The usual reading of its pieces is name, flags, highest field number and number of fields.
+
+\begin{table}[tbp]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{5.3cm} >{\raggedright\arraybackslash}X@{}}
+\toprule
+Node & Value \\
+\midrule
+\g{DD(f,0)} & header: name\caret{}flags\caret{}last field\caret{}field count \\
+\g{DD(f,0,"NM",name)} & \code{""}; the name of the file \\
+\g{DD(f,0,"UP")} & for a subfile, the number of its parent file \\
+\g{DD(f,0,"PT",g,m)} & field $m$ of file $g$ points to $f$ \\
+\g{DD(f,0,"IX",x,g,m)} & cross-reference $x$ on $f$ is set by field $m$ of file $g$ \\
+\g{DD(f,0,"ID",n)} & M code (a \code{WRITE}) for field identifier $n$ \\
+\g{DD(f,0,"ID",w)} & write identifier; $w$ begins with an upper-case letter \\
+\g{DD(f,0,$a$)}, $a \in \{$\code{"ACT"}, \code{"DDA"}, \code{"DIC"}, \code{"DIK"},
+  \code{"DT"}, \code{"SCR"}, \code{"VR"}, \code{"VRPK"}, \code{"VRRV"}$\}$ &
+  post-action code, DD-audit flag, special lookup routine, compiled cross-reference routine, date,
+  file screen, version, package, revision \\
+\g{DD(f,"B",label,n)}\textdagger & field-label index \\
+\g{DD(f,"GL",node,piece,n)} & global-location index: field $n$ is stored at \code{node;piece} \\
+\g{DD(f,"IX",n)}\textdagger & field $n$ has cross-references \\
+\g{DD(f,"RQ",n)}\textdagger & field $n$ is required \\
+\g{DD(f,"SB",s,n)} & \code{""}; field $n$ is the multiple whose subfile is $s$ \\
+\g{DD(f,n,\ldots)} & the definition of field $n$ (\cref{tab:field-level}) \\
+\bottomrule
+\end{tabularx}
+\caption{File-level nodes of \g{DD} (Table~112 of the manual and the routines \code{DICATT4},
+\code{DIU0}, \code{DIDH}, \code{DIKZ}). \textdagger: not confirmed in these sources.}
+\label{tab:file-level}
+\end{table}
+
+\paragraph{Field level.}
+Every field has a 0-node,
+\[
+  \g{DD(f,n,0)} = \textit{label}\,\caret\,\textit{flags}\,\caret\,\textit{pointer or set}\,\caret\,
+    \textit{node};\textit{position}\,\caret\,\textit{input transform}.
+\]
+\begin{itemize}
+\item Piece~1 is the field label.
+\item Piece~2 is a string of flag codes in no fixed order, with no separators (Table~114): the
+  data type (\code{F} free text, \code{N} numeric, \code{D} date, \code{S} set of codes,
+  \code{P}$n$ pointer to file $n$, \code{V} variable pointer, \code{W} word processing, \code{C}
+  computed, \code{K} M code, \ldots) together with modifiers (\code{R} required, \code{I}
+  uneditable, \code{O} has an output transform, \code{a} audited, \code{J}$n$\code{,}$d$ print
+  length, \code{*} screened, \code{'} no LAYGO to the pointed-to file, \ldots). For a multiple,
+  the piece begins with the subfile number, as in \code{3.01A}.
+\item Piece~3 is used only by pointers, where it is the global root of the pointed-to file
+  (\code{DIZ(13,}), and by sets of codes, where it lists the codes and their meanings
+  (\code{M:MALE;F:FEMALE}).
+\item Piece~4 is \code{node;piece}, \code{node;E}$m$\code{,}$n$ for an extract of characters $m$
+  to $n$, \code{node;0} for a multiple, or \code{" ; "} for a computed field, which has no
+  storage.
+\item Piece~5 \emph{and every later piece} is the input transform, M code that kills \code{X}
+  when the input is invalid. For a computed field it is the code that computes \code{X}.
+\end{itemize}
+The manual's examples include
+\begin{mumps}
+^DD(3,.01,0)="NAME^..."
+^DD(3,4,0)="SKILL^3.01A^^SX;0"
+^DD(3.01,.01,0)="SKILL^MF^^0;1^K:$L(X)>30!($L(X)<3) X"
+\end{mumps}
+The second has four pieces, not five: a multiple has no input transform, and FileMan does not
+write the trailing \caret. The other nodes of a field are listed in \cref{tab:field-level}.
+
+\begin{table}[tbp]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.6cm} >{\raggedright\arraybackslash}X@{}}
+\toprule
+Subscript under \g{DD(f,n,\ldots)} & Value \\
+\midrule
+\code{0} & the 0-node above (always present) \\
+\code{.1} & full-length title \\
+\code{1,0}; \code{1,}$k$\code{,0}; \code{1,}$k$\code{,1}; \code{1,}$k$\code{,2} &
+  cross-references: header \code{"\textasciicircum.1\textasciicircum1\textasciicircum1"}; entry
+  \code{file\textasciicircum{}name\textasciicircum{}type\textasciicircum\ldots} (e.g.
+  \code{"3\textasciicircum{}B"}, or \code{TRIGGER} with the triggered file and field in pieces
+  4--5); set code; kill code \\
+\code{2}, \code{3}, \code{4} & output transform; help prompt; executable help \\
+\code{5,}$k$\code{,0} & trigger back-pointer \code{file\textasciicircum{}field\textasciicircum{}xref} \\
+\code{7.5} & pre-lookup code (field \code{.01} only) \\
+\code{8}, \code{8.5}, \code{9} & read, delete and write access \\
+\code{9.01}, \code{9.1} & fields used by, and expression of, a computed field \\
+\code{9.2}, \ldots, \code{9.9} & overflow M code \\
+\code{10}, \code{11} & source and destination of the data \\
+\code{12}, \code{12.1} & screen description and screen code \\
+\code{20} & multiple of field groups \\
+\code{21}, \code{23} & description and technical description (word processing) \\
+\code{22} & help frame \\
+\code{.007}, \code{.008}, \code{.009} & translations (22.2) \\
+\code{"AUDIT"} & \code{y}, \code{e} or \code{n} \\
+\code{"AX"} & audit condition (M code) \\
+\code{"DEL",}$k$\code{,0}; \code{"LAYGO",}$k$\code{,0} & delete and add tests (M code); LAYGO for
+  \code{.01} only \\
+\code{"DT"} & date the field was last edited \\
+\code{"V",}$k$\code{,0}; \code{"V",}$k$\code{,1}; \code{"V",}$k$\code{,2} & variable pointer:
+  \code{file\textasciicircum{}message\textasciicircum{}order\textasciicircum{}prefix\textasciicircum{}y/n\textasciicircum{}y/n};
+  screen code; screen description \\
+\bottomrule
+\end{tabularx}
+\caption{Field-level nodes (Tables~116 and~117 of the manual). Every node but \code{0} is
+optional.}
+\label{tab:field-level}
+\end{table}
+
+\paragraph{Multiples and word processing.}
+Inside \g{DD}, FileMan uses its own multiple layout in several places (nodes \code{1}, \code{5},
+\code{20}, \code{"DEL"}, \code{"LAYGO"}, \code{"V"}): an optional header at subscript \code{0},
+and entries at subscripts \code{1}, \code{2}, \ldots, each with its own 0-node. A
+word-processing field (nodes \code{21} and \code{23}) has a header at \code{0} and one text line
+at each \code{$k$,0}.
+
+%==============================================================================================
+\section{Translation scheme}
+\label{sec:principles}
+
+The translation follows six rules. Each uses only features of the base language.
+
+\begin{enumerate}
+\item \emph{The global is a field of the top-level record.} As in the F\# implementation, the
+  field \code{DD} of the schema's body is the global \g{DD}.
+\item \emph{Each family of data subscripts is a guarded dictionary, and its guard is a
+  predicate.} The file numbers are the keys of a total dictionary guarded by $\mathit{File}(f)$.
+  The fields of file $f$ are the keys of one guarded by $\mathit{Field}(f, n)$, whose signature
+  requires $\mathit{File}(f)$. Under the total reading, $\mathit{Field}(f, n)$ holds exactly when
+  \g{DD(f,n)} exists.
+\item \emph{FileMan's indexes of its own dictionary define the remaining predicates.} Each index
+  becomes a total dictionary whose guards end with one predicate, and whose values are populated
+  (the stored string). The predicate is then observable at the index: $\mathit{Label}(f,n,l)$ at
+  \g{DD(f,"B",l,n)}, $\mathit{Sub}(f,n,s)$ at \g{DD(f,"SB",s,n)}, and so on. These are the
+  secondary indexes of the report's section on functional dependencies.
+\item \emph{FileMan's uniqueness rules are functional dependencies.} A field has one label
+  ($f, n \to l$). A field is stored in one place ($f, n \to \mathit{node}, \mathit{pos}$), and no
+  two fields share one ($f, \mathit{node}, \mathit{pos} \to n$). A multiple has one subfile
+  ($f, n \to s$), and a subfile one parent field ($s \to f, n$). A pointer field points to one file
+  ($g, m \to f$). A file has one name ($f \to \mathit{nm}$). Labels are unique within a file
+  ($f, l \to n$). This last one is an assumption about FileMan's editor that should be confirmed.
+\item \emph{Packed values are tuple sorts with delimiter \caret.} The field 0-node, the file
+  header and the variable-pointer entry are tuples. Enumerations such as the \code{"AUDIT"} flag
+  are unions of literals, \code{| "y" | "e" | "n"}.
+\item \emph{M code and free text are $\str$.} The language does not look inside them (\U{11}).
+\end{enumerate}
+
+%==============================================================================================
+\section{A schema of the logical core, in the base language}
+\label{sec:core}
+
+\Cref{fig:core} is a schema written with the rules above. It is accepted by the \code{schema}
+command: it is well kinded and observable. Its global is \emph{not} \g{DD} as FileMan lays it out,
+but a rearrangement of it, \g{DD'}, with the same information in different places.
+\Cref{tab:relocation} gives the correspondence. Each change of place answers one limitation of
+the base language, named in the last column. \Cref{sec:extensions} removes most of them, and
+\cref{sec:implemented} gives the same core in the layout of \g{DD}.
+
+\begin{figure}[p]
+\begin{leanlong}
+schema DDCore :=
+  sort Num = (str+ without '^', ';', ',')    -- stands for canonical numbers (U4)
+  sort Label = (str+ without '^')
+  sort Piece = (str without '^')
+  sort Node = (str+ without '^', ';')
+  sort Pos = (str+ without '^')
+  sort FileHdr = tuple '^' { name : Piece, flags : Piece, last : Piece, count : str }
+  sort FieldHdr = tuple '^' { label : Label, spec : Piece, ref : Piece,
+                              rest : tuple ';' { node : Node, tail : str } }
+  sort Audit = | "y" | "e" | "n"
+  sort YN = | "y" | "n"
+  sort VEntry = tuple '^' { file : Num, msg : Piece, order : Piece, pfx : Piece,
+                            screen : YN, laygo : YN }
+  sort Attr = | ".1" | "2" | "3" | "4" | "7.5" | "8" | "8.5" | "9" | "9.01" | "9.1"
+              | "10" | "11" | "12" | "12.1" | "22" | "AX" | "DT"
+  predicates
+    File(f : Num)
+    FileName(f : Num, nm : str+ | File(f)) where f -> nm
+    Field(f : Num, n : Num | File(f))
+    Label(f : Num, n : Num, l : Label | File(f), Field(f, n)) where f, n -> l; f, l -> n
+    Stored(f : Num, n : Num, node : Node, pos : Pos | File(f), Field(f, n))
+      where f, n -> node, pos; f, node, pos -> n
+    Required(f : Num, n : Num | File(f), Field(f, n))
+    Indexed(f : Num, n : Num | File(f), Field(f, n))
+    Sub(f : Num, n : Num, s : Num | File(f), Field(f, n), File(s)) where f, n -> s; s -> f, n
+    PointedBy(f : Num, g : Num, m : Num | File(f), File(g), Field(g, m)) where g, m -> f
+    Xref(f : Num, x : str+, g : Num, m : Num | File(f), File(g), Field(g, m))
+  end
+
+  type FieldDef = (f : Num) => prf File(f) => (n : Num) => prf Field(f, n) => {
+    hdr : { h : FieldHdr | true },
+    attrs : { [a : Attr] : str },
+    audit : { [a : "AUDIT"] : { x : Audit | true } },
+    xrefs : { [k : Num] : { entry : { d : Piece | true }, setCode : str, killCode : str } },
+    vptrs : { [k : Num] : { entry : { v : VEntry | true } } },
+    description : { [k : Num] : { line : str } }
+  }
+
+  type FileDef = (f : Num) => prf File(f) => {
+    hdr : { h : FileHdr | true },
+    NM : { [nm : str+] FileName(f, nm) : "" },
+    PT : { [g : Num, m : Num] File(g), Field(g, m), PointedBy(f, g, m) : str },
+    XR : { [x : str+, g : Num, m : Num] File(g), Field(g, m), Xref(f, x, g, m) : str },
+    fields : { [n : Num] Field(f, n) : (FieldDef f n) },
+    B : { [l : Label, n : Num] Field(f, n), Label(f, n, l) : str },
+    GL : { [node : Node, pos : Pos, n : Num] Field(f, n), Stored(f, n, node, pos) : str },
+    IX : { [n : Num] Field(f, n), Indexed(f, n) : str },
+    RQ : { [n : Num] Field(f, n), Required(f, n) : str },
+    SB : { [s : Num, n : Num] Field(f, n), File(s), Sub(f, n, s) : "" }
+  }
+
+  in
+
+  { DD : { [f : Num] File(f) : (FileDef f) } }
+\end{leanlong}
+\caption{The logical core of \g{DD}, in the base language. The \code{schema} command accepts
+it.}
+\label{fig:core}
+\end{figure}
+
+\paragraph{What the checker reports.}
+Every predicate is observable, at the locations
+\begin{leanout}
+File at ^DD(f)                       Indexed at ^DD(f,"IX",n)
+FileName at ^DD(f,"NM",nm)           Sub at ^DD(f,"SB",s,n)
+Field at ^DD(f,"fields",n)           PointedBy at ^DD(f,"PT",g,m)
+Label at ^DD(f,"B",l,n)              Xref at ^DD(f,"XR",x,g,m)
+Stored at ^DD(f,"GL",node,pos,n)
+Required at ^DD(f,"RQ",n)
+\end{leanout}
+\code{File} and \code{Field} are observable because \code{FileDef} and \code{FieldDef} are
+populated: each has a required header. The others are observable at their indexes. The
+signatures repeat \code{File(f)} before \code{Field(f, n)}. That requirement of \code{Field} must be
+in the context wherever \code{Field} is applied, a signature included. It also lets the
+observability check derive the guard \code{File(f)} of the outer dictionary from each predicate.
+
+\paragraph{What the schema says.}
+Together with the total reading, the schema expresses most of what FileMan's dictionary
+maintenance has to keep consistent:
+\begin{itemize}
+\item an entry of \code{"B"}, \code{"GL"}, \code{"IX"}, \code{"RQ"} or \code{"SB"} names a field
+  of the same file that exists. Each is guarded by \code{Field(f, n)}, and \code{Field} is
+  observable at the field's definition;
+\item conversely, every labelled field has its \code{"B"} entry, and every subfile its
+  \code{"SB"} entry. These are total dictionaries, so the index is complete, not just sound;
+\item the subfile of a multiple is a file in \g{DD} (\code{Sub} requires \code{File(s)});
+\item the indexes obey the functional dependencies of rule~4. As in the report's
+  \code{OrderIndex} example, a routine that re-labels a field but forgets to kill the old
+  \code{"B"} entry cannot be proven to preserve the schema;
+\item the header of every field is a well-formed 0-node. \code{FieldHdr} admits, for example,
+  the manual's 0-node
+  \code{"SKILL\textasciicircum3.01A\textasciicircum\textasciicircum{}SX;0"}. This was proven
+  in Lean by building the derivation of \code{StrSort.Matches}.
+\end{itemize}
+
+\paragraph{What it leaves out.}
+The schema does not say that the label in a field's 0-node is the label in \code{"B"}, or that
+its storage location is the one in \code{"GL"}: the language cannot apply a predicate to a piece
+of a string (\U9). Flags, sets of codes and M code are opaque strings (\U5, \U8, \U{11}). The
+header's field count is unconstrained (\U{10}). The schema also does not describe the other
+globals that \g{DD} describes (\U{12}).
+
+\begin{table}[tbp]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}l l >{\raggedright\arraybackslash}X@{}}
+\toprule
+In \g{DD'} (\cref{fig:core}) & In \g{DD} & Why it moved \\
+\midrule
+\g{DD(f,"hdr")} & \g{DD(f,0)} & a node with a value cannot have children (\U3) \\
+\g{DD(f,"NM",nm)}, \g{DD(f,"PT",g,m)} & \g{DD(f,0,"NM",nm)}, \g{DD(f,0,"PT",g,m)} & same \\
+\g{DD(f,"XR",x,g,m)} & \g{DD(f,0,"IX",x,g,m)} & same \\
+\g{DD(f,"fields",n,\ldots)} & \g{DD(f,n,\ldots)} & labels cannot share a level with keys (\U1) \\
+\code{\ldots,n,"hdr")} & \code{\ldots,n,0)} & numeric labels cannot be written (\cref{sec:syntax-gap}) \\
+\code{\ldots,n,"attrs",a)} & \code{\ldots,n,a)} & optional nodes (\U2) \\
+\code{\ldots,n,"audit","AUDIT")} & \code{\ldots,n,"AUDIT")} & optional node (\U2) \\
+\code{\ldots,n,"xrefs",k,\ldots)} & \code{\ldots,n,1,k,\ldots)} & optional, and the header
+  \code{1,0} is dropped (\U1, \U2) \\
+\code{\ldots,n,"vptrs",k,"entry")} & \code{\ldots,n,"V",k,0)} & same \\
+\code{\ldots,n,"description",k,"line")} & \code{\ldots,n,21,k,0)} & same \\
+\bottomrule
+\end{tabularx}
+\caption{Where \g{DD'} differs from \g{DD}. Nodes not listed (screens, triggers, groups, the
+\code{"ID"} nodes, \ldots) are omitted from \g{DD'}.}
+\label{tab:relocation}
+\end{table}
+
+\subsection{A gap in the concrete syntax}
+\label{sec:syntax-gap}
+
+Record labels in the Lean DSL of the base language are Lean identifiers. The elaborator takes the label as
+\code{Name.toString}, which escapes the name. Many \g{DD} subscripts are not identifiers:
+\code{0}, \code{8.5}, \code{"\%D"}. A label written with guillemets, \code{«0»}, is accepted but
+becomes the three-character string \code{"«0»"}, not \code{"0"}:
+\begin{leanout}
+schema (unobservable) LabelTest := { «0» : str, «8.5» : str, «%D» : "" }
+-- record labels: ["«0»", "«8.5»", "«%D»"]
+\end{leanout}
+Labels that are Lean keywords, such as \code{prefix} and \code{def}, are rejected by the parser.
+This is a limitation of the DSL, not of the language: the abstract syntax allows any string as a
+label. The implementation of \E1 removed it: a label may now be a string literal, as in
+\code{"0" :\ τ}. The schemas of \cref{sec:extensions} use such labels.
+
+%==============================================================================================
+\section{Following the real layout: four extensions}
+\label{sec:extensions}
+
+This section describes four extensions of the base language and gives a schema that, with them,
+follows \g{DD} node for node. All four are implemented. Each is
+stated with its syntax, the change to the semantics of \code{Semantics/Types.lean}, and its side
+conditions.
+
+\subsection{\E1: nodes with labels and key families}
+\label{sec:e1}
+
+In the base language a node is either a \emph{record}, whose children are a fixed set of labels, or a
+\emph{dictionary}, whose children range over one key sort and share one value type. \E1 merges
+the two into one former, a \emph{node type}, with any number of labelled entries and any number
+of \emph{key families}:
+\begin{lean}
+{ "0" : τ₀,  "B" : τ_B,  …,                      -- labelled entries
+  [n : pos] Field(f, n) : (FieldDef f n),        -- a total key family
+  [w : c] in φ : σ }                             -- a subset key family
+\end{lean}
+A record is a node type with no families, and a dictionary is a node type with one family and no
+labels. An \emph{optional} entry \code{"ℓ"?\ :\ τ} is a short form for the subset
+family \code{[a :\ "ℓ"] :\ τ}. Its key sort is the literal \code{"ℓ"}, so it has at most one key, and
+having no guards makes it a subset family.
+
+\paragraph{Side conditions.}
+The labels are distinct. No family's key sort admits a label. The key sorts of different families
+are pairwise disjoint. The last two are decided by the discriminator test that unions already use
+(\code{Disc.disjoint}). Each family is kinded as a dictionary is in the base language. The node type is populated
+if one of its labelled entries is populated.
+
+\paragraph{Semantics.}
+$I \in \sem{\{\overline{\ell_i : \tau_i}, \overline{F_j}\}}$ when $I$ has no value at its root,
+and:
+\begin{itemize}
+\item every key $t$ that is present is either some $\ell_i$, or is nonempty, admitted by the key
+  sort of some family $F_j$ and satisfies its guards. By disjointness the family is unique;
+\item $I.\mathrm{sub}\ \ell_i \in \sem{\tau_i}$ for every $i$;
+\item each family covers the keys that it must cover, as in the dictionary clause of the base language.
+\end{itemize}
+
+\paragraph{What it gives.}
+\E1 resolves \U1 and the optional half of \U2. It also lets a total family over a literal key
+express a \emph{conditional} node: \code{[\_ :\ "UP"] Subfile(f) :\ τ} is present exactly when
+$\mathit{Subfile}(f)$ holds. The normal forms and the observability check cover
+node types. A path through a family is checked like a path through a dictionary.
+
+\subsection{\E2: canonical numbers}
+\label{sec:e2}
+
+\E1 needs the numeric subscripts of \g{DD} to be disjoint from its string subscripts
+(\code{"B"}, \code{"GL"}, \code{"IX"}, \ldots), and from \code{"0"} in particular, which is a
+label at \g{DD(f,0)} and must not be a field number. \E2 adds two string sorts. $\num$ admits
+MUMPS canonical numbers: an optional \code{-}, no leading zeros, no trailing fractional zeros, no
+trailing \code{.}, and \code{.5} rather than \code{0.5}. $\pos$ admits the positive ones, and so
+excludes \code{0}. On the syntactic approximations of the report:
+\begin{itemize}
+\item $\chars(\num) = \{\texttt{0}, \ldots, \texttt{9}, \texttt{.}, \texttt{-}\}$, and
+  $\nonempty(\num)$ holds;
+\item $c \leq \num$ holds when every string of $c$ is known to be a canonical number, which gives
+  $\lit{\texttt{"3.01"}} \leq \pos$, for example;
+\item $\disc$ gains a case \code{numeric}. It is disjoint from $\kw{exact}\ s$ when $s$ is not a
+  canonical number (positive, for $\pos$), and from $\kw{startsWith}\ p$ when $p$ is not a prefix
+  of one, for instance when $p$ begins with a letter;
+\item $\pos \leq \num \leq \strplus$. Rule \rulename{C-WithoutR} then gives
+  $\num \leq (\strplus\ \kw{without}\ \texttt{\textasciicircum}, \texttt{;})$ with no new rule,
+  because \caret{} and \code{;} are not in $\chars(\num)$.
+\end{itemize}
+The implementation decides the prefix test exactly: \code{isCanonPrefix\_iff} shows that it accepts
+the strings that some canonical number begins with. A union that contains $\num$ or $\pos$ loses the
+discriminator, so a key sort such as \code{("0" | pos)} cannot stand beside \code{"B"}. The schemas
+here do not need one.
+
+FileMan internal dates (\code{3050101.12}) are canonical numbers, so $\num$ also types the
+\code{"DT"} nodes, without checking that the month and day are valid.
+
+\subsection{\E3: a value and children at one node}
+\label{sec:e3}
+
+\E3 adds an entry \code{@ :\ σ} to node types, for the value stored at the node itself. Here $\sigma$
+is a refinement. The semantics requires $I\,[\,] = \mathit{some}\ s$ with $s \in \sem{\sigma}$
+instead of $I\,[\,] = \mathit{none}$. A node type with \code{@} is populated. \g{DD(f,0)} becomes
+\code{\{ @ :\ \{ h :\ FileHdr | true \}, "NM" :\ \ldots, "PT" :\ \ldots, \ldots \}}, a node whose
+\code{\$DATA} is 11. The implementation also has an optional value, \code{@?\ :\ σ}, which does
+not populate the node.
+
+\subsection{\E4: refinements that look inside tuples}
+\label{sec:e4}
+
+\E4 lets a refinement take a list of formulas, like the guards of a dictionary, and lets atoms
+project a field of a tuple-sorted variable:
+\begin{lean}
+"0" : { h : FieldHdr | Label(f, n, h.label) }
+"0" : { v : VEntry | File(v.file) }
+\end{lean}
+An atom $x.\ell_1.\cdots.\ell_k$ is well formed when the sort of $x$ is a tuple with a field
+$\ell_1$, whose sort is a tuple with a field $\ell_2$, and so on. A union has a field if all of its
+alternatives have it in the same place, and \code{(c without \ldots)} has the fields of \code{c}. The
+sort of the atom is the sort of the last field, and the argument sorts of the predicate are checked
+against it with the existing subsorting rules. As with guards, each formula of the
+list may use the proofs of the ones before it, so \code{File(x.file), Xref(x.file, …)} is well
+formed. Entailment stays syntactic: \code{File(x.file)} is a proof about \code{x.file} only.
+
+In the abstract syntax a field is recorded by the delimiters before it and the one after it instead
+of by its name. So field names are still documentation, and the semantics reads a field off the
+string directly: \code{h.label} is \code{\$PIECE(h,"\textasciicircum",1)}. A theorem
+(\code{StrSort.proj\_admits}) says that the part read has the sort of the field.
+
+Projections also work in guards, signatures and arguments of type operators. A guard
+\code{File(x.file)} on a dictionary keyed by \code{x} does not make \code{File} observable, since
+\code{x.file} does not determine the rest of \code{x}. In \g{DD}, every predicate used this way has a
+dictionary of its own.
+
+\subsection{What is accepted now}
+\label{sec:implemented}
+
+\code{Examples/DataDictionary.lean} contains the schema \code{FileManDD}, the logical core of
+\cref{fig:core} moved back to the subscripts of \g{DD}. The \code{schema} command accepts it. Its
+predicates are observable at the locations that FileMan uses:
+\begin{leanout}
+File at ^DD(f)                       Indexed at ^DD(f,"IX",n)
+FileName at ^DD(f,"0","NM",nm)       Sub at ^DD(f,"SB",s,n)
+Field at ^DD(f,n)                    PointedBy at ^DD(f,"0","PT",g,m)
+Label at ^DD(f,"B",l,n)              Xref at ^DD(f,"0","IX",x,g,m)
+Stored at ^DD(f,"GL",node,loc,n)
+Required at ^DD(f,"RQ",n)
+\end{leanout}
+Of the relocations in \cref{tab:relocation}, none remains. The file also proves that
+$\mathit{Field}(f, n)$ holds exactly when \g{DD(f,n)} has data, for a canonical number \code{f} and a
+positive one \code{n}, and that a subscript of \g{DD(f)} with data is a field number or one of the
+six labels. With \E4 it proves that the 0-node and the index \code{"B"} agree: if \code{f} is a file and
+\code{n} one of its fields, then \g{DD(f,n,0)} holds a header \code{v}, and
+\code{\$DATA(\textasciicircum{}DD(f,"B",\$PIECE(v,"\textasciicircum",1),n))} is nonzero
+(\code{header\_label\_indexed}). With a refinement by cases (\U6), it proves the same of the location
+and the index \code{"GL"}, for every field that is not computed
+(\code{header\_location\_indexed}). The schema covers fewer optional nodes than \cref{fig:full}, to stay short. The rest
+can be added in the same way.
+
+\subsection{The schema under \E1--\E4}
+\label{sec:full}
+
+\Cref{fig:full} is the schema of \g{DD} under the four extensions, with the predicates and sorts of
+\cref{fig:core} ($\num$ and $\pos$ replace \code{Num}). It leaves out some
+definitions, so it is a sketch and not a file that the checker accepts; the accepted schema is
+\code{FileManDD} (\cref{sec:implemented}). The comments name the items of \cref{sec:untranslatable} that it still cannot express.
+
+\begin{figure}[p]
+\begin{leanlong}
+schema FileManDD :=
+  -- sorts as in DDCore, with num/pos (E2) for Num, and:
+  sort XrefHdr = tuple '^' { file : num, rest : str }    -- "3^B", "3^B^TRIGGER^5^.01" (U7)
+  predicates  -- as in DDCore
+  end
+
+  type Lines = { "0"? : str, [k : pos] in true : { "0" : str } }      -- word processing (U10)
+  type Multiple = (T :: *) => { "0"? : str, [k : pos] in true : T }
+  type Code = (Multiple !{ "0" : str })
+
+  type FieldDef = (f : num) => prf File(f) => (n : pos) => prf Field(f, n) => {
+    "0"     : { h : FieldHdr | Label(f, n, h.label) },       -- E4; Stored by cases (U6), flags U5
+    ".1"?   : str,
+    "1"?    : (Multiple !{ "0" : { x : XrefHdr | File(x.file) },
+                           "1"? : str, "2"? : str, "%D"? : Lines, "DT"? : num }),
+    "2"? : str,  "3"? : str,  "4"? : str,
+    "5"?    : (Multiple !{ "0" : str }),                     -- file^field^xref (U9)
+    "7.5"?  : str,                                           -- only for .01 (U2)
+    "8"? : str,  "8.5"? : str,  "9"? : str,
+    "9.01"? : str,  "9.1"? : str,                            -- only if computed (U2, U5)
+    "9.2"? : str, "9.3"? : str, "9.4"? : str, "9.5"? : str,
+    "9.6"? : str, "9.7"? : str, "9.8"? : str, "9.9"? : str,
+    "10"? : str,  "11"? : str,  "12"? : str,  "12.1"? : str,
+    "20"?   : Code,
+    "21"?   : Lines,  "22"? : str,  "23"? : Lines,
+    "AUDIT"? : { a : Audit | true },  "AX"? : str,
+    "DEL"?  : Code,  "LAYGO"? : Code,  "DT"? : num,
+    "V"?    : (Multiple !{ "0" : { v : VEntry | File(v.file) }, "1"? : str, "2"? : str })
+  }
+
+  type FileDef = (f : num) => prf File(f) => {
+    "0" : {
+      @      : { h : FileHdr | true },                       -- E3; counts are U10
+      "NM"   : { [nm : str+] FileName(f, nm) : "" },
+      "PT"   : { [g : num, m : pos] File(g), Field(g, m), PointedBy(f, g, m) : str },
+      "IX"   : { [x : str+, g : num, m : pos] File(g), Field(g, m), Xref(f, x, g, m) : str },
+      "ID"?  : { [n : pos] in Field(f, n) : str },           -- write identifiers: U4
+      "UP"?  : num,                                          -- the parent of f: U9
+      "ACT"? : str, "DDA"? : str, "DIC"? : str, "DIK"? : str, "DT"? : num,
+      "SCR"? : str, "VR"? : str, "VRPK"? : str, "VRRV"? : str
+    },
+    "B"  : { [l : Label, n : pos] Field(f, n), Label(f, n, l) : str },
+    "GL" : { [node : Node, p : Pos, n : pos] Field(f, n), Stored(f, n, node, p) : str },
+    "IX" : { [n : pos] Field(f, n), Indexed(f, n) : str },
+    "RQ" : { [n : pos] Field(f, n), Required(f, n) : str },
+    "SB" : { [s : num, n : pos] Field(f, n), File(s), Sub(f, n, s) : "" },
+    [n : pos] Field(f, n) : (FieldDef f n)                   -- E1, E2
+  }
+
+  in
+
+  { DD : { "IX"? : IndexEntries, "KEY"? : KeyEntries,         -- U12
+           [f : num] File(f) : (FileDef f) } }
+\end{leanlong}
+\caption{\g{DD} node for node, under extensions \E1--\E4. A sketch: some definitions are left out.}
+\label{fig:full}
+\end{figure}
+
+Two details of \cref{fig:full}:
+\begin{itemize}
+\item \code{"B"}, \code{"GL"} and the other indexes are labelled entries, not optional ones. Their
+  types are dictionaries, which may be empty, so ``present'' costs nothing. Only a labelled entry
+  with a populated type, such as \code{"0"}, forces a node to exist.
+\item The label \code{"0"} of \code{FileDef} is a canonical number, but not a positive one, so it
+  is disjoint from the family \code{[n :\ pos]}. Without \E2 there would be no key sort for field
+  numbers that excludes \code{"0"}: \code{without} removes characters, not strings.
+\end{itemize}
+
+%==============================================================================================
+\section{What cannot be translated, and why}
+\label{sec:untranslatable}
+
+Each item names where it occurs in \g{DD}, the feature of the language that it needs, and whether
+an extension could supply that feature. ``The language'' means the base language here. \U1--\U3 are what \E1--\E3 are for. They are listed so
+that the reason the base language falls short is on record; their remedies are implemented. \U4--\U{10} need features that
+the language lacks and that this note does not propose, or proposes only in part. \U{11} and
+\U{12} lie outside what a schema language is for.
+
+\subsection*{\U1. Fixed subscripts beside data subscripts}
+\emph{Where.} \g{DD("IX")} and \g{DD("KEY")} beside the file numbers. \g{DD(f,0)}, \code{"B"},
+\code{"GL"}, \code{"IX"}, \code{"RQ"} and \code{"SB"} beside the field numbers. The header \code{0}
+beside the entries of every multiple and word-processing field. \g{DD(f,0,"ID","WRITE")} beside
+\g{DD(f,0,"ID",n)}.
+
+\emph{Why.} A record is closed: in the semantics, every key present must be one of its labels
+(the record clause of \code{Ty.Mem}). A dictionary gives all its keys one key sort, one list of
+guards and one value type. No type admits both. The workaround of a single dictionary over a
+union key sort fails twice. The values would share one type. And the union is rejected, because a
+sort for numbers cannot be told apart from \code{"B"} by a prefix:
+\begin{leanout}
+sort Sub = | Num | "B" | "GL"
+error: ... the alternatives (str+ without '^', ';', ',') and "B" of a union may admit the
+same string (the string "B" begins with the prefix ""), so a union is not discriminated by
+prefixes
+\end{leanout}
+Unions of types, which the language once had, were removed when \code{in} was introduced, and
+would not help here, since a key would still have to choose its alternative.
+
+\emph{Remedy.} \E1, with \E2 for the disjointness of numbers from strings.
+
+\subsection*{\U2. Optional and conditional nodes}
+\emph{Where.} Every field node but \code{0}, and most file nodes. Some depend on a condition:
+\code{"UP"} exists only for subfiles, \code{7.5} and \code{"LAYGO"} only for field \code{.01},
+\code{9.01} and \code{9.1} only for computed fields, \code{"V"} only for variable pointers,
+\code{1} only for cross-referenced fields.
+
+\emph{Why.} Every field of a record is checked against its type. A field of refinement type must
+hold a string, and a field of dictionary type stores no value of its own. There is no option type
+for a leaf, and the subset-dictionary encoding \code{\{ [a :\ "AUDIT"] :\ \ldots \}} adds a level
+of subscripts (\cref{tab:relocation}).
+
+\emph{Remedy.} \E1 gives optional entries. It also gives entries that depend on a predicate, such
+as \code{[\_ :\ "UP"] Subfile(f) :\ num}, provided the predicate is observable somewhere. The
+other conditions cannot be stated even with \E1. ``Only for \code{.01}'' needs equality of an index
+with a literal, and formulas are only \code{true} or predicate applications. ``Only if computed''
+and ``only for variable pointers'' depend on flags in piece~2 of the 0-node (\U5, \U9).
+
+\subsection*{\U3. A value and children at one node}
+\emph{Where.} \g{DD(f,0)} holds the file header and has the children \code{"NM"}, \code{"PT"},
+\code{"IX"}, \code{"ID"}, \code{"UP"}, \ldots
+
+\emph{Why.} The record and dictionary clauses require $I\,[\,] = \mathit{none}$. A refinement
+denotes \code{Instance.leaf s}, which has no children.
+
+\emph{Remedy.} \E3.
+
+\subsection*{\U4. Numbers, dates and other shapes of strings}
+\emph{Where.} File and field numbers, which are canonical numbers. FileMan dates in \code{"DT"}.
+The counts in headers. Write-identifier subscripts, which must begin with an upper-case letter.
+Field labels, which FileMan limits to 30 characters (the input transform of the example kills
+\code{X} when \code{\$L(X)>30!(\$L(X)<3)}).
+
+\emph{Why.} String sorts are built from $\str$, $\strplus$, literals, delimited tuples,
+prefix-discriminated unions and \code{without}. Nothing in this list bounds a length, requires a
+character class (``a digit'', ``an upper-case letter''), or repeats a pattern. \code{without} can
+exclude finitely many characters, but ``digits only'' would mean excluding every other character.
+In \cref{fig:core}, \code{Num} is therefore only ``nonempty, without \caret, \code{;} or
+\code{,}''.
+
+A related point is collation. MUMPS orders canonical numbers before other strings, and FileMan
+relies on it: a loop such as \code{F\ \ S n=\$O(\textasciicircum{}DD(f,n)) Q:n'>0} visits the fields
+and stops at \code{"B"}. Instances in the semantics are unordered maps, so this is a fact about
+\code{\$ORDER} and canonical numbers, to be proven about MUMPS programs, and not a property of a
+schema.
+
+\emph{Remedy.} \E2 covers numbers and dates, though not the validity of a date. A general
+remedy is regular-language sorts. That would turn the syntactic tests $\chars$, $\nonempty$ and
+$\disc$ into automata constructions. They stay decidable, but the kernel-evaluated proofs of
+formation and subsorting become much larger, and the uniqueness of tuple splitting would need a
+new argument.
+
+\subsection*{\U5. Flag strings}
+\emph{Where.} Piece~2 of every field 0-node, such as \code{RF}, \code{MRD}, \code{*P200'},
+\code{NJ8,2} and \code{3.01A}. Piece~2 of the file header is similar.
+
+\emph{Why.} The piece is a \emph{set} of codes written in any order with no separators, some of
+them carrying a number (\code{P200}, \code{J8,2}, the subfile number of a multiple). A tuple sort
+needs a delimiter character between its fields. A union is discriminated by a prefix, and the
+type letter need not come first (\code{RF}, \code{MRD}). So the piece can only be typed as
+\code{(str without '\textasciicircum')}. Even a regular-language sort (\U4) would only check the
+spelling. The \emph{meaning} of the flags, ``this field is required'' or ``this field points to
+file 200'', would still not be available to formulas, so the agreements \code{R}~$\leftrightarrow$
+\code{"RQ"} and \code{P}$g$~$\leftrightarrow$ \code{"PT"} (\U9) stay out of reach.
+
+\emph{Remedy.} None proposed. The flags could be related to predicates only by a sort that parses
+a set of flags into named components, which is far beyond string sorts.
+
+\subsection*{\U6. Pieces whose meaning depends on another piece}
+\emph{Where.} Piece~3 of a field 0-node is a global root for a pointer, a list of codes for a set
+of codes, and empty otherwise, according to piece~2. Piece~4 ends in \code{;0} exactly for
+multiples, and is \code{" ; "} exactly for computed fields. Piece~5 is an input transform, or, for
+a computed field, the computation.
+
+\emph{Why.} The fields of a tuple sort have independent sorts, so the dependence must be expressed
+by a union of tuples, one for each data type, whose alternatives are told apart by a prefix. The
+label in piece~1 is not an obstacle, because the last field of a tuple may contain the delimiter:
+the 0-node is a tuple of the label and the \emph{rest}, and the rest is a union that begins with
+piece~2. The obstacle is piece~2 itself. The type letter need not come first (\code{RP200'},
+\code{MRD}), so no prefix tells the types apart.
+
+\emph{Partial remedy, implemented.} Where the deciding code does come first, the language can now
+express the dependence. A refinement may distinguish the alternatives of a union by cases, and use
+the fields that only one of them has. Piece~4 is such a place. What follows \code{node;} begins with
+\code{0} for a multiple, with the number of a piece, with \code{E} for an extract, or with a blank
+for a computed field, and this also decides whether piece~5 exists and what it is. \code{FileManDD}
+uses it to say that the location is the one in the index \code{"GL"}:
+\begin{lean}
+sort InMultiple = "0"
+sort InPiece = tuple '^' { piece : pos, transform : str }
+sort InChars = tuple '^' { chars : tuple 'E' { t : "", range : Piece }, transform : str }
+sort Computed = tuple '^' { blank : " ", code : str }
+sort Position = | InMultiple | InPiece | InChars | Computed
+sort FieldHdr = tuple '^' { label : Label, spec : Piece, ref : Piece,
+                            rest : tuple ';' { node : Node, pos : Position } }
+…
+"0" : { h : FieldHdr | Label(f, n, h.label),
+  case h.rest.pos of
+  | InMultiple m => Stored(f, n, h.rest.node, m)
+  | InPiece p => Stored(f, n, h.rest.node, p.piece)
+  | InChars c => Stored(f, n, h.rest.node, c.chars)
+  | Computed => true }
+\end{lean}
+This assumes that \code{"GL"} records a multiple under the position \code{0} and an extract under
+\code{E}$m$\code{,}$n$, as the header writes them, which should be checked against a live \g{DD}.
+
+The type itself, and piece~3 with it, stays opaque. A simplified data dictionary, whose types are
+written with one letter at the beginning, shows what would be possible:
+\begin{lean}
+sort Pointer = tuple '^' { spec : tuple 'P' { t : "", file : num }, root : (str+ without '^'),
+                           loc : Piece }
+sort Header  = tuple '^' { label : (str+ without '^'), body : (Pointer | Codes | Text) }
+
+"0" : { h : Header | case h.body of
+  | Pointer p => File(p.spec.file), PointedBy(p.spec.file, f, n)
+  | _ => true }
+\end{lean}
+This is from \code{Examples/Cases.lean}, which proves that if a field is a pointer to the file
+\code{g}, the index \code{"PT"} of \code{g} lists the field. For \g{DD} itself, the flags of \U5 must
+be solved first.
+
+\subsection*{\U7. Omitted trailing pieces}
+\emph{Where.} The 0-node of a multiple has four pieces (\code{SKILL\textasciicircum3.01A\textasciicircum\textasciicircum{}SX;0}),
+those of other fields five or more. A cross-reference entry has two pieces (\code{3\textasciicircum{}B})
+or five (\code{TRIGGER}). Variable-pointer entries may omit trailing pieces as well.
+
+\emph{Why.} A tuple of $k$ fields admits only strings with exactly $k-1$ delimiters. MUMPS code
+reads with \code{\$PIECE}, which returns \code{""} for a missing piece, so FileMan never writes the
+trailing delimiters.
+
+\emph{Workaround and remedy.} The last field of a tuple may contain its delimiters. In
+\code{FieldHdr} the last field is \code{rest :\ tuple ';' \{ node :\ Node, pos :\ Position \}}, which
+absorbs \code{"SX;0"} and \code{"0;1\textasciicircum{}K:\$L(X)>30 X"} alike. Its last field is a union
+with an alternative for each number of pieces, which is possible here because the position tells
+whether an input transform follows (\U6). In a cross-reference entry nothing before the missing
+pieces says that they are missing, so they stay fused. Optional trailing fields in tuple sorts would
+fix this. They are cheap: a string with fewer delimiters matches a prefix of the fields, and the
+uniqueness argument carries over.
+
+\subsection*{\U8. Lists inside a piece}
+\emph{Where.} A set of codes in piece~3, \code{M:MALE;F:FEMALE}. The fields used by a computed
+field, node \code{9.01}.
+
+\emph{Why.} Tuples have a fixed number of fields. There is no sort of \code{;}-separated lists.
+
+\emph{Remedy.} A list sort \code{list ';' c} is easy to add, under the condition that \code{;}
+$\notin \chars(c)$. It would only check the shape, though: formulas cannot quantify over the
+elements of a list, so ``every code of the set has a meaning'' is the most it can say. And it would
+apply only once \U6 is solved for \g{DD}, because piece~3 is a list only for sets of codes.
+
+\subsection*{\U9. Agreement between a value and the rest of the database}
+\emph{Where.}
+\begin{enumerate}[label=(\alph*)]
+\item Piece~1 of \g{DD(f,n,0)} is the label indexed in \g{DD(f,"B")}. Piece~4 is the location
+  indexed in \code{"GL"}. Flag \code{R} matches \code{"RQ"}, and flag \code{P}$g$ matches
+  \g{DD(g,0,"PT",f,n)}. A cross-reference entry \code{file\textasciicircum{}name} matches
+  \g{DD(file,0,"IX",name,f,n)}. The file of a variable-pointer entry is a file. Piece~3 of a
+  pointer is the global root stored in \g{DIC(g,0,"GL")}.
+\item \g{DD(s,0,"UP")} stores the parent $f$ of the subfile $s$.
+\end{enumerate}
+
+\emph{Why (a).} A refinement's formula sees the stored string as one atom. Predicates apply to
+whole strings, so no formula can relate a piece to a predicate. A cross-global agreement such as
+the one with \g{DIC} would further need \g{DIC} in the same schema, which is possible: it is one
+more field of the top-level record.
+
+\emph{Remedy (a).} \E4 handles the pieces that are cleanly delimited. The label, and the file of a
+cross-reference or variable-pointer entry, are tied to their predicates in \code{FileManDD}. So is
+the location in piece~4, with cases for the forms of its position (\U6). The name in a two-piece
+cross-reference entry needs \U7. The flags need \U5. The
+global root in piece~3 needs \U6.
+
+\emph{Why (b).} The natural predicate is $\mathit{Parent}(s, f)$ with $s \to f$. It is stored only
+as the \emph{value} of \g{DD(s,0,"UP")}, and observability, which the \code{schema} command
+requires, reads a tuple off the database with one \code{\$DATA} at a path built from the tuple. A
+path with $f$ in it does not exist here. The information is also in \code{"SB"}, as
+$\exists n.\ \mathit{Sub}(f, n, s)$, but the language has no existential formulas, and
+\code{"SB"} is indexed under the parent, where the subfile does not know where to look.
+
+\emph{Remedy (b).} Extending observability to values (\code{\$GET(\textasciicircum{}DD(s,0,"UP"))=f})
+would make $\mathit{Parent}$ observable. That is a deliberate widening of the rule that every
+predicate be read by one \code{\$DATA}. The report anticipates it: among the representations
+that the observability check does not recognize, it lists a predicate stored ``inside a value'',
+and it recommends widening what counts as observable rather than readmitting ghost predicates.
+Until then, \code{"UP"} is
+typed as \code{num}, and the agreement with \code{"SB"} is not stated.
+
+\subsection*{\U{10}. Counts, maxima and contiguous numbering}
+\emph{Where.} Pieces 3 and 4 of \g{DD(f,0)}, the highest field number and the number of fields.
+The counts in multiple headers (\code{"\textasciicircum.1\textasciicircum1\textasciicircum1"}) and
+word-processing headers. Word-processing lines are numbered \code{1}, \ldots, $N$ with no gaps.
+Subfile numbers are chosen near their parent's number (\code{3.01} for file 3), a convention
+rather than a rule.
+
+\emph{Why.} Formulas apply predicates to atoms. There is no arithmetic, no comparison, and no
+aggregate over the keys of a dictionary. A dictionary denotes a set of keys, and nothing relates
+its size to a stored string.
+
+\emph{Remedy.} None in the schema language. These are invariants, best stated as Lean theorems
+about the instances that a function produces, or as \code{ENSURES} clauses of the functions that
+maintain them. A schema with these counts in its types would have to recount at every
+\code{SET}.
+
+\subsection*{\U{11}. Embedded M code}
+\emph{Where.} Input and output transforms, cross-reference set and kill logic, screens,
+identifiers, help code, access code, computed expressions, \code{"DEL"} and \code{"LAYGO"} tests:
+most of the text in \g{DD}.
+
+\emph{Why.} The schema types this code as $\str$. M syntax is not regular (it nests parentheses and
+indirection), so no string sort can check even its form. Its \emph{meaning} is a constraint on, or
+an action over, \emph{other} globals. An input transform decides which values of the field are
+legal in \g{DPT}, and a set logic decides which index nodes exist. A schema of \g{DD} cannot speak
+about that, because it says what \g{DD} holds, not what holding it implies elsewhere.
+
+\emph{Remedy.} Outside the schema language. The project's MUMPS fragment could parse and give
+meaning to some of this code in Lean. That would be an analysis of \g{DD}'s contents, not a sort.
+
+\subsection*{\U{12}. \texttt{\textasciicircum{}DD} as the schema of other globals}
+\emph{Where.} All of \g{DD}, by its purpose. Also \g{DD("IX")} and \g{DD("KEY")}, which are the
+data of FileMan files \#.11 and \#.31, laid out as \g{DD(.11)} and \g{DD(.31)} describe.
+
+\emph{Why.} The schema of \cref{fig:full} types the dictionary \emph{as data}. What FileMan
+means by it is that, for each file $f$, the global named in \g{DIC(f,0,"GL")} has the fields that
+\g{DD(f)} lists, stored where piece~4 says, with the types that piece~2 says. A SchemaTypes type
+cannot be computed from the database. Types depend on indices, the strings bound by dictionary
+keys and predicate formals, and never on stored values. There is no type-level evaluation that
+would read a field definition and produce a refinement. A schema is also fixed text, while
+\g{DD} changes at run time: adding a field changes what \g{DPT} may hold.
+
+The same reason applies to \g{DD("IX")} and \g{DD("KEY")}. Their layout is the layout of FileMan
+data, defined by entries of \g{DD} itself. A schema can include them only as fixed types written
+out by hand (\code{IndexEntries} and \code{KeyEntries} in \cref{fig:full}).
+
+\emph{Remedy.} The other direction. A translator outside the language could read a snapshot of
+\g{DD} and produce, for each file, a SchemaTypes schema of its global: files and subfiles become
+dictionaries, \code{node;piece} becomes record labels and tuple fields, pointers become guards on
+$\mathit{File}$-style predicates, sets of codes become unions of literals. Such a schema would be
+valid only for that snapshot. Editing the dictionary would then be a schema migration, and
+proving that a FileMan DD edit migrates the data correctly would be a different kind of theorem
+from the preservation theorems of this project. \U5, \U6 and \U8 do not affect that translator,
+because it reads the flags and the sets of codes with ordinary code instead of typing them.
+
+%==============================================================================================
+\section{Summary}
+\label{sec:summary}
+
+The base language describes the logical skeleton of \g{DD} faithfully: which files, fields,
+subfiles, labels, locations and pointers exist, and the indexes that FileMan keeps of them, with
+completeness from the total reading and uniqueness from functional dependencies. What it cannot
+describe is mostly physical: how FileMan lays nodes out (\U1--\U3, \U7) and how it packs several
+facts into one string (\U4--\U6, \U8). Four extensions recover the layout, and all are
+implemented. In order of payoff for \g{DD}:
+\begin{enumerate}
+\item \E1, nodes with labels and key families, which also gives optional nodes. Nearly every
+  level of \g{DD} needs it.
+\item \E2, a sort of canonical numbers, which \E1 needs in order to separate field numbers from
+  \code{"B"}, \code{"GL"} and \code{0}.
+\item \E4, projections of tuple fields in formulas. It connects 0-nodes to the indexes. It covers
+  the label, and with cases the location. It would cover the cross-reference names together with
+  optional trailing tuple fields (\U7).
+\item \E3, a value with children, needed only at \g{DD(f,0)}.
+\end{enumerate}
+Refinements with cases, a later addition, express pieces that depend on a code, but only if the
+code comes first. In \g{DD} this holds for the storage location of a field, which now agrees with
+the index \code{"GL"}, but not for its type (\U6).
+Flag strings, the pieces that depend on them, counts, embedded code, and the reflective role of \g{DD} as a
+schema of other globals remain outside the language (\U5, \U6, \U{10}--\U{12}). For the last,
+the realistic route is to generate schemas from a snapshot of \g{DD} outside the language, rather
+than to type \g{DD} itself more precisely.
+
+\begin{thebibliography}{9}
+\bibitem{fm-gfs3a}
+VA FileMan V.~22.2 Programmer Manual, Global File Structure: Attribute Dictionary (Tables 112,
+113). \url{https://hardhats.org/fileman/pm/gfs_3a.htm}
+
+\bibitem{fm-gfs3b}
+VA FileMan V.~22.2 Programmer Manual, Field Definition 0-node (Table 114).
+\url{https://hardhats.org/fileman/pm/gfs_3b.htm}
+
+\bibitem{fm-gfs3c}
+VA FileMan V.~22.2 Programmer Manual, Other Field Definition Nodes and Variable Pointers (Tables
+115--117). \url{https://hardhats.org/fileman/pm/gfs_3c.htm}
+
+\bibitem{fm-gfs3d}
+VA FileMan V.~22.2 Programmer Manual, Global File Structure examples.
+\url{https://www.hardhats.org/fileman/pm/gfs_3d.htm}
+
+\bibitem{fm-gfs2b}
+VA FileMan V.~22.2 Programmer Manual, File Header (Tables 110, 111).
+\url{https://hardhats.org/fileman/pm/gfs_2b.htm}
+
+\bibitem{vivian}
+FileMan routine sources (DICATT, DICATT2--5, DIU0, DIKZ, DIFROMS, DIDH), WorldVistA Vivian.
+\url{https://vivian.worldvista.org/dox/Routine_DICATT4_source.html} and neighbouring pages.
+\end{thebibliography}
+
+\end{document}

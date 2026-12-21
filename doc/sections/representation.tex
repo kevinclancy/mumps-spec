@@ -56,11 +56,15 @@ functional dependencies of a signature, which name formals by their positions
 \[
 \begin{array}{llcll}
 \text{atom} & e & ::= & \db{i} \;\mid\; \glob{i} \;\mid\; s
-  & \code{Atom.var i}, \code{Atom.glob i}, \code{Atom.lit s} \\[3pt]
+  & \code{Atom.var i}, \code{Atom.glob i}, \code{Atom.lit s} \\
+  & & \mid & \prj{e}{\overline{\delta}}{\epsilon} \quad (\epsilon ::= \delta \mid \cdot)
+  & \code{Atom.proj} \ (\cref{sec:sorts-proj}) \\[3pt]
 \text{predicate application} & \alpha & ::= & e_0(e_1, \ldots, e_n)
   & \code{PredApp}\ \langle\code{head}, \code{args}\rangle \\[3pt]
-\text{formula} & \varphi, \psi & ::= & \true \;\mid\; \alpha & \code{Formula} \\[3pt]
-\text{string sort} & c, d & ::= & \str \;\mid\; \strplus \;\mid\; \lit{s} & \code{StrSort} \\
+\text{formula} & \varphi & ::= & \true \;\mid\; \alpha & \code{Formula} \\[3pt]
+\text{clause} & \psi & ::= & \varphi \;\mid\; \kw{case}\ e\ \kw{of}\ \overline{b} & \code{Clause} \ (\cref{sec:sorts-cases}) \\
+\text{branch} & b & ::= & c\ a \Rightarrow \overline{\psi} & \code{Branch}\ \langle\code{x}, \code{c}, \code{body}\rangle \\[3pt]
+\text{string sort} & c, d & ::= & \str \;\mid\; \strplus \;\mid\; \lit{s} \;\mid\; \num \;\mid\; \pos & \code{StrSort} \\
   & & \mid & \tone{c} \;\mid\; \tcons{c}{\delta}{t} & \code{tuple} \ (\cref{sec:sorts}) \\
   & & \mid & (c_1 \mid \cdots \mid c_n) \;\mid\; \without{c}{\overline{\delta}} & \code{union}, \code{without} \\[3pt]
 \text{signature} & S & ::= & (a_1 : c_1, \ldots, a_n : c_n \mid \alpha_1, \ldots, \alpha_m)
@@ -74,10 +78,15 @@ functional dependencies of a signature, which name formals by their positions
   & & \mid & \kall{a}{q}{\kappa} & \code{all a q κ} \\
   & & \mid & \kimp{\varphi}{\kappa} & \code{imp φ κ} \\[3pt]
 \text{type} & \tau, \sigma & ::= & \db{X} & \code{var X} \\
-  & & \mid & \gdict{a}{c}{\varphi_1, \ldots, \varphi_k}{\tau} & \code{dict a c .total [φ₁,…,φₖ] τ} \\
-  & & \mid & \sdict{a}{c}{\varphi_1, \ldots, \varphi_k}{\tau} & \code{dict a c .subset [φ₁,…,φₖ] τ} \\
-  & & \mid & \{\ell_1 : \tau_1, \ldots, \ell_n : \tau_n\} & \code{record} \\
-  & & \mid & \refine{a}{c}{\varphi} & \code{refine a c φ} \\
+  & & \mid & \{\,r,\ \overline{\ell_i : \tau_i},\ \overline{F_j}\,\} & \code{node r fs Fs} \ (\cref{sec:nodes}) \\
+\text{root} & r & ::= & \cdot \;\mid\; @ : \refine{a}{c}{\overline{\psi}} & \code{none}, \code{some} \\
+  & & \mid & @? : \refine{a}{c}{\overline{\psi}} & \code{Root.required = false} \\
+\text{key family} & F & ::= & [a : c]\ \overline{\varphi} : \tau & \code{Family}, \code{.total} \\
+  & & \mid & [a : c]\ \kw{in}\ \overline{\varphi} : \tau & \code{Family}, \code{.subset} \\[3pt]
+\text{derived} & & & \gdict{a}{c}{\overline{\varphi}}{\tau},\ \sdict{a}{c}{\overline{\varphi}}{\tau} & \code{Ty.dict a c m [φ₁,…,φₖ] τ} \\
+  & & & \{\ell_1 : \tau_1, \ldots, \ell_n : \tau_n\} & \code{Ty.record} \\
+  & & & \refine{a}{c}{\overline{\psi}} & \code{Ty.refine a c [ψ₁,…,ψₖ]} \\
+\text{type} & \tau, \sigma & ::= & \ldots & \\
   & & \mid & \iabs{a}{q}{\tau} & \code{ilam a q τ} \\
   & & \mid & \pabs{\varphi}{\tau} & \code{plam φ τ} \\
   & & \mid & \tabs{X}{\kappa}{\tau} & \code{tlam X κ τ} \\
@@ -101,14 +110,24 @@ $0$ in declaration order, is $\glob{i}$.}
 \label{fig:syntax}
 \end{figure}
 
-Two details deserve comment.
+Four details deserve comment.
 \begin{itemize}
 \item The head of a predicate application is an \emph{atom}, not a variable. Substituting an atom
   for a variable is then a total operation on every category, including the head position. A
   string literal in head position is ill formed, and formula formation rejects it.
-\item \code{Ty} is a \emph{nested} inductive type, because a record holds a
-  \code{List (String × Ty)}. Lean supports structural recursion over such types, which the checker
-  relies on (\cref{sec:checker}).
+\item A projection $\prj{e}{\overline{\delta}}{\epsilon}$ is a field of a packed string,
+  \code{x.ℓ} in the concrete syntax. It names the field by the delimiters before it and the one
+  after it instead of by $\ell$, so formulas still contain no names (\cref{sec:sorts-proj}).
+\item A refinement has a list of \emph{clauses}. A clause is a formula, or a \code{case} on the
+  alternatives of a union (\cref{sec:sorts-cases}). The specification has one formula. The list
+  matters because each clause may use the proofs of the formulas before it.
+\item \code{Ty} is a \emph{nested} inductive type, because a node type holds a
+  \code{List (String × Ty)} of fields and a \code{List (Family Formula Ty)} of key families.
+  Lean supports structural recursion over such types, which the checker relies on
+  (\cref{sec:checker}). The dictionary, the record and the refinement of the specification are
+  node types of special shapes. \code{Ty.dict}, \code{Ty.record} and \code{Ty.refine} are
+  definitions marked \code{match\_pattern} and \code{reducible}, so they serve as constructors, in
+  patterns, and in the left-hand sides of \code{simp} lemmas.
 \end{itemize}
 All syntactic categories except \code{Ty} and \code{Schema} derive \code{DecidableEq}. No part of the development
 compares types for equality.
@@ -126,8 +145,16 @@ author wrote, as a \emph{name hint}. This is the convention of Lean's own \code{
 prints
 \begin{leanout}
 Ty.ilam "P" (IdxSort.pred { formals := [("a", StrSort.str)], reqs := [] })
-  (Ty.dict "x" StrSort.str DictMode.total [Formula.app { head := Atom.var 1, args := [Atom.var 0] }]
-    (Ty.refine "y" StrSort.str (Formula.app { head := Atom.var 2, args := [Atom.var 0] })))
+  (Ty.node none []
+    [{ x := "x", c := StrSort.str, mode := DictMode.total,
+        guards := [Formula.app { head := Atom.var 1, args := [Atom.var 0] }],
+        body :=
+          Ty.node
+            (some
+              { x := "y", c := StrSort.str,
+                φ := [Clause.holds (Formula.app { head := Atom.var 2, args := [Atom.var 0] })],
+                required := true })
+            [] [] }])
 \end{leanout}
 Inside the dictionary, $P$ is $\db{1}$ and $x$ is $\db{0}$. Inside the refinement, $P$ is
 $\db{2}$ and $y$ is $\db{0}$.
@@ -270,7 +297,8 @@ dictionary (\cref{sec:dict-modes}), which denotes the same instances.
 \label{sec:subst}
 
 A substitution is a function $\sigma : \mathbb{N} \to \mathrm{Atom}$, applied to an atom by
-$\db{i}\,\sigma = \sigma(i)$, $\glob{i}\,\sigma = \glob{i}$ and $s\,\sigma = s$, and lifted to the
+$\db{i}\,\sigma = \sigma(i)$, $\glob{i}\,\sigma = \glob{i}$, $s\,\sigma = s$ and
+$\prj{e}{\overline{\delta}}{\epsilon}\,\sigma = \prj{(e\sigma)}{\overline{\delta}}{\epsilon}$, and lifted to the
 other categories in \cref{fig:subst}. A substitution acts only on index variables. Three operations build substitutions:
 \[
 \begin{array}{lcl@{\qquad}l}
@@ -285,8 +313,7 @@ and one operation pushes a substitution under $n$ binders:
 (\liftop{n}\sigma)(i) =
 \begin{cases}
   \db{i} & i < n \\
-  \db{(j + n)} & i \geq n,\ \sigma(i - n) = \db{j} \\
-  e & i \geq n,\ \sigma(i - n) = e \text{ for } e = \glob{j} \text{ or } e = s
+  \sigma(i - n)\,\shiftop^{n} & i \geq n
 \end{cases}
 \qquad (\code{Subst.liftN n σ})
 \]
@@ -380,6 +407,9 @@ hypotheses of a context are likewise shifted past the variables bound after them
 \Delta; \Omega \vdash \glob{i} : \pred{S} & \iff & \Delta(i) = P : \pred{S}
   & \text{(\rulename{A-Glob})} \\[2pt]
 \Delta; \Omega \vdash s : \lit{s} & & & \text{(\rulename{A-Lit})} \\[2pt]
+\Delta; \Omega \vdash \prj{e}{\overline{\delta}}{\epsilon} : d & \iff &
+  \Delta; \Omega \vdash e : c \text{ and } \prj{c}{\overline{\delta}}{\epsilon} = d
+  & \text{(\rulename{A-Proj}; \cref{sec:sorts-proj})} \\[2pt]
 \Gamma(X) & = & \kappa \text{ if the $X$-th entry (from the right) is } Y : \kappa
   & \text{(\code{KCtx.lookup})}
 \end{array}

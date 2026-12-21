@@ -67,6 +67,9 @@
 \newcommand{\str}{\kw{str}}
 \newcommand{\strplus}{\kw{str}^{+}}
 \newcommand{\lit}[1]{\kw{lit}\,#1}
+\newcommand{\num}{\kw{num}}
+\newcommand{\pos}{\kw{pos}}
+\newcommand{\numeric}{\mathrm{numeric}}
 \newcommand{\tone}[1]{\langle #1 \rangle}
 \newcommand{\tcons}[3]{#1 \mathbin{\cdot_{#2}} #3}
 \newcommand{\without}[2]{(#1\ \kw{without}\ #2)}
@@ -86,6 +89,8 @@
 \newcommand{\gdict}[4]{\{[#1 : #2]\ #3 : #4\}}
 \newcommand{\sdict}[4]{\{[#1 : #2]\ \kw{in}\ #3 : #4\}}
 \newcommand{\refine}[3]{\{#1 : #2 \mid #3\}}
+% The field of an atom at a slot: the delimiters before it, and the one after it (or \cdot).
+\newcommand{\prj}[3]{#1\langle #2;\,#3\rangle}
 \newcommand{\iabs}[3]{\lambda #1{:}#2.\,#3}
 \newcommand{\pabs}[2]{\lambda\,\kw{prf}\;#1.\,#2}
 \newcommand{\tabs}[3]{\lambda #1{:}#2.\,#3}
@@ -95,6 +100,8 @@
 \newcommand{\proves}{\Vdash}
 \newcommand{\isprop}{\ \kw{prop}}
 \newcommand{\ishyps}{\ \kw{hyps}}
+\newcommand{\isclause}{\ \kw{clause}}
+\newcommand{\isclauses}{\ \kw{clauses}}
 \newcommand{\discharge}[3]{#1 \vdash #2 \rightsquigarrow #3}
 \newcommand{\kinding}[4]{#1 \mid #2 \vdash #3 : #4}
 \newcommand{\rulename}[1]{\textsc{#1}}
@@ -135,7 +142,7 @@ source files. A \code{schema} command elaborates such a schema to abstract synta
 it is well kinded, and that every predicate is observable: it can be read off a conforming
 database at a location that the tuple determines. The Lean kernel checks both proofs by evaluating
 verified checkers. A pretty printer recovers the concrete syntax, including the derived forms, from the
-nameless representation. The development has about 9{,}600 lines of Lean, with no dependencies
+nameless representation. The development has about 13{,}000 lines of Lean, with no dependencies
 and no unproven assertions. Its purpose is to support proofs that MUMPS programs preserve schemas.
 The last part of the report describes a first prototype: a semantics of schemas over database
 instances, verified normal forms of schemas, a small fragment of MUMPS, functions and specifications written in MUMPS-like notation
@@ -144,7 +151,11 @@ example schema, and functional dependencies on predicates, with which a secondar
 agrees with the records it indexes and a function that moves a record provably maintains it.
 Finally, it adds the character-delimited tuple sorts and prefix-discriminated union sorts of
 SchemaTypes2 as subsorts of \code{str}, with proofs that tuples split uniquely at their delimiters
-and that the alternatives of a union are disjoint. A last example combines every feature: a
+and that the alternatives of a union are disjoint, and sorts of canonical numbers, with which the
+schema can give a node numeric subscripts beside fixed labels, as in the data dictionary of
+VA FileMan. Formulas can speak about the fields of a packed string, so a schema can say that a
+part of a stored string is a key elsewhere in the database, and a refinement can distinguish the
+alternatives of a union by cases. A last example combines every feature: a
 schema of clinic appointments with packed keys, a union of parties, and a secondary index kept
 consistent by a functional dependency, and two MUMPS functions, one of which builds its key by
 concatenation, proven to meet their specifications.
@@ -167,6 +178,7 @@ concatenation, proven to meet their specifications.
 \input{sections/mumps}
 \input{sections/sorts}
 \input{sections/appointments}
+\input{sections/nodes}
 \input{sections/conclusion}
 
 \begin{thebibliography}{99}

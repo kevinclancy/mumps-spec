@@ -56,7 +56,7 @@ The contravariant call \code{κ₁.ge κ₂} recurses on \code{κ₁}, a subterm
 the size of the two sorts, because the rules for unions and \code{without} recurse into either sort
 (\cref{sec:sorts-checking}). On the sorts of the specification and $\strplus$ it is a table:
 everything is below $\str$, $\strplus$ is below itself, and a literal is below itself and, if it
-is not empty, below $\strplus$. \code{StrSort.wf} decides the formation of tuple and union sorts.
+is not empty, below $\strplus$. \code{StrSort.wf} decides the formation of string sorts.
 \code{IdxSort.le} on two predicate sorts checks the string sorts pointwise and contravariantly, with
 a generic \code{all₂} that also fails on lists of different lengths. It compares the proof sections
 as sets by checking inclusion both ways, using the decidable equality of \code{PredApp}, and checks
@@ -86,7 +86,7 @@ K(\Omega; \Gamma; \{\ell_1 : \tau_1, \ldots, \ell_n : \tau_n\}) & = &
   \textsf{ensure}\ n \geq 1;\ \ \textsf{ensure}\ \overline{\ell} \text{ distinct}; \\
   & & \text{for } i = 1..n:\ \kappa_i \leftarrow K(\Omega; \Gamma; \tau_i);\ \textsf{ensure}\ \kappa_i \leq \proper; \\
   & & \kjoin_i \kappa_i \\[4pt]
-K(\Omega; \Gamma; \refine{a}{c}{\varphi}) & = & F(\Omega, a : c;\ \varphi);\ \ \populated \\[4pt]
+K(\Omega; \Gamma; \refine{a}{c}{\overline{\psi}}) & = & C(\Omega, a : c;\ \overline{\psi});\ \ \populated \\[4pt]
 K(\Omega; \Gamma; \iabs{a}{q}{\tau}) & = &
   S(\Omega; q);\ \ \kappa \leftarrow K(\Omega, a : q;\ \Gamma\shiftop;\ \tau);\ \ \kall{a}{q}{\kappa} \\[4pt]
 K(\Omega; \Gamma; \pabs{\varphi}{\tau}) & = &
@@ -105,8 +105,8 @@ D(\Omega; \kimp{\varphi}{\kappa}) & = & \textsf{ensure}\ \Omega \proves \varphi;
 D(\Omega; \kappa) & = & \kappa \qquad \text{otherwise}
 \end{array}
 \]
-\caption{The kind checker (\code{kindOf} and \code{discharge}). $H$, $F$, $S$ and $W$ are the
-checking functions for hypothesis sequences, formulas, sorts and kinds. A \textsf{match} with no
+\caption{The kind checker (\code{kindOf} and \code{discharge}). $H$, $C$, $F$, $S$ and $W$ are the
+checking functions for hypothesis sequences, clauses, formulas, sorts and kinds. A \textsf{match} with no
 applicable case fails, and so does any failing \textsf{ensure} or recursive call.}
 \label{fig:algorithm}
 \end{figure}
@@ -118,11 +118,18 @@ instantiated requirement (\code{checkReqs}). The arity check is redundant, becau
 \code{checkArgs} also fails on lists of different lengths. It is there to produce a clearer
 message.
 
-\paragraph{Records.}
-The fields of a record are processed by \code{kindOfFields}, which is mutually recursive with
-\code{kindOf}. Since \code{Ty} is a nested inductive type, the two functions are defined by
-\emph{mutual structural recursion} over \code{Ty} and \code{List (String × Ty)}, which recent
-versions of Lean support. It needs no termination proof, and the definitions reduce in the
+\paragraph{Clauses.}
+\code{checkClauses} checks the clauses of a refinement in order, and extends the context with each
+formula. For a \code{case} it checks that the branches cover the sort of the string, that their
+sorts are well formed and pairwise separate, and then the clauses of each branch in the context with
+the variable of the branch (\cref{sec:sorts-cases}).
+
+\paragraph{Node types.}
+The fields of a node type are processed by \code{kindOfFields}, and its key families by
+\code{kindOfFams}, which are mutually recursive with \code{kindOf}. Since \code{Ty} is a nested
+inductive type, the three functions are defined by \emph{mutual structural recursion} over
+\code{Ty}, \code{List (String × Ty)} and \code{List (Family Formula Ty)}, which recent versions of
+Lean support. It needs no termination proof, and the definitions reduce in the
 kernel.
 
 \subsection{Error messages}

@@ -88,16 +88,16 @@ include hρ hI
 
 theorem custId_iff (c : String) : ρ.get 1 [c] ↔ glo.Active ["customers", c] := by
   simpa [loc_custId, Obs.Seg.inst] using
-    ECommerce.observe ECommerce.observable hρ hI (i := 1) rfl (ts := [c]) rfl
+    ECommerce.observe ECommerce.observable hρ hI (i := 1) rfl (ts := [c]) (by simp [PredSig.Dom, PredSig.sorts])
 
 theorem cardType_iff (t : String) : ρ.get 3 [t] ↔ glo.Active ["cardTypes", t] := by
   simpa [loc_cardType, Obs.Seg.inst] using
-    ECommerce.observe ECommerce.observable hρ hI (i := 3) rfl (ts := [t]) rfl
+    ECommerce.observe ECommerce.observable hρ hI (i := 3) rfl (ts := [t]) (by simp [PredSig.Dom, PredSig.sorts])
 
 theorem cardId_iff (c k : String) :
     ρ.get 4 [c, k] ↔ glo.Active ["customers", c, "card", k] := by
   simpa [loc_cardId, Obs.Seg.inst] using
-    ECommerce.observe ECommerce.observable hρ hI (i := 4) rfl (ts := [c, k]) rfl
+    ECommerce.observe ECommerce.observable hρ hI (i := 4) rfl (ts := [c, k]) (by simp [PredSig.Dom, PredSig.sorts])
 
 end Observe
 

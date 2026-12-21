@@ -287,8 +287,9 @@ def func (s : String) : Except Error Func := do
 
 /-! ## Specifications -/
 
-/-- The sort of a parameter in a specification's header: `str`, `str+`, a string literal, or the
-name of a sort that the schema defines, with its position. -/
+/-- The sort of a parameter in a specification's header: `str`, `str+`, `num`, `pos`, a string
+literal, or the name of a sort that the schema defines, with its position. `num` and `pos` are read
+only in lower case, because a schema may define a sort named `Num`. -/
 inductive ParamSort where
   | sort (c : StrSort)
   | named (n : String) (pos : Nat)
@@ -300,9 +301,11 @@ def strSort : P ParamSort := do
   let n ← takeWhile (fun c => c.isAlphanum || c == '_')
   if n.toUpper == "STR" then
     if (← peek) == some '+' then do advance; pure (.sort .strPlus) else pure (.sort .str)
+  else if n == "num" then pure (.sort (.num false))
+  else if n == "pos" then pure (.sort (.num true))
   else if !(n.toList.head?.any Char.isAlpha) then do
     set start
-    fail s!"expected a sort (str, str+, a string literal or the name of a sort), found {← found}"
+    fail s!"expected a sort (str, str+, num, pos, a string literal or the name of a sort), found {← found}"
   else pure (.named n start)
 
 def param : P (String × Option ParamSort) := do

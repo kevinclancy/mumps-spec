@@ -27,6 +27,7 @@ $\Delta; \Omega \vdash e : q$ & atom sorting & \code{Atom.sortIn} (a function) \
 $\Omega \proves \varphi$ & entailment & \code{Ctx.Entails} \\
 $\Delta; \Omega \vdash \varphi \isprop$ & formula formation & \code{WfFormula} \\
 $\Delta; \Omega \vdash \varphi_1, \ldots, \varphi_k \ishyps$ & a sequence of hypotheses & \code{WfHyps} \\
+$\Delta; \Omega \vdash \psi_1, \ldots, \psi_k \isclauses$ & the clauses of a refinement (\cref{fig:clause-rules}) & \code{WfClauses} \\
 $\Delta; \Omega \vdash q$ & sort formation & \code{WfSort} \\
 $\Delta \vdash \Omega$ & sort context formation & \code{WfCtx} \\
 $\vdash \Delta$ & predicate context formation & \code{WfPCtx} \\
@@ -54,13 +55,15 @@ makes the checker of \cref{sec:checker} a straightforward recursive function.
 \Cref{fig:index-rules} gives the rules for formulas, sorts and contexts. Compared with the paper,
 the premises that range over sequences of guards or requirements are expressed with an auxiliary
 judgment $\Omega \vdash \overline{\varphi} \ishyps$. It checks each formula under the hypotheses
-before it, in the order written. The rule marked $^{+}$ is for the sort $\strplus$ of
+before it, in the order written. The clauses of a refinement have a judgment of their own,
+$\Omega \vdash \overline{\psi} \isclauses$, which is the same for formulas and adds a rule for
+\code{case} (\cref{sec:sorts-cases}). The rule marked $^{+}$ is for the sort $\strplus$ of
 nonempty strings (written \code{str+}), which the specification does not have: a sort is below
 $\strplus$ if $\nonempty(c)$, that is, if it admits only nonempty strings. On the sorts of the
 specification and $\strplus$, string subsorting is the order
 $\lit{s} \leq \strplus \leq \str$ for $s \neq \texttt{""}$, with $\lit{\texttt{""}} \leq \str$
-only. The tuple, union and \code{without} sorts of \cref{sec:sorts} add a formation judgment,
-$\vdash c \isstrsort$, and seven more subsorting rules. \Cref{fig:sort-rules} gives them, and
+only. The tuple, union, \code{without} and number sorts of \cref{sec:sorts} add a formation judgment,
+$\vdash c \isstrsort$, and eight more subsorting rules. \Cref{fig:sort-rules} gives them, and
 \cref{fig:index-rules} omits them.
 
 \begin{figure}[tbp]
@@ -269,20 +272,30 @@ kind. Here there is nothing to substitute because nothing was bound. Side condit
 \begin{mathpar}
 \inferrule*[right=\rulename{K-Var}]{\Gamma(X) = \kappa}{\kinding{\Omega}{\Gamma}{\db{X}}{\kappa}}
 \and
-\inferrule*[right=\rulename{K-Dict}]
+\inferrule*[right=\rulename{K-Node}]
+  {r, \overline{\ell}, \overline{F} \text{ not all empty} \\ \Omega \vdash r \text{ root} \\
+   \ell_1, \ldots, \ell_n \text{ distinct} \\\\
+   \kinding{\Omega}{\Gamma}{\tau_i}{\kappa_i} \quad \kappa_i \leq \proper \quad (1 \leq i \leq n) \\\\
+   F_j = [a_j : c_j]\ \overline{\varphi_j} : \sigma_j \text{ or } [a_j : c_j]\ \kw{in}\ \overline{\varphi_j} : \sigma_j \quad (1 \leq j \leq m) \\\\
+   \vdash c_j \isstrsort \quad \Omega, a_j : c_j \vdash \overline{\varphi_j} \ishyps \quad
+   \kinding{\Omega, a_j : c_j, \overline{\varphi_j}}{\Gamma\shiftop}{\sigma_j}{\kappa'_j} \quad \kappa'_j \leq \proper \\\\
+   \overline{F} \text{ separate from } \overline{\ell} \text{ and from each other}}
+  {\kinding{\Omega}{\Gamma}{\{r, \ell_1 : \tau_1, \ldots, \ell_n : \tau_n, F_1, \ldots, F_m\}}{\kjoin(\kappa_r, \kappa_1, \ldots, \kappa_n)}}
+\and
+\inferrule*[right=\rulename{K-Dict} (derived)]
   {\vdash c \isstrsort \\ \Omega, a : c \vdash \varphi_1, \ldots, \varphi_k \ishyps \\\\
    \kinding{\Omega, a : c, \varphi_1, \ldots, \varphi_k}{\Gamma\shiftop}{\tau}{\kappa} \\ \kappa \leq \proper}
   {\kinding{\Omega}{\Gamma}{\gdict{a}{c}{\varphi_1, \ldots, \varphi_k}{\tau}}{\proper} \\\\
    \kinding{\Omega}{\Gamma}{\sdict{a}{c}{\varphi_1, \ldots, \varphi_k}{\tau}}{\proper}}
 \and
-\inferrule*[right=\rulename{K-Record}]
+\inferrule*[right=\rulename{K-Record} (derived)]
   {n \geq 1 \\ \ell_1, \ldots, \ell_n \text{ distinct} \\\\
    \kinding{\Omega}{\Gamma}{\tau_i}{\kappa_i} \quad \kappa_i \leq \proper \quad (1 \leq i \leq n)}
   {\kinding{\Omega}{\Gamma}{\{\ell_1 : \tau_1, \ldots, \ell_n : \tau_n\}}{\kjoin_i \kappa_i}}
 \and
-\inferrule*[right=\rulename{K-Refine}]
-  {\vdash c \isstrsort \\ \Omega, a : c \vdash \varphi \isprop}
-  {\kinding{\Omega}{\Gamma}{\refine{a}{c}{\varphi}}{\populated}}
+\inferrule*[right=\rulename{K-Refine} (derived)]
+  {\vdash c \isstrsort \\ \Omega, a : c \vdash \psi_1, \ldots, \psi_k \isclauses}
+  {\kinding{\Omega}{\Gamma}{\refine{a}{c}{\psi_1, \ldots, \psi_k}}{\populated}}
 \and
 \inferrule*[right=\rulename{K-IndAbs}]
   {\Omega \vdash q \\ \kinding{\Omega, a : q}{\Gamma\shiftop}{\tau}{\kappa}}
@@ -311,8 +324,15 @@ kind. Here there is nothing to substitute because nothing was bound. Side condit
   {\kinding{\Omega}{\Gamma}{\tau}{\kappa} \\ \kinding{\Omega}{\Gamma, X : \kappa}{\sigma}{\rho}}
   {\kinding{\Omega}{\Gamma}{\letin{X}{\tau}{\sigma}}{\rho}}
 \end{mathpar}
-\caption{Kinding. In \rulename{K-Record}, $\kjoin_i \kappa_i$ is $\populated$ if some $\kappa_i$ is
-$\populated$, and $\proper$ otherwise (\code{Kind.join}).}
+\caption{Kinding. In \rulename{K-Node} and \rulename{K-Record}, $\kjoin$ is $\populated$ if some
+argument is $\populated$, and $\proper$ otherwise (\code{Kind.join}). In \rulename{K-Node},
+$\Omega \vdash r$ root holds if $r$ is absent, or is $@ : \refine{a}{c}{\overline{\psi}}$ or
+$@? : \refine{a}{c}{\overline{\psi}}$ with $\vdash c \isstrsort$ and
+$\Omega, a : c \vdash \overline{\psi} \isclauses$ (\cref{fig:clause-rules});
+$\kappa_r$ is $\populated$ for a required root $@$ and is omitted otherwise. The families are
+separate when no key sort's discriminator meets a label or another family's discriminator
+(\code{Family.Separate}). \rulename{K-Dict}, \rulename{K-Record} and \rulename{K-Refine} are the
+instances of \rulename{K-Node} for one family, only fields, and only a required root.}
 \label{fig:kinding-rules}
 \end{figure}
 
@@ -324,6 +344,15 @@ the kind of \code{Customer}, which mentions \code{CustId}, is unchanged by the s
 not shift. In \rulename{K-Dict}, $\Gamma$ is shifted exactly once, however many guards the
 dictionary has.
 
+\paragraph{Node types.}
+The Lean development has a single rule for the type formers that describe one node of a tree,
+\rulename{K-Node} (\cref{sec:nodes}). The dictionary, the record and the refinement of the
+specification are node types of special shapes, so their rules are derived. A node type must have
+an entry; its labels are distinct; each family is checked as a dictionary is; and the families are
+told apart from the labels and from each other by their key sorts, so that every key of a node
+belongs to at most one entry. The kind is populated if the node has a required root, or a
+populated field. Families do not contribute, for the reason that a dictionary is not populated.
+
 \paragraph{Dictionaries, records and refinements.}
 A dictionary has kind $\proper$ even when its values are populated, because it may have no entries.
 This holds for a total dictionary too: no string need satisfy its guards. \rulename{K-Dict} does not
@@ -331,7 +360,10 @@ look at the mode, so it covers total and subset dictionaries alike. Its guards a
 order, and its value type is checked under all of them. In a subset dictionary the guards still
 supply their proofs to the value type, since every key present satisfies them.
 \rulename{K-Record} adds two premises that the paper states as syntactic invariants: a record has
-at least one field, and its labels are distinct. A refinement is always populated.
+at least one field, and its labels are distinct. In \rulename{K-Node} these become ``some entry''
+and ``distinct labels''. A refinement is always populated. Its formulas are checked in order, like
+guards, so in \code{\{ l :\ Line | Product(l.product), Stock(l.product) \}} the first formula can
+supply a proof that the second requires. The specification has a single formula.
 
 \paragraph{Applications.}
 Rule \rulename{K-IndApp} applies an operator to one atom, instantiates the result kind with it, and
@@ -405,28 +437,33 @@ Most rules are transcribed directly into constructors. Lean's automatic binding 
 arguments lets the metavariables of a rule ($\Omega$, $\Gamma$, $\tau$, $\kappa$, \ldots) stay
 implicit, so a constructor reads like the rule:
 \begin{lean}
-  /-- `K-Dict`: each guard is checked under the guards before it, and the value type under all of
-  them. -/
-  | dict : c.Wf → WfHyps Δ (.var x (.str c) :: Ω) gs →
-      HasKind Δ (Ctx.assume (.var x (.str c) :: Ω) gs) Γ.shift τ κ → κ ≤ .star →
-      HasKind Δ Ω Γ (.dict x c m gs τ) .star
+  /-- `K-TyAbs` -/
+  | tlam : WfKind Δ Ω κ → HasKind Δ Ω ((X, κ) :: Γ) τ ρ →
+      HasKind Δ Ω Γ (.tlam X κ τ) (.arrow κ ρ)
 \end{lean}
 Two rules needed more thought.
 
-\paragraph{Records.}
+\paragraph{Node types.}
 The premise ``$\kinding{\Omega}{\Gamma}{\tau_i}{\kappa_i}$ for each $i$'' relates a list of fields to
 a list of kinds. Writing it as \code{Forall₂ (fun f κ => HasKind Δ Ω Γ f.2 κ) fs κs} would make
 \code{HasKind} occur nested inside an application of another inductive type, to an argument that
 is a $\lambda$-abstraction, which Lean's nested inductive types do not support. Instead the
-constructor quantifies over a function $k$ that assigns a kind to each field:
+constructor quantifies over a function $k$ that assigns a kind to each field, and a function
+$k_f$ that assigns a kind to the value type of each key family:
 \begin{lean}
-  | record {k : String × Ty → Kind} :
-      fs ≠ [] → (fs.map Prod.fst).Nodup →
+  | node {k : String × Ty → Kind} {kf : Family Formula Ty → Kind} :
+      (r.isSome || !fs.isEmpty || !Fs.isEmpty) = true → Root.Wf Δ Ω r →
+      (fs.map Prod.fst).Nodup →
       (∀ f ∈ fs, HasKind Δ Ω Γ f.2 (k f)) → (∀ f ∈ fs, k f ≤ .star) →
-      HasKind Δ Ω Γ (.record fs) (Kind.join (fs.map k))
+      (∀ F ∈ Fs, F.c.Wf ∧ WfHyps Δ (.var F.x (.str F.c) :: Ω) F.guards) →
+      (∀ F ∈ Fs, HasKind Δ (Ctx.assume (.var F.x (.str F.c) :: Ω) F.guards) Γ.shift F.body
+        (kf F)) →
+      (∀ F ∈ Fs, kf F ≤ .star) →
+      Family.Separate (fs.map Prod.fst) Fs →
+      HasKind Δ Ω Γ (.node r fs Fs) (Kind.join (Kind.ofRoot r ++ fs.map k))
 \end{lean}
-The recursive occurrence is under a $\forall$, which is strictly positive. The function $k$ is
-only constrained on the fields of the record. Kinds are unique (\cref{thm:unique}), so $k$ is
+The recursive occurrences are under a $\forall$, which is strictly positive. The functions are
+only constrained on the fields and families of the node. Kinds are unique (\cref{thm:unique}), so $k$ is
 determined there, and the conclusion only uses $k$ on the fields.
 
 \paragraph{Discharge.}

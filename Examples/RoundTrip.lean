@@ -2,6 +2,10 @@ import Examples.ECommerce
 import Examples.Accept
 import Examples.OrderIndex
 import Examples.PackedKeys
+import Examples.Nodes
+import Examples.DataDictionary
+import Examples.Fields
+import Examples.Cases
 
 /-!
 # Round trips through the pretty printer
@@ -28,12 +32,16 @@ def eraseKind : Kind → Kind
   | .all _ q κ => .all "" (eraseSort q) (eraseKind κ)
   | .imp φ κ => .imp φ (eraseKind κ)
 
-/-- Replace every name hint (but not record labels) by the empty string. -/
+partial def eraseClause : Clause → Clause
+  | .holds φ => .holds φ
+  | .cases e bs => .cases e (bs.map fun ⟨_, c, ψs⟩ => ⟨"", c, ψs.map eraseClause⟩)
+
+/-- Replace every name hint (but not field labels) by the empty string. -/
 partial def eraseTy : Ty → Ty
   | .var X => .var X
-  | .dict _ c m gs τ => .dict "" c m gs (eraseTy τ)
-  | .record fs => .record (fs.map fun (l, τ) => (l, eraseTy τ))
-  | .refine _ c φ => .refine "" c φ
+  | .node r fs Fs =>
+    .node (r.map fun ⟨_, c, ψs, req⟩ => ⟨"", c, ψs.map eraseClause, req⟩) (fs.map fun (l, τ) => (l, eraseTy τ))
+      (Fs.map fun ⟨_, c, m, gs, τ⟩ => ⟨"", c, m, gs, eraseTy τ⟩)
   | .ilam _ q τ => .ilam "" (eraseSort q) (eraseTy τ)
   | .plam φ τ => .plam φ (eraseTy τ)
   | .tlam _ κ τ => .tlam "" (eraseKind κ) (eraseTy τ)
@@ -78,6 +86,15 @@ elab "#test_roundtrip " c:ident : command => do
 #test_roundtrip Accept.derivedDependency
 #test_roundtrip OrderIndex.Orders
 #test_roundtrip Accept.packedSorts
+#test_roundtrip Nodes.Registry
+#test_roundtrip Nodes.Notes
+#test_roundtrip DataDictionary.FileManDD
+#test_roundtrip Fields.Orders
+#test_roundtrip Fields.Graph
+#test_roundtrip Fields.Parties
+#test_roundtrip Fields.Renamed
+#test_roundtrip Cases.Dict
+#test_roundtrip Cases.Nested
 #test_roundtrip Accept.sortedOperator
 #test_roundtrip PackedKeys.Visits
 
@@ -139,6 +156,6 @@ example : (match modes.body with
 -- A total dictionary without guards has no direct concrete syntax; it is printed with `true`.
 /-- info: { [x : str] true : str } -/
 #guard_msgs in
-#eval IO.println (toString (Ty.dict "x" .str .total [] (.refine "_" .str .true)))
+#eval IO.println (toString (Ty.dict "x" .str .total [] (.refine "_" .str [])))
 
 end Examples.RoundTrip

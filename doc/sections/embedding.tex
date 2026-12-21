@@ -33,13 +33,20 @@ differences:
   satisfy the guards rather than all of them (\cref{sec:dict-modes}). The F\# implementation
   expresses this with a \code{predicates} block placed just around the dictionary instead;
 \item the string sort \code{str+} admits the nonempty strings, and \code{str+} is also the type
-  $\refine{\_}{\strplus}{\true}$. The specification has only \code{str} and literals. The token
+  $\refine{\_}{\strplus}{\cdot}$, a refinement with no formulas. The specification has only \code{str} and literals. The token
   is \code{str} followed by \code{+} without whitespace, so \code{str+} is not a new keyword of Lean;
 \item string sorts include the character-delimited tuples, prefix-discriminated unions and
   \code{without} sorts of SchemaTypes2, such as \code{tuple '\^{}' \{ clinic :\ Code, day :\ Day \}},
   \code{(Patient | Staff | "anon")} and \code{(str+ without ':')}, and a schema may begin with sort
   definitions \code{sort Code = (str+ without ':')} (\cref{sec:sorts}). The elaborator expands each
   sort name to its definition;
+\item the string sorts \code{num} and \code{pos} admit the canonical numbers of MUMPS and the
+  positive ones (\cref{sec:sorts-numbers}). Like \code{str+}, they are also types;
+\item an atom may be a field of a variable whose sort is a tuple, as in
+  \code{Clinic(v.clinic)} or \code{Site(l.place.site)}, and a refinement may have several formulas,
+  as in \code{\{ l :\ Line | P(l.a), Q(l.b) \}} (\cref{sec:sorts-proj});
+\item a refinement may distinguish the alternatives of a union, as in
+  \code{\{ h :\ (A | B) | case h of | A a => P(a.v) | \_ => true \}} (\cref{sec:sorts-cases});
 \item a \code{predicates} block may only begin a schema, after its sort definitions, where it
   declares the predicates that the schema is parameterized by (\cref{sec:schemas-elab}). It is not a type. In the F\#
   implementation it is a type former that may occur anywhere a type may, and stands for nested
@@ -56,11 +63,11 @@ differences:
 \mathit{ty} & ::= & \texttt{\{ [}\ \mathit{key}\texttt{,}^{+}\ \texttt{]}\ \mathit{formula}\texttt{,}^{*}\ \texttt{:}\ \mathit{ty}\ \texttt{\}} & \text{dictionary} \\
  & \mid & \texttt{\{ [}\ \mathit{key}\texttt{,}^{+}\ \texttt{] in}\ \mathit{formula}\texttt{,}^{+}\ \texttt{:}\ \mathit{ty}\ \texttt{\}} & \text{dictionary over a subset} \\
  & \mid & \texttt{\{}\ \mathit{field}\texttt{,}^{+}\ \texttt{\}} & \text{record} \\
- & \mid & \texttt{\{}\ \mathit{ident}\ \texttt{:}\ \mathit{strsort}\ \texttt{|}\ \mathit{formula}\ \texttt{\}} & \text{refinement} \\
+ & \mid & \texttt{\{}\ \mathit{ident}\ \texttt{:}\ \mathit{strsort}\ \texttt{|}\ \mathit{clause}\texttt{,}^{+}\ \texttt{\}} & \text{refinement} \\
  & \mid & \texttt{(}\ \mathit{ident}\ \texttt{:}\ \mathit{sort}\ \texttt{) =>}\ \mathit{ty} & \text{index or proof abstraction} \\
  & \mid & \texttt{(}\ \mathit{ident}\ \texttt{::}\ \mathit{kind}\ \texttt{) =>}\ \mathit{ty} & \text{type abstraction} \\
  & \mid & \mathit{sort}\ \texttt{=>}\ \mathit{ty} & \text{anonymous abstraction} \\
- & \mid & \texttt{str} \;\mid\; \texttt{str+} \;\mid\; \mathit{string} & \text{string types} \\
+ & \mid & \texttt{str} \;\mid\; \texttt{str+} \;\mid\; \texttt{num} \;\mid\; \texttt{pos} \;\mid\; \mathit{string} & \text{string types} \\
  & \mid & \mathit{ident} & \text{type variable} \\
  & \mid & \mathit{typedef}^{*}\ \texttt{in}\ \mathit{ty} & \text{type definitions} \\
  & \mid & \texttt{(}\ \mathit{ty}\ \mathit{arg}^{*}\ \texttt{)} & \text{parentheses, application} \\[3pt]
@@ -80,9 +87,13 @@ differences:
   \mathit{dep} \ ::=\ \mathit{ident}\texttt{,}^{+}\ \texttt{->}\ \mathit{ident}\texttt{,}^{+} \\
 \mathit{formal} & ::= & \mathit{ident}\ \texttt{:}\ \mathit{strsort} \\
 \mathit{formula} & ::= & \texttt{true} \;\mid\; \mathit{predapp} \\
+\mathit{clause} & ::= & \mathit{formula} \;\mid\; \texttt{case}\ \mathit{atom}\ \texttt{of}\ \mathit{branch}^{+}
+  \;\mid\; \texttt{(}\ \mathit{clause}\ \texttt{)} \\
+\mathit{branch} & ::= & \texttt{|}\ \mathit{strsort}\ \mathit{ident}^{?}\ \texttt{=>}\ \mathit{clause}\texttt{,}^{+}
+  \;\mid\; \texttt{| \_ =>}\ \mathit{clause}\texttt{,}^{+} & \text{branch, remaining branches} \\
 \mathit{predapp} & ::= & \mathit{ident}\ \texttt{(}\ \mathit{atom}\texttt{,}^{*}\ \texttt{)} \\
-\mathit{atom} & ::= & \mathit{ident} \;\mid\; \mathit{string} \\
-\mathit{strsort} & ::= & \texttt{str} \;\mid\; \texttt{str+} \;\mid\; \mathit{string} \;\mid\; \mathit{ident} \\
+\mathit{atom} & ::= & \mathit{ident}\,(\texttt{.}\mathit{ident})^{*} \;\mid\; \mathit{string} & \text{variable, or a field of it} \\
+\mathit{strsort} & ::= & \texttt{str} \;\mid\; \texttt{str+} \;\mid\; \texttt{num} \;\mid\; \texttt{pos} \;\mid\; \mathit{string} \;\mid\; \mathit{ident} \\
  & \mid & \texttt{tuple}\ \mathit{char}^{?}\ \texttt{\{}\ \mathit{tfield}\texttt{,}^{+}\ \texttt{\}} \\
  & \mid & \texttt{(}\ \mathit{strsort}\ (\texttt{|}\ \mathit{strsort})^{+}\ \texttt{)}
   \;\mid\; \texttt{(}\ (\texttt{|}\ \mathit{strsort})^{+}\ \texttt{)} \\
@@ -102,9 +113,9 @@ associative. A $\mathit{char}$ is a Lean character literal such as \texttt{'|'}.
 
 Adding \code{syntax "str" : st\_strsort} to Lean would normally add \code{str} to Lean's global
 token table. \code{str} would become a keyword everywhere, and ordinary Lean code that uses it as an
-identifier would break. The surface language has ten such words: \code{str}, \code{pred},
+identifier would break. The surface language has fourteen such words: \code{str}, \code{num}, \code{pos}, \code{pred},
 \code{prf}, \code{true}, \code{predicates}, \code{type}, \code{tuple}, \code{without},
-\code{sort} and \code{schema}.
+\code{case}, \code{of}, \code{sort} and \code{schema}.
 
 All syntax categories of the DSL are declared with \code{(behavior := symbol)}. In a category with
 this behavior, Lean parses the \emph{first} atom of each production as a non-reserved symbol. It
@@ -114,11 +125,13 @@ category.
 \code{str} starts the \code{st\_strsort} production, \code{prf} and \code{pred} start
 \code{st\_sort} productions, \code{type} starts \code{st\_typedef}, and so on. Where a word
 cannot come first, it gets a category of its own: \code{without}, which follows a sort, starts the
-only production of \code{st\_without}, and \code{predicates}, which may follow sort definitions,
+only production of \code{st\_without}, \code{of}, which follows the string of a \code{case},
+starts the only production of \code{st\_branches}, and \code{predicates}, which may follow sort definitions,
 starts the only production of \code{st\_predblock}. The words
 \code{end} and \code{in} are not leading, but they are already Lean keywords. As a result, a file that imports the library can still declare
-\code{def str := 1}, \code{def pred := 2}, and so on. A test in \code{Examples/Accept.lean}
-checks this for every word except \code{true} (a Lean constructor) and \code{schema}.
+\code{def str := 1}, \code{def pred := 2}, and so on. Tests in
+\code{Examples/Accept.lean} and, for \code{case} and \code{of}, in \code{Examples/Cases.lean} check
+this for every word except \code{true} (a Lean constructor) and \code{schema}.
 
 The kind \code{**} is parsed as two \code{*} tokens with no whitespace between them
 (\code{"*" noWs "*"}). A new \code{**} token would be global, because it is not identifier-like.
@@ -152,7 +165,10 @@ program is trying to pass a proof explicitly, and the elaborator reports
 'x' names a proof. Proofs cannot be passed explicitly: proof parameters are discharged
 automatically when an index is applied
 \end{leanout}
-at the identifier. Type variables are resolved in a separate list. A common mistake gets its own
+at the identifier. A dotted name \code{x.ℓ} is one identifier in Lean. The elaborator first looks for
+a variable with the whole name. If there is none, it resolves \code{x}, and then \code{ℓ} in the
+sort of \code{x}, which the scope records for each variable (\cref{sec:sorts-proj}).
+Type variables are resolved in a separate list. A common mistake gets its own
 message: writing an index variable where a type is expected, as in \code{\{ [k : str] : k \}}:
 \begin{leanout}
 'k' is an index variable, not a type. An index-to-type operator is applied to an index by
@@ -182,8 +198,10 @@ cases that are a direct transliteration of \cref{fig:syntax}.
   & = & \sdict{a_1}{c_1}{}{\cdots \sdict{a_n}{c_n}{\overline{\varphi}}{\sem{\tau}}} \\[3pt]
 \sem{\texttt{\{ [}a_1 : c_1, \ldots, a_n : c_n\texttt{] :}\ \tau\texttt{ \}}}
   & = & \text{the same, with } \overline{\varphi} \text{ empty} \\[3pt]
-\sem{\texttt{str}} = \refine{\_}{\str}{\true} & & \sem{\texttt{str+}} = \refine{\_}{\strplus}{\true} \\
-\sem{\texttt{"}s\texttt{"}} = \refine{\_}{\lit{s}}{\true} & & \\[3pt]
+\sem{\texttt{\{ }\ell\texttt{? : }\tau\texttt{ \}}} & = & \sdict{\_}{\lit{\ell}}{}{\sem{\tau}}
+  \qquad (\text{\cref{sec:nodes-optional}}) \\[3pt]
+\sem{\texttt{str}} = \refine{\_}{\str}{\cdot} & & \sem{\texttt{str+}} = \refine{\_}{\strplus}{\cdot} \\
+\sem{\texttt{"}s\texttt{"}} = \refine{\_}{\lit{s}}{\cdot} & & \\[3pt]
 \sem{\texttt{(}a\texttt{ : }q\texttt{) =>}\ \tau} & = & \iabs{a}{q}{\sem{\tau}} \qquad\qquad
 \sem{q\ \texttt{=>}\ \tau} \ = \ \iabs{\_}{q}{\sem{\tau}} \\
 \sem{\texttt{(}b\texttt{ : prf }\varphi\texttt{) =>}\ \tau} & = & \pabs{\varphi}{\sem{\tau}} \qquad\qquad

@@ -23,6 +23,7 @@ Lemma & Statement \\
 \code{Ctx.entails\_iff} & $\code{Ω.entails φ} = \true \iff \Omega \proves \varphi$ \\
 \code{checkFormula\_ok\_iff} & $\code{checkFormula Δ Ω φ} = \ok{()} \iff \Delta; \Omega \vdash \varphi \isprop$ \\
 \code{checkHyps\_ok\_iff} & $\code{checkHyps Δ Ω φs} = \ok{()} \iff \Delta; \Omega \vdash \overline{\varphi} \ishyps$ \\
+\code{checkClauses\_ok\_iff} & $\code{checkClauses Δ Ω ψs} = \ok{()} \iff \Delta; \Omega \vdash \overline{\psi} \isclauses$ \\
 \code{checkSort\_ok\_iff} & $\code{checkSort Δ Ω q} = \ok{()} \iff \Delta; \Omega \vdash q$ \\
 \code{checkCtx\_ok\_iff} & $\code{checkCtx Δ Ω} = \ok{()} \iff \Delta \vdash \Omega$ \\
 \code{checkPCtx\_ok\_iff} & $\code{checkPCtx Δ} = \ok{()} \iff {} \vdash \Delta$ \\
@@ -107,13 +108,14 @@ simp closes the goal. For \rulename{K-IndApp} the proof also does \code{cases} o
 
 \paragraph{Mutual structural recursion in proofs.}
 \Cref{thm:main} is proven by mutual structural recursion on $\tau$, together with a lemma
-\code{kindOf\_ok\_iff\_fields} for the fields of a record. The recursion follows the definition of
+\code{kindOf\_ok\_iff\_fields} for the fields of a node type, and \code{kindOf\_ok\_iff\_fams} for
+the value types of its key families. The recursion follows the definition of
 \code{kindOf}: the recursive calls \code{kindOf\_ok\_iff τ} in a simp set are exactly the
 induction hypotheses. The two theorems are recursive functions over the same nested inductive type
 as the checker, and Lean checks their termination in the same way.
 
-\paragraph{Records.}
-The record case is the only one where the checker and the rule are structured differently. The
+\paragraph{Node types.}
+The node case is the only one where the checker and the rule are structured differently. The
 checker produces a list of kinds through \code{kindOfFields}, and the rule quantifies over a
 function $k$ from fields to kinds. For soundness the proof takes
 \[
@@ -122,7 +124,11 @@ function $k$ from fields to kinds. For soundness the proof takes
   \qquad (\code{fieldKind})
 \]
 and shows that \code{fs.map k} equals the list the checker computed. For completeness it maps
-$k$ over the fields to obtain that list.
+$k$ over the fields to obtain that list. The function $k_f$ of the key families is built in the
+same way (\code{famKind}). Since \code{kindOfFams} returns no kinds, only that each value type has
+some kind $\leq \proper$, \code{kindOfFams\_ok\_iff} states its result as a universally quantified
+formula rather than a \code{Forall₂}. The root and separation are decided by \code{checkRoot} and
+\code{Family.separate} (\code{checkRoot\_ok\_iff}, \code{Family.separate\_iff}).
 
 \paragraph{Subkinding.}
 \code{Kind.le\_ge\_iff} proves the correctness of \code{Kind.le} and \code{Kind.ge} together:

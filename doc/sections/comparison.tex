@@ -23,7 +23,10 @@ Freshness & \rulename{Ctx-Ext}, \rulename{S-Pred}, renaming in \rulename{Q-Pred}
   none needed; duplicate formals rejected by the elaborator \\
 Guard sequences & indexed premises & & judgment $\Omega \vdash \overline{\varphi} \ishyps$ \\
 Records & nonempty, distinct labels (syntactic invariants) & labels not checked &
-  premises of \rulename{K-Record}; duplicates also rejected by the elaborator \\
+  premises of \rulename{K-Node}; duplicates also rejected by the elaborator \\
+Dictionaries, records, refinements & three type formers & three type formers & one former, node
+  types, with roots, labels and separated key families (\cref{sec:nodes}); the three are special
+  shapes \\
 \code{predicates} block & a type: nested unions over the predicates & as in the specification &
   not a type: declares the parameters of a schema; only at the start of a schema \\
 Schemas & a closed type of kind $\leq \proper$ & kind not checked; code generation fails on
@@ -34,10 +37,14 @@ $\Omega \vdash$ & defined; not a premise of kinding & never checked & \code{WfCt
 Empty string section with proofs & allowed & not expressible & allowed \\
 Comments & & \code{//} & \code{-{}-}, \code{/- -/} \\
 Kinds in the concrete syntax & & no parentheses & parentheses; anonymous parameters \code{q -> κ} \\
-Dictionaries over a subset of a guard & a \code{predicates} block around the dictionary & as in the specification & subset dictionaries \code{\{ [k] in $\overline{\varphi}$ :\ τ \}}, a mode of \code{Ty.dict} \\
+Dictionaries over a subset of a guard & a \code{predicates} block around the dictionary & as in the specification & subset dictionaries \code{\{ [k] in $\overline{\varphi}$ :\ τ \}}, a mode of a key family \\
 Unions & a type former & as in the specification & of string sorts only \\
 String sorts & \code{str}, literals & as in the specification & also \code{str+}; tuples,
-  unions, \code{without} (\cref{sec:sorts}) \\
+  unions, \code{without}; \code{num}, \code{pos} (\cref{sec:sorts}) \\
+Refinements & one formula & one formula & a list of formulas, each under the ones before it, and
+  cases on the alternatives of a union (\cref{sec:sorts-cases}) \\
+String arguments & variables, literals & as in the specification & also fields of tuple-sorted
+  variables, \code{x.ℓ} (\cref{sec:sorts-proj}) \\
 Functional dependencies & & & \code{where X -> Y} in signatures (\cref{sec:fundeps}) \\
 Empty keys & & & not allowed \\
 Decision procedures & needed for compilation & checked by the code generator & every predicate

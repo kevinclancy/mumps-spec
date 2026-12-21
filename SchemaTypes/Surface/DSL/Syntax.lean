@@ -16,8 +16,14 @@ The grammar follows `Parser.fsy` of the F# implementation (and Table 2 of
 * a dictionary may be written `{ [x₁ : c₁, …, xₙ : cₙ] in φ₁, …, φₖ : τ }`, a *subset*
   dictionary, whose keys are some of the strings that satisfy the guards. The F# implementation
   expresses this with a nested `predicates` block instead;
+* a dictionary, a record and a string type may be combined into one *node type*
+  `{ @ : c, ℓ : τ, [x : c'] φ : σ }`: a root `@` (or optional root `@?`) holding a string at the
+  node itself, labelled fields, and key families. A label that is not an identifier is written as
+  a string literal, `"0" : τ`. A field that may be absent is written `ℓ? : τ` or `"0"? : τ`;
 * a `predicates` block may only begin a schema (category `st_schema`), where it declares the
   predicates that the schema is parameterized by. It is not a type;
+* a refinement may have several formulas, `{ x : c | φ₁, …, φₖ }`, and an atom may be a field of a
+  tuple, `x.ℓ`;
 * string sorts include the sorts of the SchemaTypes2 implementation: character-delimited tuples
   `tuple '|' { a : c₁, b : c₂ }`, prefix-discriminated unions `(c₁ | c₂)`, and `(c without 'd')`.
   A schema may begin with sort definitions `sort X = c`, which name a string sort for the rest of
@@ -50,8 +56,9 @@ declare_syntax_cat st_sort (behavior := symbol)
 declare_syntax_cat st_kind (behavior := symbol)
 /-- Keys of a dictionary, `x : c` or `x`. -/
 declare_syntax_cat st_key (behavior := symbol)
-/-- Fields of a record, `ℓ : τ`. -/
-declare_syntax_cat st_field (behavior := symbol)
+/-- Entries of a node type: a root `@ : τ` or `@? : τ`, a field `ℓ : τ` or `"ℓ" : τ`, an
+optional field `ℓ? : τ` or `"ℓ"? : τ`, or a key family `[x₁ : c₁, …] φ₁, … : τ`. -/
+declare_syntax_cat st_entry (behavior := symbol)
 /-- Predicate definitions in a `predicates` block, `P S`. -/
 declare_syntax_cat st_preddef (behavior := symbol)
 /-- Type definitions, `type X = τ`. -/
@@ -60,6 +67,13 @@ declare_syntax_cat st_typedef (behavior := symbol)
 declare_syntax_cat st_arg (behavior := symbol)
 /-- Types. -/
 declare_syntax_cat st_ty (behavior := symbol)
+/-- Clauses of a refinement: a formula, or a `case`. -/
+declare_syntax_cat st_clause (behavior := symbol)
+/-- The branches of a `case`, `of | … | …`. A category of its own, so that `of` is the first atom of
+a production and not a reserved word of Lean. -/
+declare_syntax_cat st_branches (behavior := symbol)
+/-- One branch of a `case`, `| c x => ψ₁, …, ψₖ`. -/
+declare_syntax_cat st_branch (behavior := symbol)
 /-- Fields of a tuple sort, `x : c` or `x : c : 'δ'`. -/
 declare_syntax_cat st_tfield (behavior := symbol)
 /-- The excluded characters of a `without` sort, `without 'd₁', …, 'dₖ'`. A category of its own,
@@ -77,6 +91,10 @@ syntax "str" : st_strsort
 /-- The nonempty strings, `str+`. Not in the specification. -/
 syntax "str" noWs "+" : st_strsort
 syntax str : st_strsort
+/-- The canonical numbers, `num`. Not in the specification. -/
+syntax "num" : st_strsort
+/-- The positive canonical numbers, `pos`. Not in the specification. -/
+syntax "pos" : st_strsort
 /-- A string sort defined by `sort X = c` earlier in the schema. -/
 syntax ident : st_strsort
 /-- A character-delimited tuple, `tuple 'δ' { x₁ : c₁, …, xₙ : cₙ }` with the delimiter `δ` between
@@ -100,6 +118,8 @@ syntax "sort " ident " = " st_strsort : st_sortdef
 itself. -/
 syntax "sort " ident " = " (" | " st_strsort)+ : st_sortdef
 
+/-- An index variable `x` or a declared predicate, or a field `x.ℓ` of a variable whose sort is a
+tuple. A dot joins the parts of a Lean identifier, so `x.ℓ` is a single token. -/
 syntax ident : st_atom
 syntax str : st_atom
 
@@ -107,6 +127,20 @@ syntax ident "(" st_atom,* ")" : st_predapp
 
 syntax "true" : st_formula
 syntax st_predapp : st_formula
+
+/-- A clause of a refinement: a formula, or a `case` on the alternatives of a union. A `case`
+extends as far to the right as possible; parentheses end it. -/
+syntax st_formula : st_clause
+/-- `case e of | c₁ x₁ => ψ₁, … | … | cₙ xₙ => ψₙ, …`: the string `e` satisfies the clauses of the
+one branch whose sort admits it. -/
+syntax "case " st_atom st_branches : st_clause
+syntax "(" st_clause ")" : st_clause
+syntax "of " st_branch+ : st_branches
+/-- A branch `| c x => ψ₁, …, ψₖ`, in which `x` is the string of the `case`, with the sort `c`. The
+variable may be omitted. -/
+syntax (name := branch) " | " st_strsort (ppSpace Lean.binderIdent)? " => " st_clause,+ : st_branch
+/-- The branch `| _ => ψ₁, …, ψₖ`, for each alternative that no other branch covers. -/
+syntax (name := branchRest) " | " "_" " => " st_clause,+ : st_branch
 
 syntax ident " : " st_strsort : st_formal
 
@@ -127,7 +161,26 @@ syntax:10 st_sort " -> " st_kind:10 : st_kind
 
 syntax ident (" : " st_strsort)? : st_key
 
-syntax ident " : " st_ty : st_field
+/-- A field `ℓ : τ`, or an optional field `ℓ? : τ`. A question mark at the end of a Lean identifier
+is part of the identifier, so the elaborator tells the two apart. A label that does end with a
+question mark is written as a string literal. -/
+syntax ident " : " st_ty : st_entry
+/-- A field whose label is not an identifier, `"ℓ" : τ`. -/
+syntax str " : " st_ty : st_entry
+/-- An optional field `"ℓ"? : τ`: the subset key family `[_ : "ℓ"] : τ`, whose only possible key is
+`ℓ`. -/
+syntax (name := optField) str noWs "?" " : " st_ty : st_entry
+/-- The required root `@ : τ`: a string of the string type `τ` is stored at the node itself. -/
+syntax "@" " : " st_ty : st_entry
+/-- The optional root `@? : τ`: a string of the string type `τ` may be stored at the node itself. -/
+syntax "@" noWs "?" " : " st_ty : st_entry
+/-- A subset key family `[x₁ : c₁, …, xₙ : cₙ] in φ₁, …, φₖ : τ`: the keys present are some of
+the strings that satisfy the guards `φ₁, …, φₖ`. -/
+syntax "[" st_key,+ "]" " in " st_formula,+ " : " st_ty : st_entry
+/-- A key family `[x₁ : c₁, …, xₙ : cₙ] φ₁, …, φₖ : τ`: every string that satisfies the guards is
+covered (the total reading). Without guards, it is a subset family whose keys are any strings of
+their sorts. -/
+syntax "[" st_key,+ "]" st_formula,* " : " st_ty : st_entry
 
 syntax ident st_sig : st_preddef
 
@@ -136,17 +189,12 @@ syntax "type " ident " = " st_ty : st_typedef
 syntax st_atom : st_arg
 syntax "!" st_ty : st_arg
 
-/-- Dictionary `{ [x₁ : c₁, …, xₙ : cₙ] φ₁, …, φₖ : τ }`: every string that satisfies the guards is
-covered (the total reading). Without guards, it is a subset dictionary whose keys are any strings
-of their sorts. -/
-syntax "{" "[" st_key,+ "]" st_formula,* " : " st_ty "}" : st_ty
-/-- Subset dictionary `{ [x₁ : c₁, …, xₙ : cₙ] in φ₁, …, φₖ : τ }`: the keys present are some of
-the strings that satisfy the guards `φ₁, …, φₖ`. -/
-syntax "{" "[" st_key,+ "]" " in " st_formula,+ " : " st_ty "}" : st_ty
-/-- Record `{ ℓ₁ : τ₁, …, ℓₙ : τₙ }`. -/
-syntax "{" st_field,+ "}" : st_ty
-/-- String refinement `{ x : c | φ }`. -/
-syntax "{" ident " : " st_strsort " | " st_formula "}" : st_ty
+/-- Node type `{ e₁, …, eₙ }`: at most one root, fields with distinct labels, and key families.
+A dictionary is a node with one key family, `{ [x : c] φ : τ }`, and a record a node with only
+fields, `{ ℓ₁ : τ₁, …, ℓₙ : τₙ }`. -/
+syntax "{" st_entry,+ "}" : st_ty
+/-- String refinement `{ x : c | ψ₁, …, ψₖ }`. Each clause may use the formulas before it. -/
+syntax "{" ident " : " st_strsort " | " st_clause,+ "}" : st_ty
 /-- Index-to-type abstraction `(x : q) => τ`. -/
 syntax "(" ident " : " st_sort ")" " => " st_ty : st_ty
 /-- Type-to-type abstraction `(X :: κ) => τ`. -/
@@ -157,6 +205,10 @@ syntax st_sort " => " st_ty : st_ty
 syntax "str" : st_ty
 /-- The type of the nonempty strings, `{ _ : str+ | true }`. -/
 syntax "str" noWs "+" : st_ty
+/-- The type of the canonical numbers, `{ _ : num | true }`. -/
+syntax "num" : st_ty
+/-- The type of the positive canonical numbers, `{ _ : pos | true }`. -/
+syntax "pos" : st_ty
 /-- The type of one string, `{ _ : "s" | true }`. -/
 syntax str : st_ty
 /-- A type variable. -/
