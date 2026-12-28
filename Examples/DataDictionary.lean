@@ -20,12 +20,13 @@ schema needs node types, the sort `pos`, and formulas about the fields of tuples
 File numbers have the sort `num` instead of `pos`, because `^DD(0)` describes the data dictionary
 itself.
 
-* The fourth piece of `^DD(f,n,0)` says where the field is stored, as `node;position`, and the form of
-  the position says what kind of field it is: `0` for a multiple, a positive number for a `^`-piece,
-  `E1,30` for the characters 1 to 30, and a blank for a computed field, which is not stored. What
-  follows depends on it too: a multiple has no fifth piece. The sort `Position` is the union of the
-  four forms, and a `case` says for each of the first three that the location is the one in the index
-  `^DD(f,"GL")` (`header_location_indexed`).
+* The fourth piece of `^DD(f,n,0)` says where the field is stored, as `node;position`: position `0` for a
+  multiple, a positive number for a `^`-piece, `E1,30` for the characters 1 to 30, and a blank for a
+  computed field, which is not stored. The sort `Loc` is the union of the first three, and a `case` says
+  that a place of that sort is the one in the index `^DD(f,"GL")` (`header_location_indexed`).
+* Many headers stop early: a multiple has no fifth piece, and the header of a list may have only two.
+  The fields that may be missing are optional, such as `transform?`. They read as the empty string, as
+  with `$PIECE`.
 * The second piece of `^DD(f,n,0)` packs the type of the field and its flags into one string, as in
   `RP200'`: a required pointer to file 200. The sort `Pointer` splits it as FileMan does, with
   `+$PIECE(s,"P",2)`, and a `case` says that the field is listed in the index `^DD(200,0,"PT")`
@@ -47,8 +48,20 @@ schema FileManDD :=
   sort Piece = (str without '^')
   -- the subscript, in the records of a file, of the node that holds a field, such as `0` or `SX`
   sort Node = (str+ without '^', ';')
-  -- the place of a field in its node: `0` for a multiple, `1` for a piece, `E1,30` for characters
-  sort Loc = (str+ without '^')
+  -- the characters of a node that hold a field: `E1,30`. The letter `E` is for `$EXTRACT`, which reads
+  -- them.
+  sort Chars = tagged "E" {
+    -- the characters without the `E`, such as `1,30`
+    range : tuple ',' {
+      -- the position of the first character
+      first : pos,
+      -- the position of the last character
+      last : pos
+    }
+  }
+  -- the place of a stored field in its node: `0` for a multiple, a field with many entries, which are the
+  -- records of a subfile; the number of a `^`-piece; or a range of characters
+  sort Loc = | "0" | pos | Chars
 
   -- `^DD(f,0)`: the header of a file
   sort FileHdr = tuple '^' {
@@ -62,43 +75,10 @@ schema FileManDD :=
     count : str
   }
 
-  -- What follows `node;` in the header of a field: the position, and the input transform, if any.
-  -- An input transform is M code that checks a value typed by a user, and kills `X` if it is bad.
-  -- The next four sorts are the four forms that this can take.
-
-  -- a multiple, a field with many entries, which are the records of a subfile: `SX;0`
-  sort InMultiple = "0"
-  -- a field in a `^`-piece of the node: `0;1^K:$L(X)>30 X`
-  sort InPiece = tuple '^' {
-    -- the number of the piece
-    piece : pos,
-    -- the input transform
-    transform : str
-  }
-  -- a field in a range of characters of the node: `0;E1,30^K:$L(X)>30 X`
-  sort InChars = tuple '^' {
-    -- the characters, such as `E1,30`. The letter `E` is for `$EXTRACT`, which reads them.
-    chars : tagged "E" {
-      -- the characters without the `E`, such as `1,30`
-      range : tuple ',' {
-        -- the position of the first character
-        first : pos,
-        -- the position of the last character
-        last : pos
-      }
-    },
-    -- the input transform
-    transform : str
-  }
-  -- a field that is not stored but computed by M code: ` ; ^S X=...`
-  sort Computed = tuple '^' {
-    -- a space, where other fields have their position
-    blank : " ",
-    -- the M code that computes the value and leaves it in `X`
-    code : str
-  }
-  -- one of the four forms above
-  sort Position = | InMultiple | InPiece | InChars | Computed
+  -- what follows `node;` in the header of a field: the place of a stored field; a space for a computed
+  -- field, which is not stored; or nothing for a field that is the number of the entry itself, such as
+  -- the field `.001`
+  sort Position = | Loc | " " | ""
 
   -- What follows are the forms of the second piece of `^DD(f,n,0)`: the type of the field and its
   -- flags, a character each. FileMan asks whether a character occurs in the string, as in `s["R"`,
@@ -175,28 +155,32 @@ schema FileManDD :=
     -- for a pointer, the global it points to; for a set of codes, the codes and their meanings, such
     -- as `M:MALE;F:FEMALE`; otherwise empty
     ref : Piece,
-    -- where the field is stored, and what follows that
-    rest : tuple ';' {
-      -- the node that holds the field, in each record of the file
+    -- where the field is stored: `0;1`, or ` ; ` for a computed field, or only a space
+    loc : tuple ';' {
+      -- the node that holds the field, in each record of the file; a space if it is not stored
       node : Node,
-      -- the place of the field in that node, and the input transform or the code of a computed field
-      pos : Position
-    }
+      -- the place of the field in that node
+      pos? : Position
+    },
+    -- the input transform: M code that checks a value typed by a user, and kills `X` if it is bad, such
+    -- as `K:$L(X)>30 X`. For a computed field, the code that computes the value and leaves it in `X`.
+    -- A multiple has none.
+    transform? : str
   }
 
   -- the header of a list: `^.1^3^2` for a list of 2 entries, to which entry 3 was the last added, and
   -- `^^3^3^2940908^` for 3 lines of text
   sort ListHdr = tuple '^' {
-    -- the place of the name in the header of a whole file; empty for a list inside a record
-    name : "",
+    -- the place of the name in the header of a whole file; usually empty for a list inside a record
+    name : Piece,
     -- the number of the subfile that describes the entries, sometimes with flags, such as `3.01A`;
-    -- often empty for lines of text
-    subfile : Piece,
+    -- often empty for lines of text. The header of a list of cross-references often ends here: `^.1`
+    subfile? : Piece,
     -- the number of the entry added last, or of the last line of text
-    last : Piece,
+    last? : Piece,
     -- the number of entries or lines; for lines of text, then the date of the last edit. The schema
     -- does not say that the number is right.
-    rest : str
+    rest? : str
   }
 
   -- `^DD(f,n,1,k,0)`: the header of a cross-reference, such as `3^B`
@@ -274,11 +258,9 @@ schema FileManDD :=
       (case h.spec of
       | Pointer p => File(p.rest.file), PointedBy(p.rest.file, f, n)
       | _ => true),
-      case h.rest.pos of
-      | InMultiple m => Stored(f, n, h.rest.node, m)
-      | InPiece p => Stored(f, n, h.rest.node, p.piece)
-      | InChars c => Stored(f, n, h.rest.node, c.chars)
-      | Computed => true },
+      case h.loc.pos of
+      | Loc l => Stored(f, n, h.loc.node, l)
+      | _ => true },
     -- the cross-references of the field; for each one:
     "1"? : (Multiple !{
       -- its header: the file it belongs to, and its name
@@ -370,10 +352,10 @@ theorem loc_stored : FileManDD.locate 4 =
     [.field "DD", .comp 0, .field "GL", .comp 2, .comp 3, .comp 1] := by decide
 
 /-- The node in the location of a field header, `$PIECE($PIECE(v,"^",4),";",1)`. -/
-def node (v : String) : String := projStr [] (some ';') (projStr ['^', '^', '^'] none v)
+def node (v : String) : String := projStr [] (some ';') (projStr ['^', '^', '^'] (some '^') v)
 
-/-- What follows the node: `0`, `1^K:$L(X)>30 X`, `E1,30^…` or ` ^…`. -/
-def position (v : String) : String := projStr [';'] none (projStr ['^', '^', '^'] none v)
+/-- The place in that node, `$PIECE($PIECE(v,"^",4),";",2)`: `0`, `1`, `E1,30`, a space or nothing. -/
+def position (v : String) : String := projStr [';'] none (projStr ['^', '^', '^'] (some '^') v)
 
 /-- The file that a pointer refers to, by the header of the field: `+$PIECE($PIECE(v,"^",2),"P",2)`.
 Unary `+` reads the number at the beginning of a string. -/
@@ -415,15 +397,12 @@ theorem subscript_cases {f t : String} (hfile : ρ.get 0 [f])
     exact .inl (by simpa using hg)
 
 /-- The 0-node of a field holds a header. Its label, the file it points to if it is a pointer, and its
-location if the field is stored, satisfy the formulas of the schema. The location of a stored field is
-`node;position`, and every form of the position but that of a computed field begins with the third
-subscript of the index `^DD(f,"GL")`. -/
+location if the field is stored, satisfy the formulas of the schema. -/
 theorem header {f n : String} (hfile : ρ.get 0 [f]) (hfield : ρ.get 2 [f, n]) :
     ∃ v, glo ["DD", f, n, "0"] = some v ∧ FileManDD.FieldHdr.Admits v ∧
       ρ.get 3 [f, n, projStr [] (some '^') v] ∧
       (FileManDD.Pointer.Admits (projStr ['^'] (some '^') v) → ρ.get 8 [target v, f, n]) ∧
-      (FileManDD.Computed.Admits (position v) ∨
-        ρ.get 4 [f, n, node v, projStr [] (some '^') (position v)]) := by
+      (FileManDD.Loc.Admits (position v) → ρ.get 4 [f, n, node v, position v]) := by
   have hN := (FileManDD.conforms_iff FileManDD.normalize_eq hρ glo).mp hI
   have hadm : isCanon false f.toList = true ∧ isCanon true n.toList = true := by
     simpa [PredSig.sorts] using ((hρ.get (i := 2) (P := "Field") rfl).2.1 [f, n] hfield).1
@@ -439,28 +418,10 @@ theorem header {f n : String} (hfile : ρ.get 0 [f]) (hfield : ρ.get 2 [f, n]) 
   rw [NTy.Mem.refine_iff] at h0
   obtain ⟨v, hv, hadmit, h⟩ := h0
   simp only [List.forall_mem_cons, NClause.holds_cases] at h
-  obtain ⟨hlabel, ⟨hpointer, -⟩, ⟨hmult, hpiece, hchars, -⟩, -⟩ := h
-  refine ⟨v, by simpa using congrFun hv [], hadmit, by simpa using hlabel,
-    fun hp => by simpa [target] using (hpointer hp).2.1, ?_⟩
-  -- the position has one of the four forms
-  have hrest := StrSort.proj_admits (before := ['^', '^', '^']) (after := none)
-    (d := .tuple "node" FileManDD.Node [(';', "pos", FileManDD.Position)]) (by decide) hadmit
-  have hpos : FileManDD.Position.Admits (position v) :=
-    StrSort.proj_admits (before := [';']) (after := none) (by decide) hrest
-  rw [FileManDD.Position.eq_1] at hpos
-  cases hpos with
-  | union ha hm =>
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
-    rcases ha with rfl | rfl | rfl | rfl
-    · have h0 : position v = "0" := by
-        cases hm with | lit h => exact String.toList_inj.mp h
-      have := hmult hm
-      right
-      rw [show projStr [] (some '^') (position v) = position v by rw [h0]; decide]
-      simpa [node, position] using this
-    · exact .inr (by simpa [node, position] using hpiece hm)
-    · exact .inr (by simpa [node, position] using hchars hm)
-    · exact .inl hm
+  obtain ⟨hlabel, ⟨hpointer, -⟩, ⟨hstored, -⟩, -⟩ := h
+  exact ⟨v, by simpa using congrFun hv [], hadmit, by simpa using hlabel,
+    fun hp => by simpa [target] using (hpointer hp).2.1,
+    fun hl => by simpa [node, position] using hstored hl⟩
 
 /-- The label in the header, `$PIECE(v,"^",1)`, is a subscript of the index `^DD(f,"B")`, with the
 number of the field below it. -/
@@ -473,14 +434,14 @@ theorem header_label_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield : �
     (FileManDD.observe FileManDD.observable hρ hI (i := 3) rfl
       ((hρ.get (i := 3) (P := "Label") rfl).2.1 _ hlabel).1).mp hlabel
 
-/-- Unless the field is computed, its location is in the index `^DD(f,"GL")`, under the node and
-then `$PIECE($PIECE(v,"^",4),";",2)`: `0` for a multiple, the number of the piece, or `E1,30`. -/
+/-- The location of a stored field is in the index `^DD(f,"GL")`, under the node and then the place:
+`0` for a multiple, the number of the piece, or `E1,30`. -/
 theorem header_location_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield : ρ.get 2 [f, n])
-    (hv : glo ["DD", f, n, "0"] = some v) (hs : ¬ FileManDD.Computed.Admits (position v)) :
-    glo.Active ["DD", f, "GL", node v, projStr [] (some '^') (position v), n] := by
+    (hv : glo ["DD", f, n, "0"] = some v) (hs : FileManDD.Loc.Admits (position v)) :
+    glo.Active ["DD", f, "GL", node v, position v, n] := by
   obtain ⟨v', hv', -, -, -, hloc⟩ := header hρ hI hfile hfield
   obtain rfl : v = v' := by simpa [hv] using hv'
-  have hloc := hloc.resolve_left hs
+  have hloc := hloc hs
   simpa [loc_stored, Obs.Seg.inst] using
     (FileManDD.observe FileManDD.observable hρ hI (i := 4) rfl
       ((hρ.get (i := 4) (P := "Stored") rfl).2.1 _ hloc).1).mp hloc
@@ -509,8 +470,8 @@ example : FileManDD.Pointer.Admits "RP200'X" := by
       (.only .str (by decide)) (by decide))) (by decide)
 example : target "PATIENT^RP200'X^DPT(^0;2^Q" = "200" := by decide
 
-/-- A field header with the four `^`-pieces of the layout: the label, the type, an empty reference
-and the location `SX;0`, that is, piece `0` of node `SX`. -/
+/-- The header of a multiple: the label, the subfile, an empty reference and the location `SX;0`, that
+is, the place `0` of the node `SX`. It stops there, without an input transform. -/
 example : FileManDD.FieldHdr.Admits "SKILL^3.01A^^SX;0" := by
   unfold StrSort.Admits
   rw [FileManDD.FieldHdr.eq_1]
@@ -520,8 +481,9 @@ example : FileManDD.FieldHdr.Admits "SKILL^3.01A^^SX;0" := by
     (.union (a := FileManDD.NotPointer) (by simp [FileManDD.NotPointer])
       (.only .str (by decide))) ?_ (by decide)
   refine .tuple (l₁ := []) (l₂ := "SX;0".toList) (.without .str (by decide)) ?_ (by decide)
-  exact .field (.tuple (l₁ := "SX".toList) (l₂ := "0".toList)
-    (.without (.strPlus (by simp)) (by decide)) (.field (.union (by simp) (.lit rfl))) (by decide))
+  exact .stop (.tuple (l₁ := "SX".toList) (l₂ := "0".toList)
+    (.without (.strPlus (by simp)) (by decide))
+    (.field (.union (a := FileManDD.Loc) (by simp [FileManDD.Loc]) (.union (by simp) (.lit rfl)))) (by decide))
 
 /-- A header from the FileMan manual, of a field stored in piece `1` of node `0`, with an input
 transform after the location. The input transform may contain `^`. -/
@@ -535,32 +497,56 @@ example : FileManDD.FieldHdr.Admits "SKILL^MF^^0;1^K:$L(X)>30!($L(X)<3) X" := by
       (.only .str (by decide))) ?_ (by decide)
   refine .tuple (l₁ := []) (l₂ := "0;1^K:$L(X)>30!($L(X)<3) X".toList)
     (.without .str (by decide)) ?_ (by decide)
-  refine .field (.tuple (l₁ := "0".toList) (l₂ := "1^K:$L(X)>30!($L(X)<3) X".toList)
-    (.without (.strPlus (by simp)) (by decide)) (.field ?_) (by decide))
-  exact .union (a := FileManDD.InPiece) (by simp [FileManDD.InPiece]) (.tuple (l₁ := "1".toList)
-    (l₂ := "K:$L(X)>30!($L(X)<3) X".toList) (.num (by decide)) (.field .str) (by decide))
+  exact .tuple (l₁ := "0;1".toList) (l₂ := "K:$L(X)>30!($L(X)<3) X".toList)
+    (.tuple (l₁ := "0".toList) (l₂ := "1".toList) (.without (.strPlus (by simp)) (by decide))
+      (.field (.union (a := FileManDD.Loc) (by simp [FileManDD.Loc])
+        (.union (a := .num true) (by simp) (.num (by decide)))))
+      (by decide))
+    (.field .str) (by decide)
+
+/-- The header of a field `.001`, which is the number of the entry itself. Its location is a space,
+without a `;` and a place, so the place reads as the empty string. -/
+example : FileManDD.FieldHdr.Admits "NUMBER^NJ6,0^^ ^K:X<1 X" := by
+  unfold StrSort.Admits
+  rw [FileManDD.FieldHdr.eq_1]
+  refine .tuple (l₁ := "NUMBER".toList) (l₂ := "NJ6,0^^ ^K:X<1 X".toList)
+    (.without (.strPlus (by simp)) (by decide)) ?_ (by decide)
+  refine .tuple (l₁ := "NJ6,0".toList) (l₂ := "^ ^K:X<1 X".toList)
+    (.union (a := FileManDD.NotPointer) (by simp [FileManDD.NotPointer])
+      (.only .str (by decide))) ?_ (by decide)
+  refine .tuple (l₁ := []) (l₂ := " ^K:X<1 X".toList) (.without .str (by decide)) ?_ (by decide)
+  exact .tuple (l₁ := " ".toList) (l₂ := "K:X<1 X".toList)
+    (.stop (.without (.strPlus (by simp)) (by decide))) (.field .str) (by decide)
 
 /-- The header of a list of two entries, to which entry `3` was the last added. -/
 example : FileManDD.ListHdr.Admits "^.1^3^2" := by
   unfold StrSort.Admits
   rw [FileManDD.ListHdr.eq_1]
-  refine .tuple (l₁ := []) (l₂ := ".1^3^2".toList) (.lit rfl) ?_ (by decide)
+  refine .tuple (l₁ := []) (l₂ := ".1^3^2".toList) (.without .str (by decide)) ?_ (by decide)
   refine .tuple (l₁ := ".1".toList) (l₂ := "3^2".toList) (.without .str (by decide)) ?_ (by decide)
   exact .tuple (l₁ := "3".toList) (l₂ := "2".toList) (.without .str (by decide)) (.field .str)
     (by decide)
+
+/-- The header of a list of cross-references often stops after the second piece. -/
+example : FileManDD.ListHdr.Admits "^.1" := by
+  unfold StrSort.Admits
+  rw [FileManDD.ListHdr.eq_1]
+  exact .tuple (l₁ := []) (l₂ := ".1".toList) (.without .str (by decide))
+    (.stop (.without .str (by decide))) (by decide)
 
 /-- The header of three lines of text, with the date of the last edit. -/
 example : FileManDD.ListHdr.Admits "^^3^3^2940908^" := by
   unfold StrSort.Admits
   rw [FileManDD.ListHdr.eq_1]
-  refine .tuple (l₁ := []) (l₂ := "^3^3^2940908^".toList) (.lit rfl) ?_ (by decide)
+  refine .tuple (l₁ := []) (l₂ := "^3^3^2940908^".toList) (.without .str (by decide)) ?_ (by decide)
   refine .tuple (l₁ := []) (l₂ := "3^3^2940908^".toList) (.without .str (by decide)) ?_ (by decide)
   exact .tuple (l₁ := "3".toList) (l₂ := "3^2940908^".toList) (.without .str (by decide))
     (.field .str) (by decide)
 
-/-- The two field headers above have the locations `SX;0` and `0;1`. -/
+/-- The field headers above have the locations `SX;0` and `0;1`, and a space without a place. -/
 example : node "SKILL^3.01A^^SX;0" = "SX" ∧ position "SKILL^3.01A^^SX;0" = "0" ∧
-    node "SKILL^MF^^0;1^K X" = "0" ∧ projStr [] (some '^') (position "SKILL^MF^^0;1^K X") = "1" := by
+    node "SKILL^MF^^0;1^K X" = "0" ∧ position "SKILL^MF^^0;1^K X" = "1" ∧
+    node "NUMBER^NJ6,0^^ ^K:X<1 X" = " " ∧ position "NUMBER^NJ6,0^^ ^K:X<1 X" = "" := by
   decide
 
 end Examples.DataDictionary

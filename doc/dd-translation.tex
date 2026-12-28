@@ -89,10 +89,9 @@ level, stores a value and children at the same node, and makes most nodes option
 extensions let a schema follow it node for node (\cref{sec:extensions}): node types, canonical
 numbers, values with children, and formulas about the pieces of a packed string. All four have since
 been implemented, and with them the \code{schema} command accepts the logical core in FileMan's own
-layout, including the agreement between the label in a field's 0-node and the index \code{"B"}. Twelve aspects of
-\g{DD} remain that the language cannot express, some because of a missing feature and some
-because they lie outside what a schema language is for. \Cref{sec:untranslatable} gives the
-reason for each.
+layout, including the agreement between the label in a field's 0-node and the index \code{"B"}. \Cref{sec:untranslatable} explains the twelve aspects of \g{DD} that the base language cannot express,
+some because of a missing feature and some because they lie outside what a schema language is for, and
+says which of them the extensions have since covered.
 \end{abstract}
 
 \tableofcontents
@@ -117,7 +116,7 @@ This note has three parts.
   core in the base language. The schema is checked by the \code{schema} command.
 \item \Cref{sec:extensions} describes four extensions, \E1--\E4, under which a schema can follow
   the real layout, and gives that schema. \Cref{sec:untranslatable} lists the aspects of \g{DD}
-  that remain untranslatable, \U1--\U{12}, and explains each.
+  that the base language cannot express, \U1--\U{12}, and explains each.
 \end{itemize}
 \Cref{tab:summary} summarizes the outcome.
 
@@ -148,7 +147,7 @@ A value and children at one node, \g{DD(f,0)} & done (\E3) & \U3 \\
 File and field numbers, dates & done, approximately (\E2) & \U4 \\
 Flag strings in piece 2 & partly done (\code{from}, \code{tuple +}) & \U5 \\
 Pieces whose meaning depends on another piece & partly done (cases) & \U6 \\
-Omitted trailing pieces & partly (nesting, cases) & \U7 \\
+Omitted trailing pieces & done (optional fields) & \U7 \\
 Lists inside a piece (sets of codes) & no & \U8 \\
 A piece agreeing with an index & partly done (\E4, cases) & \U9 \\
 A relation stored only in a value (\code{"UP"}) & no & \U9 \\
@@ -310,9 +309,11 @@ largest. Piece~4 is the number of entries. The manual's example is
 The header of a word-processing field commonly has no subfile number, and the date of the last edit
 after the number of lines, as in
 \code{\textasciicircum\textasciicircum3\textasciicircum3\textasciicircum2940908\textasciicircum}.
-These pages do not describe that form, so it should be checked against a live \g{DD}, and so should
-the assumption of \code{FileManDD} (\cref{sec:implemented}) that a header always has at least four
-pieces.
+These pages do not describe that form, but the data dictionaries of VistA as published by WorldVistA
+have it. They also show that a header may stop early: of the 12{,}672 headers of lists of
+cross-references (node \code{1}), 10{,}484 have only two pieces, as in \code{\textasciicircum.1}. The first
+piece is not always empty: 200 of the 57{,}165 headers of descriptions (node \code{21}) have a number
+there.
 
 %==============================================================================================
 \section{Translation scheme}
@@ -654,7 +655,7 @@ definitions, so it is a sketch and not a file that the checker accepts; the acce
 schema FileManDD :=
   -- sorts as in DDCore, with num/pos (E2) for Num, and:
   sort XrefHdr = tuple '^' { file : num, rest : str }    -- "3^B", "3^B^TRIGGER^5^.01" (U7)
-  sort ListHdr = tuple '^' { name : "", subfile : Piece, last : Piece, rest : str }  -- counts: U10
+  sort ListHdr = tuple '^' { name : Piece, subfile? : Piece, last? : Piece, rest? : str }  -- counts: U10
   predicates  -- as in DDCore
   end
 
@@ -865,33 +866,35 @@ piece~2. The obstacle is piece~2 itself. The type letter need not come first (\c
 (\U5).
 
 \emph{Partial remedy, implemented.} A refinement may distinguish the alternatives of a union by cases, and use
-the fields that only one of them has. Piece~4 is such a place. What follows \code{node;} begins with
-\code{0} for a multiple, with the number of a piece, with \code{E} for an extract, or with a blank
-for a computed field, and this also decides whether piece~5 exists and what it is. \code{FileManDD}
-uses it to say that the location is the one in the index \code{"GL"}:
+the fields that only one of them has. Piece~4 is such a place. What follows \code{node;} is
+\code{0} for a multiple, the number of a piece, \code{E}$m$\code{,}$n$ for an extract, or a blank
+for a computed field. \code{FileManDD} uses it to say that the location is the one in the index
+\code{"GL"}:
 \begin{lean}
-sort InMultiple = "0"
-sort InPiece = tuple '^' { piece : pos, transform : str }
-sort InChars = tuple '^' { chars : tagged "E" { range : tuple ',' { first : pos, last : pos } },
-                           transform : str }
-sort Computed = tuple '^' { blank : " ", code : str }
-sort Position = | InMultiple | InPiece | InChars | Computed
+sort Chars = tagged "E" { range : tuple ',' { first : pos, last : pos } }
+sort Loc = | "0" | pos | Chars
+sort Position = | Loc | " " | ""
 sort FieldHdr = tuple '^' { label : Label, spec : Spec, ref : Piece,
-                            rest : tuple ';' { node : Node, pos : Position } }
+                            loc : tuple ';' { node : Node, pos? : Position },
+                            transform? : str }
 …
 "0" : { h : FieldHdr | Label(f, n, h.label),
-  case h.rest.pos of
-  | InMultiple m => Stored(f, n, h.rest.node, m)
-  | InPiece p => Stored(f, n, h.rest.node, p.piece)
-  | InChars c => Stored(f, n, h.rest.node, c.chars)
-  | Computed => true }
+  case h.loc.pos of
+  | Loc l => Stored(f, n, h.loc.node, l)
+  | _ => true }
 \end{lean}
 Here \code{tagged "E" \{ … \}} is a letter \code{E} followed by a string of the given sort. In the
 \g{DD} of the published VistA, 770 of the 771 extracts have two positive numbers after the \code{E}; the
 other one is \code{E1,245} with a space at the end.
 
-This assumes that \code{"GL"} records a multiple under the position \code{0} and an extract under
-\code{E}$m$\code{,}$n$, as the header writes them, which should be checked against a live \g{DD}.
+The index \code{"GL"} records a multiple under the position \code{0} and an extract under
+\code{E}$m$\code{,}$n$, as the header writes them: in the published VistA, all but one of the 64{,}224
+positions in that index have the sort \code{Loc}. The exception is the same \code{E1,245} with a space.
+
+The position also decides what piece~5 is: absent for a multiple, code that computes a value for a
+computed field, and an input transform otherwise. The schema does not say so. An earlier version did, with
+the position and piece~5 together in a union that had an alternative for each case. It was given up for a
+header in which every piece is a field of its own (\U7).
 
 Piece~2 has its own cases (\U5), but piece~3 is still an opaque string. A simplified data dictionary,
 in which the rest of the header is a union with an alternative for each type, shows how it can
@@ -912,21 +915,32 @@ to repeat the last pieces.
 
 \subsection*{\U7. Omitted trailing pieces}
 \emph{Where.} The 0-node of a multiple has four pieces (\code{SKILL\textasciicircum3.01A\textasciicircum\textasciicircum{}SX;0}),
-those of other fields five or more. A cross-reference entry has two pieces (\code{3\textasciicircum{}B})
-or five (\code{TRIGGER}). Variable-pointer entries may omit trailing pieces as well.
+those of other fields five or more. The header of a list may have only two pieces. A cross-reference entry
+has two pieces (\code{3\textasciicircum{}B}) or five (\code{TRIGGER}). Variable-pointer entries may omit
+trailing pieces as well.
 
 \emph{Why.} A tuple of $k$ fields admits only strings with exactly $k-1$ delimiters. MUMPS code
-reads with \code{\$PIECE}, which returns \code{""} for a missing piece, so FileMan never writes the
-trailing delimiters.
+reads with \code{\$PIECE}, which returns \code{""} for a missing piece, so FileMan often leaves
+out empty pieces at the end, with their delimiters.
 
-\emph{Workaround and remedy.} The last field of a tuple may contain its delimiters. In
-\code{FieldHdr} the last field is \code{rest :\ tuple ';' \{ node :\ Node, pos :\ Position \}}, which
-absorbs \code{"SX;0"} and \code{"0;1\textasciicircum{}K:\$L(X)>30 X"} alike. Its last field is a union
-with an alternative for each number of pieces, which is possible here because the position tells
-whether an input transform follows (\U6). In a cross-reference entry nothing before the missing
-pieces says that they are missing, so they stay fused. Optional trailing fields in tuple sorts would
-fix this. They are cheap: a string with fewer delimiters matches a prefix of the fields, and the
-uniqueness argument carries over.
+\emph{Workaround.} The last field of a tuple may contain its delimiters, so the pieces that may be missing
+can be fused into it. If an earlier piece tells how many follow, the last field can be a union with an
+alternative for each number of pieces.
+
+\emph{Remedy, implemented.} The last fields of a tuple sort may be optional, as in \code{transform? :\ str}.
+A string may stop before such a field, which then reads as the empty string, as with \code{\$PIECE}. In
+\code{FileManDD} the input transform is optional, and so are all pieces of a list header but the first and
+the position in piece~4: a field \code{.001}, which stands for the number of the entry, has a single
+space as its location, without a semicolon. A script compared piece~4 with the published VistA: 65{,}532 of the
+65{,}534 headers fit. One exception is the \code{E1,245} with a space, and the other is a header that consists
+of a label only.
+
+The entries of cross-references and variable pointers do not use optional fields yet. In
+\code{FileManDD} the pieces of a cross-reference after the first are still fused, and a variable-pointer
+entry needs all six pieces. The published VistA has 483 such entries, of which 12 have fewer. In
+another 121 the fifth piece is empty, which the sort \code{YN} does not allow either.
+
+\emph{What is lost.} An optional field may always be absent, so the sort does not say in which headers it is.
 
 \subsection*{\U8. Lists inside a piece}
 \emph{Where.} A set of codes in piece~3, \code{M:MALE;F:FEMALE}. The fields used by a computed
@@ -958,8 +972,9 @@ more field of the top-level record.
 \emph{Remedy (a).} \E4 handles the pieces that are cleanly delimited. The label, and the file of a
 cross-reference or variable-pointer entry, are tied to their predicates in \code{FileManDD}. So is
 the location in piece~4, with cases for the forms of its position (\U6), and the flag \code{P}$g$, with
-cases for the forms of piece~2 (\U5). The name in a two-piece
-cross-reference entry needs \U7. The flag \code{R} needs formulas about single flags (\U5). The
+cases for the forms of piece~2 (\U5). The name in a
+cross-reference entry could be tied to \code{"IX"} now that pieces may be missing (\U7), but
+\code{FileManDD} does not do so. The flag \code{R} needs formulas about single flags (\U5). The
 global root in piece~3 needs \U6 and \g{DIC}.
 
 \emph{Why (b).} The natural predicate is $\mathit{Parent}(s, f)$ with $s \to f$. It is stored only
@@ -1048,13 +1063,14 @@ implemented. In order of payoff for \g{DD}:
 \item \E2, a sort of canonical numbers, which \E1 needs in order to separate field numbers from
   \code{"B"}, \code{"GL"} and \code{0}.
 \item \E4, projections of tuple fields in formulas. It connects 0-nodes to the indexes. It covers
-  the label, and with cases the location. It would cover the cross-reference names together with
-  optional trailing tuple fields (\U7).
+  the label, and with cases the location. With optional trailing fields it could also cover the
+  cross-reference names (\U7).
 \item \E3, a value with children, needed only at \g{DD(f,0)}.
 \end{enumerate}
 Refinements with cases, a later addition, express pieces that depend on a code. With them the storage
 location of a field agrees with the index \code{"GL"} (\U6). Sorts for flags and for numbers without a
-delimiter, added after that, do the same for pointers and the index \code{"PT"} (\U5).
+delimiter, added after that, do the same for pointers and the index \code{"PT"} (\U5). Optional fields
+allow for the pieces that FileMan leaves out at the end of a string (\U7).
 The other flags, the pieces that depend on them, counts, embedded code, and the reflective role of \g{DD} as a
 schema of other globals remain outside the language (\U5, \U6, \U{10}--\U{12}). For the last,
 the realistic route is to generate schemas from a snapshot of \g{DD} outside the language, rather

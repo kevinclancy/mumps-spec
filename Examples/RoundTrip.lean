@@ -117,6 +117,19 @@ info: predicates R(a : str, b : str) where a -> b end type Apply = (F :: pred (x
 
 #test_roundtrip dependencyBeforeArrow
 
+/-- Optional fields at the end of a tuple. -/
+schema optionalFields :=
+  { a : { s : tuple '^' { x : (str without '^'), y? : (pos | ""), z? : str } | true },
+    b : { s : tuple { x : (str without '^') : '^', y? : (str without ';') : ';', z? : str } | true } }
+
+/--
+info: { a : { s : tuple '^' { x : (str without '^'), y? : (pos | ""), z? : str } | true }, b : { s : tuple { x : (str without '^') : '^', y? : (str without ';') : ';', z? : str } | true } }
+-/
+#guard_msgs in
+#eval IO.println (toString optionalFields)
+
+#test_roundtrip optionalFields
+
 /-- A dictionary whose key shadows the key of the enclosing dictionary. -/
 schema (unobservable) shadowing :=
   predicates P(a : str) Q(a : str) end

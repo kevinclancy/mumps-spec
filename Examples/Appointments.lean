@@ -103,9 +103,9 @@ theorem slot_pieces {l : List Char} (h : Clinic.Slot.Matches l) :
       Clinic.Day.Matches ((l.dropWhile (· != '^')).tail.takeWhile (· != '^')) ∧
       Clinic.Num.Matches ((l.dropWhile (· != '^')).tail.dropWhile (· != '^')).tail := by
   have hw : (StrSort.tuple "clinic" Clinic.Code
-      [('^', "day", Clinic.Day), ('^', "time", Clinic.Num)]).Wf := Clinic.Slot.wf
+      [('^', false, "day", Clinic.Day), ('^', false, "time", Clinic.Num)]).Wf := Clinic.Slot.wf
   obtain ⟨h₁, h₂⟩ := hw.tuple_piece h
-  have hw' : (StrSort.tuple "day" Clinic.Day [('^', "time", Clinic.Num)]).Wf := by
+  have hw' : (StrSort.tuple "day" Clinic.Day [('^', false, "time", Clinic.Num)]).Wf := by
     cases hw; assumption
   obtain ⟨h₃, h₄⟩ := hw'.tuple_piece h₂
   exact ⟨h₁, h₃, StrSort.matches_tuple_nil.mp h₄⟩

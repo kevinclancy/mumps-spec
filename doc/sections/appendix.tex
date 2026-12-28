@@ -12,21 +12,21 @@ File & Lines & Contents \\
 \midrule
 \code{SchemaTypes.lean} & 24 & root module; imports everything below \\
 \code{SchemaTypes/Util.lean} & 38 & \code{Forall₂}, \code{all₂} and their correspondence \\
-\code{SchemaTypes/Surface/Syntax.lean} & 485 & abstract syntax, schemas, substitution \\
+\code{SchemaTypes/Surface/Syntax.lean} & 489 & abstract syntax, schemas, substitution \\
 \code{SchemaTypes/Surface/FunDep.lean} & 220 & functional dependencies, attribute closure \\
 \code{SchemaTypes/Surface/Numbers.lean} & 419 & canonical numbers: tests, grammar, prefixes, unary \code{+} \\
-\code{SchemaTypes/Surface/Sorts.lean} & 595 & approximations of string sorts, fields of tuples \\
+\code{SchemaTypes/Surface/Sorts.lean} & 647 & approximations of string sorts, fields of tuples \\
 \code{SchemaTypes/Surface/Context.lean} & 105 & predicate, sort and kind contexts, lookup, entailment \\
-\code{SchemaTypes/Surface/Judgments.lean} & 295 & the rules, as inductive propositions \\
-\code{SchemaTypes/Surface/Pretty.lean} & 359 & printing in the concrete syntax \\
-\code{SchemaTypes/Surface/Check.lean} & 519 & the kind checker \\
-\code{SchemaTypes/Surface/Correctness.lean} & 791 & the checker decides the judgments \\
-\code{SchemaTypes/Surface/Metatheory.lean} & 788 & subsorting and subkinding are preorders \\
-\code{SchemaTypes/Surface/DSL/Syntax.lean} & 244 & concrete syntax (syntax categories) \\
-\code{SchemaTypes/Surface/DSL/Elab.lean} & 705 & elaboration; \code{schema}, \code{\#kind}, \code{\#check\_schema}, \code{st\%} \\
+\code{SchemaTypes/Surface/Judgments.lean} & 299 & the rules, as inductive propositions \\
+\code{SchemaTypes/Surface/Pretty.lean} & 360 & printing in the concrete syntax \\
+\code{SchemaTypes/Surface/Check.lean} & 526 & the kind checker \\
+\code{SchemaTypes/Surface/Correctness.lean} & 794 & the checker decides the judgments \\
+\code{SchemaTypes/Surface/Metatheory.lean} & 825 & subsorting and subkinding are preorders \\
+\code{SchemaTypes/Surface/DSL/Syntax.lean} & 247 & concrete syntax (syntax categories) \\
+\code{SchemaTypes/Surface/DSL/Elab.lean} & 734 & elaboration; \code{schema}, \code{\#kind}, \code{\#check\_schema}, \code{st\%} \\
 \code{SchemaTypes/Semantics/Instance.lean} & 206 & database instances, \code{SET}, \code{KILL} \\
-\code{SchemaTypes/Semantics/Types.lean} & 648 & semantics of types and schemas \\
-\code{SchemaTypes/Semantics/Sorts.lean} & 654 & semantics of string sorts and its properties \\
+\code{SchemaTypes/Semantics/Types.lean} & 650 & semantics of types and schemas \\
+\code{SchemaTypes/Semantics/Sorts.lean} & 756 & semantics of string sorts and its properties \\
 \code{SchemaTypes/Semantics/Normal.lean} & 1049 & normal forms, the normalizer and its correctness \\
 \code{SchemaTypes/Semantics/Observable.lean} & 706 & observability on normal forms, and its soundness \\
 \code{SchemaTypes/MUMPS/Basic.lean} & 165 & a MUMPS fragment and its semantics \\
@@ -34,13 +34,13 @@ File & Lines & Contents \\
 \code{SchemaTypes/MUMPS/Print.lean} & 117 & printing functions and specifications \\
 \code{SchemaTypes/MUMPS/Parse.lean} & 438 & parsing functions and specifications \\
 \code{SchemaTypes/MUMPS/Elab.lean} & 172 & \code{mumps\_func}, \code{mumps\_spec} \\
-\code{SchemaTypes/Html/Symbols.lean} & 545 & names of a schema, their comments and definitions \\
+\code{SchemaTypes/Html/Symbols.lean} & 546 & names of a schema, their comments and definitions \\
 \code{SchemaTypes/Html/Page.lean} & 221 & a web page for a schema (with \code{page.css}, \code{page.js}) \\
 \code{SchemaHtml.lean} & 106 & the program \code{schemahtml} \\
 \code{Examples/ECommerce.lean} & 148 & the e-commerce schema \\
 \code{Examples/Accept.lean} & 369 & accepted schemas \\
 \code{Examples/Reject.lean} & 440 & rejected schemas with pinned messages \\
-\code{Examples/RoundTrip.lean} & 164 & printer round-trip tests \\
+\code{Examples/RoundTrip.lean} & 177 & printer round-trip tests \\
 \code{Examples/AddCard.lean} & 331 & \code{ADDCARD} meets its specification \\
 \code{Examples/OrderIndex.lean} & 438 & a secondary index; \code{REASSIGN} meets its specification \\
 \code{Examples/PackedKeys.lean} & 117 & tuple and union sorts for packed keys \\
@@ -51,10 +51,11 @@ File & Lines & Contents \\
 \code{Examples/Fields.lean} & 240 & fields of tuples in formulas \\
 \code{Examples/Cases.lean} & 224 & refinements with cases \\
 \code{Examples/Flags.lean} & 257 & flag sets, and numbers followed by strings \\
-\code{Examples/Comments.lean} & 142 & comments and definitions of names \\
-\code{Examples/DataDictionary.lean} & 566 & the layout of FileMan's \code{\^{}DD} \\
+\code{Examples/Optional.lean} & 165 & optional fields at the end of a tuple \\
+\code{Examples/Comments.lean} & 145 & comments and definitions of names \\
+\code{Examples/DataDictionary.lean} & 552 & the layout of FileMan's \code{\^{}DD} \\
 \midrule
-Total & 15{,}567 & \\
+Total & 15{,}979 & \\
 \bottomrule
 \end{tabular}
 \caption{Modules of the development}

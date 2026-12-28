@@ -172,9 +172,9 @@ info: {
 #guard_msgs in
 #eval IO.println Renamed.showNormalForm
 
-/-- The fact behind this (`StrSort.Le.proj`): a subsort has the fields of its supersorts. -/
+/-- The fact behind this (`StrSort.Le.proj`): a well-formed subsort has the fields of its supersorts. -/
 example : ∃ c, Renamed.D.proj (.piece ['^'] none) = some c ∧ c ≤ .str :=
-  StrSort.Le.proj (c := Renamed.D) (d := Renamed.E) (by decide) (by decide)
+  StrSort.Le.proj (c := Renamed.D) (d := Renamed.E) (by decide) Renamed.D.wf (by decide)
 
 /-! ## Errors -/
 

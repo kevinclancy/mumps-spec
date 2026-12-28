@@ -50,7 +50,8 @@ def ppChar (c : Char) : String := c.quote
 
 mutual
 /-- A string sort. A tuple whose delimiters are all the same is printed with one delimiter after
-`tuple`; otherwise each field but the last is followed by its delimiter. A union with fewer than
+`tuple`; otherwise each field but the last is followed by its delimiter. The name of an optional field
+is followed by a question mark. A union with fewer than
 two alternatives is printed with a leading `|`, so that it is not read as parentheses. A tuple whose
 fields but the last are empty and anonymous is printed as the `tagged` sort that it stands for. -/
 def ppStrSort : StrSort → String
@@ -79,19 +80,19 @@ def ppStrSort : StrSort → String
   | .only c cs => s!"({ppStrSort c} from {", ".intercalate (cs.map ppChar)})"
 /-- If all later fields of a tuple but the last are empty and anonymous, the delimiters before the
 last field, which are the tag of a `tagged` sort, and that field. -/
-def ppTagRest : List (Char × String × StrSort) → Option (List Char × String)
+def ppTagRest : List (Char × Bool × String × StrSort) → Option (List Char × String)
   | [] => none
-  | [(d, y, e)] => some ([d], s!"{y} : {ppStrSort e}")
-  | (d, y, e) :: r =>
-    if y == "_" && e == .lit "" then (ppTagRest r).map fun (s, field) => (d :: s, field) else none
+  | [(d, o, y, e)] => if o then none else some ([d], s!"{y} : {ppStrSort e}")
+  | (d, o, y, e) :: r =>
+    if !o && y == "_" && e == .lit "" then (ppTagRest r).map fun (s, field) => (d :: s, field) else none
 /-- The later fields of a tuple whose delimiters are all the same. -/
-def ppTupleUniform : List (Char × String × StrSort) → String
+def ppTupleUniform : List (Char × Bool × String × StrSort) → String
   | [] => ""
-  | (_, y, e) :: r => s!", {y} : {ppStrSort e}{ppTupleUniform r}"
+  | (_, o, y, e) :: r => s!", {y}{if o then "?" else ""} : {ppStrSort e}{ppTupleUniform r}"
 /-- The later fields of a tuple, each preceded by the delimiter that ends the field before it. -/
-def ppTupleFields : List (Char × String × StrSort) → String
+def ppTupleFields : List (Char × Bool × String × StrSort) → String
   | [] => ""
-  | (d, y, e) :: r => s!" : {ppChar d}, {y} : {ppStrSort e}{ppTupleFields r}"
+  | (d, o, y, e) :: r => s!" : {ppChar d}, {y}{if o then "?" else ""} : {ppStrSort e}{ppTupleFields r}"
 /-- The alternatives of a union, separated by `|`. -/
 def ppAlts : List StrSort → String
   | [] => ""

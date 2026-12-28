@@ -40,10 +40,10 @@ theorem StrSort.Le.refl : ∀ (c : StrSort), c ≤ c
       ⟨rfl, fun ch hch => by
         simp only [StrSort.chars, Bool.and_eq_true, List.contains_iff_mem] at hch
         exact hch.2⟩
-theorem StrSort.Le.reflRest : ∀ (rest : List (Char × String × StrSort)) (x : String) (c : StrSort),
+theorem StrSort.Le.reflRest : ∀ (rest : List (Char × Bool × String × StrSort)) (x : String) (c : StrSort),
     c ≤ c → StrSort.tuple x c rest ≤ StrSort.tuple x c rest
   | [], _, _, hc => .field hc
-  | (_, y, e) :: r, _, _, hc => .tuple hc (StrSort.Le.reflRest r y e (StrSort.Le.refl e))
+  | (_, _, y, e) :: r, _, _, hc => .tuple id hc (StrSort.Le.reflRest r y e (StrSort.Le.refl e))
 theorem StrSort.Le.reflAll : ∀ (alts : List StrSort), ∀ a ∈ alts, a ≤ a
   | b :: r, a, ha => by
     cases ha with
@@ -239,7 +239,12 @@ theorem StrSort.Le.nonempty {c d : StrSort} (h : c ≤ d) (hd : d.nonempty = tru
   | num h => exact StrSort.numeric_nonempty _ h
   | lit => exact hd
   | field _ ih => exact ih (by simpa [StrSort.nonempty] using hd)
-  | tuple | numTuple => rfl
+  | numTuple => rfl
+  | tuple ho _ _ ih₀ _ =>
+    simp only [StrSort.nonempty, Bool.or_eq_true, Bool.not_eq_true'] at hd ⊢
+    rcases hd with hd | hd
+    · exact .inl (Bool.eq_false_iff.mpr fun h => by simp [ho h] at hd)
+    · exact .inr (ih₀ hd)
   | unionL _ ih =>
     simp only [StrSort.nonempty, StrSort.nonemptyAll_eq, List.all_eq_true]
     exact fun a ha => ih a ha hd
@@ -258,7 +263,7 @@ theorem StrSort.Le.chars {c d : StrSort} (h : c ≤ d) {ch : Char} (hc : c.chars
   | lit => exact hc
   | field _ ih =>
     rw [StrSort.chars_tuple_nil] at hc ⊢; exact ih hc
-  | tuple _ _ ih₀ ih₁ =>
+  | tuple _ _ _ ih₀ ih₁ =>
     rw [StrSort.chars_tuple_cons] at hc ⊢
     simp only [Bool.or_eq_true] at hc ⊢
     rcases hc with (hc | hc) | hc
@@ -307,7 +312,7 @@ theorem StrSort.Le.finite {c d : StrSort} (h : c ≤ d) (hd : d.charList.isSome 
   | field _ ih =>
     simp only [StrSort.charList, app] at hd ⊢
     exact ⟨ih hd.1, hd.2⟩
-  | tuple _ _ ih₀ ih₁ =>
+  | tuple _ _ _ ih₀ ih₁ =>
     simp only [StrSort.charList, StrSort.charListRest, app] at hd ih₁ ⊢
     exact ⟨ih₀ hd.1, rfl, ih₁ hd.2.2⟩
   | numTuple _ _ ih => simp only [StrSort.charList, app] at hd ⊢; exact ⟨rfl, ih hd.2⟩
@@ -337,7 +342,7 @@ theorem StrSort.first_chars {ch : Char} : ∀ (c : StrSort), c.first ch = true �
   | .tuple _ c [], h => by
     simp only [StrSort.first] at h
     rw [StrSort.chars_tuple_nil]; exact StrSort.first_chars c h
-  | .tuple _ c ((d, y, e) :: r), h => by
+  | .tuple _ c ((d, _, y, e) :: r), h => by
     simp only [StrSort.first, Bool.or_eq_true, Bool.and_eq_true] at h
     simp only [StrSort.chars_tuple_cons, Bool.or_eq_true]
     exact .inl (h.imp (StrSort.first_chars c) (·.2))
@@ -367,7 +372,7 @@ theorem StrSort.Le.first {c d : StrSort} (h : c ≤ d) {ch : Char} (hc : c.first
   | num h => exact StrSort.numeric_first _ h hc
   | lit => exact hc
   | field _ ih => simp only [StrSort.first] at hc ⊢; exact ih hc
-  | @tuple c₀ d₀ _ _ _ _ _ _ _ _ _ h₀ _ ih₀ _ =>
+  | @tuple _ _ c₀ d₀ _ _ _ _ _ _ _ _ _ _ h₀ _ ih₀ _ =>
     simp only [StrSort.first, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hc ⊢
     refine hc.imp ih₀ fun ⟨hn, hδ⟩ => ⟨?_, hδ⟩
     cases hd : d₀.nonempty
@@ -435,7 +440,7 @@ theorem StrSort.proj_chars {s : Slot} {ch : Char} : ∀ {c c' : StrSort},
     simp [StrSort.proj] at h
 
 theorem StrSort.projRest_chars {after : Option Char} {ch : Char} :
-    ∀ {rest : List (Char × String × StrSort)} {x : String} {c c' : StrSort} {before : List Char},
+    ∀ {rest : List (Char × Bool × String × StrSort)} {x : String} {c c' : StrSort} {before : List Char},
     StrSort.projRest after c rest before = some c' → c'.chars ch = true →
     (StrSort.tuple x c rest).chars ch = true
   | [], x, c, c', [], h, hc => by
@@ -444,16 +449,17 @@ theorem StrSort.projRest_chars {after : Option Char} {ch : Char} :
     · simp only [Option.some.injEq] at h; subst h
       rwa [StrSort.chars_tuple_nil]
     · simp at h
-  | (δ, y, e) :: r, x, c, c', [], h, hc => by
+  | (δ, _, y, e) :: r, x, c, c', [], h, hc => by
     simp only [StrSort.projRest] at h
     split at h
     · simp only [Option.some.injEq] at h; subst h
       simp [StrSort.chars_tuple_cons, hc]
     · simp at h
-  | (δ, y, e) :: r, x, c, c', _ :: ds, h, hc => by
+  | (δ, _, y, e) :: r, x, c, c', _ :: ds, h, hc => by
     simp only [StrSort.projRest] at h
     split at h
-    · simp [StrSort.chars_tuple_cons, StrSort.projRest_chars (x := y) h hc]
+    · simp [StrSort.chars_tuple_cons,
+        StrSort.projRest_chars (x := y) (Option.filter_eq_some_iff.mp h).1 hc]
     · simp at h
   | [], _, _, _, _ :: _, h, _ => by simp [StrSort.projRest] at h
 
@@ -508,7 +514,7 @@ theorem StrSort.proj_finite {s : Slot} : ∀ {c c' : StrSort}, c.proj s = some c
   | .str, _, h, _ | .strPlus, _, h, _ | .lit _, _, h, _ | .num _, _, h, _ => by
     simp [StrSort.proj] at h
 theorem StrSort.projRest_finite {after : Option Char} :
-    ∀ {rest : List (Char × String × StrSort)} {x : String} {c c' : StrSort} {before : List Char},
+    ∀ {rest : List (Char × Bool × String × StrSort)} {x : String} {c c' : StrSort} {before : List Char},
     StrSort.projRest after c rest before = some c' →
     (StrSort.tuple x c rest).charList.isSome = true → c'.charList.isSome = true
   | [], x, c, c', [], h, hc => by
@@ -517,17 +523,17 @@ theorem StrSort.projRest_finite {after : Option Char} :
     split at h
     · simp only [Option.some.injEq] at h; subst h; exact hc.1
     · simp at h
-  | (δ, y, e) :: r, x, c, c', [], h, hc => by
+  | (δ, _, y, e) :: r, x, c, c', [], h, hc => by
     simp only [StrSort.charList, appendAll_isSome] at hc
     simp only [StrSort.projRest] at h
     split at h
     · simp only [Option.some.injEq] at h; subst h; exact hc.1
     · simp at h
-  | (δ, y, e) :: r, x, c, c', _ :: ds, h, hc => by
+  | (δ, _, y, e) :: r, x, c, c', _ :: ds, h, hc => by
     simp only [StrSort.charList, StrSort.charListRest, appendAll_isSome] at hc
     simp only [StrSort.projRest] at h
     split at h
-    · exact StrSort.projRest_finite (x := y) h
+    · exact StrSort.projRest_finite (x := y) (Option.filter_eq_some_iff.mp h).1
         (by simpa only [StrSort.charList, appendAll_isSome] using hc.2.2)
     · simp at h
   | [], _, _, _, _ :: _, h, _ => by simp [StrSort.projRest] at h
@@ -546,11 +552,34 @@ theorem StrSort.projAll_finite {s : Slot} : ∀ {alts bs : List StrSort},
     · simp at h
 end
 
+/-- The empty string has the sort of every field after an optional delimiter. -/
+theorem StrSort.projRest_empty {after : Option Char} :
+    ∀ {r : List (Char × Bool × String × StrSort)} {e d : StrSort} {before : List Char},
+    e.empty = true → (r.all fun f => f.2.1 && f.2.2.2.empty) = true →
+    StrSort.projRest after e r before = some d → d.empty = true
+  | [], _, _, [], he, _, h => by
+    simp only [StrSort.projRest] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h; exact he
+    · simp at h
+  | (_, _, _, _) :: _, _, _, [], he, _, h => by
+    simp only [StrSort.projRest] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h; exact he
+    · simp at h
+  | (_, _, _, _) :: _, _, _, _ :: _, _, hr, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at hr
+    simp only [StrSort.projRest] at h
+    split at h
+    · exact StrSort.projRest_empty hr.1.2 hr.2 (Option.filter_eq_some_iff.mp h).1
+    · simp at h
+  | [], _, _, _ :: _, _, _, h => by simp [StrSort.projRest] at h
+
 /-- **Subsorts have the fields of their supersorts.** If the strings of `d` have a field, those of
-a subsort `c` have a field at the same slot, and its sort is a subsort. So a formula about a field
+a well-formed subsort `c` have a field at the same slot, and its sort is a subsort. So a formula about a field
 of a variable of sort `d` still makes sense after the variable is replaced by one of sort `c`,
 whatever the fields of `c` are called. -/
-theorem StrSort.Le.proj {c d : StrSort} (h : c ≤ d) :
+theorem StrSort.Le.proj {c d : StrSort} (h : c ≤ d) (hw : c.Wf) :
     ∀ {s : Slot} {d' : StrSort}, d.proj s = some d' → ∃ c', c.proj s = some c' ∧ c' ≤ d' := by
   induction h with
   | str | strPlus | lit | num => intro _ _ h; simp [StrSort.proj] at h
@@ -567,7 +596,8 @@ theorem StrSort.Le.proj {c d : StrSort} (h : c ≤ d) :
       · simp only [Option.some.injEq] at h; subst h
         exact ⟨c, by simp [*], hle⟩
       · simp at h
-  | @tuple c₀ d₀ y c₁ r y' d₁ r' x δ x' hle₀ _ _ ih =>
+  | @tuple o o' c₀ d₀ y c₁ r y' d₁ r' x δ x' ho hle₀ _ _ ih =>
+    cases hw with | tuple _ _ hstop hw₁ => ?_
     have hδ : d₀.chars δ = false → c₀.chars δ = false := fun hd => by
       cases hc : c₀.chars δ
       · rfl
@@ -589,8 +619,13 @@ theorem StrSort.Le.proj {c d : StrSort} (h : c ≤ d) :
       split at h
       · rename_i ha
         rw [ite_eq_left ⟨ha.1, hδ ha.2⟩]
-        have := ih (s := .piece ds after) (d' := d') (by simpa only [StrSort.proj] using h)
-        simpa only [StrSort.proj] using this
+        have h' := (Option.filter_eq_some_iff.mp h).1
+        obtain ⟨c', hc', hle⟩ := ih hw₁ (s := .piece ds after) (d' := d')
+          (by simpa only [StrSort.proj] using h')
+        simp only [StrSort.proj] at hc'
+        refine ⟨c', Option.filter_eq_some_iff.mpr ⟨hc', ?_⟩, hle⟩
+        simp only [StrSort.mayStop, Bool.or_eq_true, Bool.and_eq_true] at hstop ⊢
+        exact hstop.imp id fun hs => StrSort.projRest_empty hs.1 hs.2 hc'
       · simp at h
   | @numTuple pos' pos c d x y x' y' hpos hle _ =>
     intro s d' h
@@ -613,7 +648,8 @@ theorem StrSort.Le.proj {c d : StrSort} (h : c ≤ d) :
       induction l with
       | nil => exact ⟨[], rfl, by simp⟩
       | cons a r ihr =>
-        obtain ⟨b, hb, hle⟩ := ih a (hl a (List.mem_cons_self ..)) h
+        obtain ⟨b, hb, hle⟩ := ih a (hl a (List.mem_cons_self ..))
+          (by cases hw with | union hw _ => exact hw a (hl a (List.mem_cons_self ..))) h
         obtain ⟨bs, hbs, hles⟩ := ihr fun a ha => hl a (List.mem_cons_of_mem _ ha)
         refine ⟨b :: bs, by simp [StrSort.projAll, hb, hbs], ?_⟩
         intro b' hb'
@@ -627,29 +663,29 @@ theorem StrSort.Le.proj {c d : StrSort} (h : c ≤ d) :
     simp only [StrSort.proj, Option.map_eq_some_iff] at h
     obtain ⟨bs, hbs, rfl⟩ := h
     obtain ⟨b, hb, hab⟩ := StrSort.projAll_mem hbs ha
-    obtain ⟨c', hc', hle⟩ := ih hab
+    obtain ⟨c', hc', hle⟩ := ih hw hab
     exact ⟨c', hc', .unionR hb hle⟩
   | @onlyL _ _ cs _ ih =>
     intro s d' h
-    obtain ⟨c', hc', hle⟩ := ih h
+    obtain ⟨c', hc', hle⟩ := ih (by cases hw with | only hw => exact hw) h
     exact ⟨.only c' cs, by simp [StrSort.proj, hc'], .onlyL hle⟩
-  | @onlyR c _ cs hle' hw ih =>
+  | @onlyR c _ cs hle' hin ih =>
     intro s d' h
     simp only [StrSort.proj, Option.map_eq_some_iff] at h
     obtain ⟨d'', hd'', rfl⟩ := h
-    obtain ⟨c', hc', hle⟩ := ih hd''
-    have ⟨hf, hcs⟩ := StrSort.within_iff.mp hw
+    obtain ⟨c', hc', hle⟩ := ih hw hd''
+    have ⟨hf, hcs⟩ := StrSort.within_iff.mp hin
     exact ⟨c', hc', .onlyR hle (StrSort.within_iff.mpr
       ⟨StrSort.proj_finite hc' hf, fun ch hc => hcs ch (StrSort.proj_chars hc' hc)⟩)⟩
   | @withoutL _ _ cs _ ih =>
     intro s d' h
-    obtain ⟨c', hc', hle⟩ := ih h
+    obtain ⟨c', hc', hle⟩ := ih (by cases hw with | without hw => exact hw) h
     exact ⟨.without c' cs, by simp [StrSort.proj, hc'], .withoutL hle⟩
   | withoutR _ hcs ih =>
     intro s d' h
     simp only [StrSort.proj, Option.map_eq_some_iff] at h
     obtain ⟨d'', hd'', rfl⟩ := h
-    obtain ⟨c', hc', hle⟩ := ih hd''
+    obtain ⟨c', hc', hle⟩ := ih hw hd''
     refine ⟨c', hc', .withoutR hle fun ch hch => ?_⟩
     cases hc : c'.chars ch
     · rfl
@@ -671,14 +707,15 @@ private theorem StrSort.Le.trans_field {c d e : StrSort} {y y' : String}
   | onlyL _ ih' => exact .onlyL (ih' hD)
   | str | strPlus | num | lit | tuple | numTuple | unionR | withoutR | onlyR => cases hD
 
-private theorem StrSort.Le.trans_tuple {c d₀ d₁ e₀ e₁ : StrSort} {x x' y y' : String} {δ : Char}
-    {r r' : List (Char × String × StrSort)} (h : c ≤ .tuple x d₀ ((δ, y, d₁) :: r))
+private theorem StrSort.Le.trans_tuple {c d₀ d₁ e₀ e₁ : StrSort} {x x' y y' : String} {δ : Char} {o o' : Bool}
+    {r r' : List (Char × Bool × String × StrSort)} (h : c ≤ .tuple x d₀ ((δ, o, y, d₁) :: r))
+    (ho : o = true → o' = true)
     (ih₀ : ∀ {c : StrSort}, c ≤ d₀ → c ≤ e₀)
     (ih₁ : ∀ {c : StrSort}, c ≤ .tuple y d₁ r → c ≤ .tuple y' e₁ r') :
-    c ≤ .tuple x' e₀ ((δ, y', e₁) :: r') := by
-  generalize hD : StrSort.tuple x d₀ ((δ, y, d₁) :: r) = D at h
+    c ≤ .tuple x' e₀ ((δ, o', y', e₁) :: r') := by
+  generalize hD : StrSort.tuple x d₀ ((δ, o, y, d₁) :: r) = D at h
   induction h with
-  | tuple h₀ h₁ => cases hD; exact .tuple (ih₀ h₀) (ih₁ h₁)
+  | tuple hp h₀ h₁ => cases hD; exact .tuple (ho ∘ hp) (ih₀ h₀) (ih₁ h₁)
   | unionL _ ih' => exact .unionL fun a ha => ih' a ha hD
   | withoutL _ ih' => exact .withoutL (ih' hD)
   | onlyL _ ih' => exact .onlyL (ih' hD)
@@ -732,7 +769,7 @@ theorem StrSort.Le.trans {c₁ c₂ c₃ : StrSort} (h₁ : c₁ ≤ c₂) (h₂
   | num h => exact .num (h₁.numeric h)
   | lit => exact h₁
   | field _ ih => exact trans_field h₁ ih
-  | tuple _ _ ih₀ ih₁ => exact trans_tuple h₁ ih₀ ih₁
+  | tuple ho _ _ ih₀ ih₁ => exact trans_tuple h₁ ho ih₀ ih₁
   | unionL _ ih => exact trans_union h₁ ih
   | unionR ha _ ih => exact .unionR ha (ih h₁)
   | numTuple hpq _ ih => exact trans_numTuple h₁ hpq ih

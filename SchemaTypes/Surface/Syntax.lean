@@ -109,9 +109,11 @@ inductive StrSort where
   | num (pos : Bool)
   /-- `tuple { x₀ : c₀ : d₁, x₁ : c₁ : d₂, …, xₙ : cₙ }`: a character-delimited tuple, the strings
   `s₀ d₁ s₁ d₂ … sₙ` with each `sᵢ` of sort `cᵢ`. The field `x₀ : c₀` comes first, and `rest`
-  holds each later field with the delimiter that precedes it. The field names are documentation:
-  no judgment looks at them. -/
-  | tuple (x : String) (c : StrSort) (rest : List (Char × String × StrSort))
+  holds each later field with the delimiter that precedes it. The Boolean says whether the field is
+  *optional*, written `x? : c`: then a string may stop before the delimiter, and the field and all
+  those after it read as the empty string, as with `$PIECE`. The field names are documentation: no
+  judgment looks at them. -/
+  | tuple (x : String) (c : StrSort) (rest : List (Char × Bool × String × StrSort))
   /-- `tuple + { x : num, y : c }`: a canonical number, positive if `pos`, followed directly by a
   string of sort `c`. The number ends where a unary `+` stops reading, so `c` may not begin with a
   character that could continue it. -/
@@ -180,16 +182,18 @@ def StrSort.decEq : (a b : StrSort) → Decidable (a = b)
   | .only .., .strPlus | .only .., .lit _ | .only .., .num _ | .only .., .tuple ..
   | .only .., .numTuple .. | .only .., .union _ | .only .., .without .. =>
     isFalse nofun
-def StrSort.decEqRest : (a b : List (Char × String × StrSort)) → Decidable (a = b)
+def StrSort.decEqRest : (a b : List (Char × Bool × String × StrSort)) → Decidable (a = b)
   | [], [] => isTrue rfl
-  | (d, y, e) :: r, (d', y', e') :: r' =>
-    if hd : d = d' ∧ y = y' then
+  | (d, o, y, e) :: r, (d', o', y', e') :: r' =>
+    if hd : d = d' ∧ o = o' ∧ y = y' then
       match StrSort.decEq e e', StrSort.decEqRest r r' with
-      | isTrue he, isTrue hr => isTrue (by obtain ⟨rfl, rfl⟩ := hd; subst he hr; rfl)
-      | isFalse he, _ => isFalse fun h => by injection h with h; injection h; injection ‹_ = _›; contradiction
+      | isTrue he, isTrue hr => isTrue (by obtain ⟨rfl, rfl, rfl⟩ := hd; subst he hr; rfl)
+      | isFalse he, _ => isFalse fun h => by
+        injection h with h; injection h with _ h; injection h with _ h; injection h; contradiction
       | _, isFalse hr => isFalse fun h => by injection h; contradiction
     else isFalse fun h => by
-      injection h with h; injection h with h₁ h₂; injection h₂ with h₂; exact hd ⟨h₁, h₂⟩
+      injection h with h; injection h with h₁ h; injection h with h₂ h; injection h with h₃
+      exact hd ⟨h₁, h₂, h₃⟩
   | [], _ :: _ | _ :: _, [] => isFalse nofun
 def StrSort.decEqList : (a b : List StrSort) → Decidable (a = b)
   | [], [] => isTrue rfl

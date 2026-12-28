@@ -54,9 +54,11 @@ inductive StrSort.Le : StrSort → StrSort → Prop
   | num : c.numeric pos = true → StrSort.Le c (.num pos)
   /-- `C-Field`: a tuple with one field is as its field. Field names do not matter. -/
   | field : StrSort.Le c d → StrSort.Le (.tuple x c []) (.tuple y d [])
-  /-- `C-Tuple`: tuples with the same delimiters are compared field by field. -/
-  | tuple : StrSort.Le c₀ d₀ → StrSort.Le (.tuple y c₁ r) (.tuple y' d₁ r') →
-      StrSort.Le (.tuple x c₀ ((δ, y, c₁) :: r)) (.tuple x' d₀ ((δ, y', d₁) :: r'))
+  /-- `C-Tuple`: tuples with the same delimiters are compared field by field. A field that is optional
+  in the subsort is optional in the supersort. -/
+  | tuple : (o = true → o' = true) → StrSort.Le c₀ d₀ →
+      StrSort.Le (.tuple y c₁ r) (.tuple y' d₁ r') →
+      StrSort.Le (.tuple x c₀ ((δ, o, y, c₁) :: r)) (.tuple x' d₀ ((δ, o', y', d₁) :: r'))
   /-- `C-NumTuple`: two sorts `tuple +` are compared field by field. -/
   | numTuple : (pos' = true → pos = true) → StrSort.Le c d →
       StrSort.Le (.numTuple x pos y c) (.numTuple x' pos' y' d)
@@ -91,9 +93,11 @@ inductive StrSort.Wf : StrSort → Prop
   /-- `SS-Field`: the last field of a tuple needs no delimiter -/
   | field : StrSort.Wf c → StrSort.Wf (.tuple x c [])
   /-- `SS-Tuple`: a field followed by the delimiter `δ` may not contain `δ`, so that the field
-  ends at the first occurrence of `δ` -/
-  | tuple : StrSort.Wf c → c.chars δ = false → StrSort.Wf (.tuple y e r) →
-      StrSort.Wf (.tuple x c ((δ, y, e) :: r))
+  ends at the first occurrence of `δ`. If the next field is optional, so are all those after it, and
+  the empty string has their sorts (`StrSort.mayStop`), because they read as the empty string when
+  they are absent -/
+  | tuple : StrSort.Wf c → c.chars δ = false → StrSort.mayStop o e r = true →
+      StrSort.Wf (.tuple y e r) → StrSort.Wf (.tuple x c ((δ, o, y, e) :: r))
   /-- `SS-NumTuple`: what follows the number may not begin with a character that could continue it,
   so that the number ends where a unary `+` stops reading -/
   | numTuple : StrSort.Wf c → c.endsNum = true → StrSort.Wf (.numTuple x pos y c)

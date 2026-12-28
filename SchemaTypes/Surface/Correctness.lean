@@ -85,8 +85,8 @@ theorem StrSort.leN_sound : ∀ (n : Nat) (c d : StrSort), StrSort.leN n c d = t
       · simp only [decide_eq_true_eq] at h; subst h; exact .lit
       · exact .field (leN_sound n _ _ h)
       · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-        obtain ⟨⟨rfl, h₀⟩, h₁⟩ := h
-        exact .tuple (leN_sound n _ _ h₀) (leN_sound n _ _ h₁)
+        obtain ⟨⟨⟨rfl, ho⟩, h₀⟩, h₁⟩ := h
+        exact .tuple (fun h => by simpa [h] using ho) (leN_sound n _ _ h₀) (leN_sound n _ _ h₁)
       · simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
         exact .numTuple (fun hq => h.1.resolve_left (by simp [hq])) (leN_sound n _ _ h.2)
       · simp at h
@@ -117,14 +117,17 @@ theorem StrSort.leN_complete {c d : StrSort} (h : c ≤ d) :
       simp only [StrSort.size, StrSort.sizeRest] at hn
       simp only [StrSort.leN, Bool.or_eq_true, Bool.false_eq_true, false_or]
       exact ih n (by omega)
-  | tuple _ _ ih₀ ih₁ =>
+  | @tuple o _ _ _ _ _ _ _ _ _ _ _ _ ho _ _ ih₀ ih₁ =>
     intro n hn; cases n with
     | zero => simp [StrSort.size] at hn
     | succ n =>
       simp only [StrSort.size_tuple_cons] at hn
       simp only [StrSort.leN, Bool.or_eq_true, Bool.false_eq_true, false_or, Bool.and_eq_true,
         decide_true, true_and]
-      exact ⟨ih₀ n (by omega), ih₁ n (by omega)⟩
+      refine ⟨⟨?_, ih₀ n (by omega)⟩, ih₁ n (by omega)⟩
+      cases h : o
+      · exact .inl rfl
+      · exact .inr (ho h)
   | @unionL alts d _ ih =>
     intro n hn; cases n with
     | zero => simp [StrSort.size] at hn
@@ -204,12 +207,12 @@ theorem StrSort.wf_sound : ∀ c : StrSort, c.wf = true → c.Wf
     exact .numTuple (StrSort.wf_sound c h.1) h.2
   | .only c _, h => .only (StrSort.wf_sound c (by simpa only [StrSort.wf] using h))
   | .without c _, h => .without (StrSort.wf_sound c (by simpa only [StrSort.wf] using h))
-theorem StrSort.wfRest_sound : ∀ (c : StrSort) (rest : List (Char × String × StrSort)) {x : String},
+theorem StrSort.wfRest_sound : ∀ (c : StrSort) (rest : List (Char × Bool × String × StrSort)) {x : String},
     c.Wf → StrSort.wfRest c rest = true → (StrSort.tuple x c rest).Wf
   | _, [], _, hc, _ => .field hc
-  | _, (_, _, e) :: r, _, hc, h => by
+  | _, (_, _, _, e) :: r, _, hc, h => by
     simp only [StrSort.wfRest, Bool.and_eq_true, Bool.not_eq_true'] at h
-    exact .tuple hc h.1.1 (StrSort.wfRest_sound e r (StrSort.wf_sound e h.1.2) h.2)
+    exact .tuple hc h.1.1.1 h.1.1.2 (StrSort.wfRest_sound e r (StrSort.wf_sound e h.1.2) h.2)
 theorem StrSort.wfAll_sound : ∀ alts : List StrSort, StrSort.wfAll alts = true → ∀ a ∈ alts, a.Wf
   | [], _ => nofun
   | b :: r, h => by
@@ -224,9 +227,9 @@ theorem StrSort.wf_complete {c : StrSort} (h : c.Wf) : c.wf = true := by
   induction h with
   | str | strPlus | lit | num => rfl
   | field _ ih => simp [StrSort.wf, StrSort.wfRest, ih]
-  | tuple _ hδ _ ih₁ ih₂ =>
+  | tuple _ hδ hs _ ih₁ ih₂ =>
     simp only [StrSort.wf, Bool.and_eq_true] at ih₂
-    simp [StrSort.wf, StrSort.wfRest, ih₁, hδ, ih₂.1, ih₂.2]
+    simp [StrSort.wf, StrSort.wfRest, ih₁, hδ, hs, ih₂.1, ih₂.2]
   | union _ hd ih =>
     simp only [StrSort.wf, StrSort.wfAll_eq, Bool.and_eq_true, List.all_eq_true]
     exact ⟨ih, StrSort.allApart_iff.mpr hd⟩

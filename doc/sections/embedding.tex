@@ -46,6 +46,8 @@ differences:
 \item the string sort \code{(c from 'R', 'M')} admits the strings of \code{c} made of the listed
   characters, and \code{tuple + \{ n :\ num, x :\ c \}} a number followed directly by a string of
   \code{c} (\cref{sec:sorts-flags});
+\item the fields at the end of a tuple may be optional, as in \code{tuple '\^{}' \{ a :\ c, b? :\ d \}}
+  (\cref{sec:sorts-optional});
 \item the string sort \code{tagged "E" \{ x :\ c \}} admits the strings of \code{c} with the tag \code{E} in
   front of them. It is a derived form, short for a tuple (\cref{sec:sorts-syntax});
 \item an atom may be a field of a variable whose sort is a tuple, as in
@@ -107,8 +109,8 @@ differences:
  & \mid & \texttt{tagged}\ \mathit{string}\ \texttt{\{}\ \mathit{ident}\ \texttt{:}\ \mathit{strsort}\ \texttt{\}} \\
  & \mid & \texttt{(}\ \mathit{strsort}\ \texttt{without}\ \mathit{char}\texttt{,}^{+}\ \texttt{)}
   \;\mid\; \texttt{(}\ \mathit{strsort}\ \texttt{from}\ \mathit{char}\texttt{,}^{+}\ \texttt{)} \\
-\mathit{tfield} & ::= & \mathit{ident}\ \texttt{:}\ \mathit{strsort} \;\mid\;
-  \mathit{ident}\ \texttt{:}\ \mathit{strsort}\ \texttt{:}\ \mathit{char}
+\mathit{tfield} & ::= & \mathit{ident}\,\texttt{?}^{?}\ \texttt{:}\ \mathit{strsort} \;\mid\;
+  \mathit{ident}\,\texttt{?}^{?}\ \texttt{:}\ \mathit{strsort}\ \texttt{:}\ \mathit{char} & \text{\texttt{?}: optional}
 \end{array}
 \]
 \caption{Concrete syntax. $x\texttt{,}^{*}$ and $x\texttt{,}^{+}$ are comma-separated lists,

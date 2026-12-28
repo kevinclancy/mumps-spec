@@ -54,14 +54,15 @@ inductive StrSort where
   | strPlus
   | lit (s : String)
   | num (pos : Bool)
-  | tuple (x : String) (c : StrSort) (rest : List (Char × String × StrSort))
+  | tuple (x : String) (c : StrSort) (rest : List (Char × Bool × String × StrSort))
   | union (alts : List StrSort)
   | without (c : StrSort) (cs : List Char)
   | only (c : StrSort) (cs : List Char)
   | numTuple (x : String) (pos : Bool) (y : String) (c : StrSort)
 \end{lean}
-so \code{tuple x c []} is $\tone{c}$ and \code{tuple x c ((δ, y, e) :: r)} is
-$\tcons{c}{\delta}{t}$ where $t$ is \code{tuple y e r}. The strings \code{x} and \code{y} are the
+so \code{tuple x c []} is $\tone{c}$ and \code{tuple x c ((δ, false, y, e) :: r)} is
+$\tcons{c}{\delta}{t}$ where $t$ is \code{tuple y e r}. The Boolean says whether the field is
+\emph{optional}; until \cref{sec:sorts-optional} all fields are required. The strings \code{x} and \code{y} are the
 names of the fields. The two number sorts share a constructor: $\num$ is \code{num false} and
 $\pos$ is \code{num true}. The constructor \code{only} is $\kw{from}$, and \code{numTuple} is
 $\kw{tuple}{+}$. Like name hints, they are documentation: no judgment looks at them. A tuple has
@@ -100,6 +101,7 @@ schema Visits :=
   \code{tuple \{ a :\ c₁ :\ '|', b :\ c₂ \}}. The elaborator rejects a field that gives a delimiter
   when the whole tuple has one, a field other than the last without a delimiter, the last field
   with one, and two fields with the same name.
+\item \code{tuple '|' \{ a :\ c₁, b? :\ c₂ \}} makes the last field optional (\cref{sec:sorts-optional}).
 \item A union is written in parentheses, \code{(c₁ | c₂)}, or with a leading bar,
   \code{(| c₁ | c₂)}. Only the second form can have a single alternative. The parentheses are
   needed because a bare \code{|} already ends the string section of a signature and the sort of a
@@ -152,7 +154,7 @@ the new sorts consult. \Cref{sec:sorts-flags} adds two more, and extends these t
   the characters of $\chars(c)$ that are not in $D$ for $\without{c}{D}$. As a Boolean function,
   \code{c.chars ch} says whether \code{ch} may occur.
 \item $\nonempty(c)$ holds if every string of sort $c$ is nonempty: for $\strplus$, a nonempty
-  literal, a tuple with two or more fields (it contains a delimiter), a one-field tuple whose field
+  literal, a tuple with a required second field (it contains a delimiter), a one-field tuple whose field
   is nonempty, a union of nonempty sorts, and $\without{c}{D}$ when $\nonempty(c)$. Excluding
   characters cannot exclude the empty string, which has none.
 \item $\numeric_p(c)$ holds if every string of sort $c$ is a canonical number, and a positive one if
@@ -223,7 +225,7 @@ discriminator of a tuple is the discriminator of the first field, so that \code{
 \rulename{SS-Base} stands for the four constructors \code{str}, \code{strPlus}, \code{lit} and
 \code{num}, and \rulename{C-Num} and \rulename{C-Pos} for the one constructor \code{num}.
 \rulename{C-Str} and \rulename{C-Lit} are the rules of the specification. \Cref{fig:flag-rules} has the
-rules for \code{from} and \code{tuple +}.}
+rules for \code{from} and \code{tuple +}, and \cref{fig:optional-rules} those for optional fields.}
 \label{fig:sort-rules}
 \end{figure}
 
@@ -304,8 +306,9 @@ def StrSort.leN : Nat → StrSort → StrSort → Bool
     (match c, d with
      | .lit s, .lit t => decide (s = t)
      | .tuple _ c₀ [], .tuple _ d₀ [] => StrSort.leN n c₀ d₀
-     | .tuple _ c₀ ((δ, y, c₁) :: r), .tuple _ d₀ ((δ', y', d₁) :: r') =>
-       decide (δ = δ') && StrSort.leN n c₀ d₀ && StrSort.leN n (.tuple y c₁ r) (.tuple y' d₁ r')
+     | .tuple _ c₀ ((δ, o, y, c₁) :: r), .tuple _ d₀ ((δ', o', y', d₁) :: r') =>
+       decide (δ = δ') && (!o || o') && StrSort.leN n c₀ d₀ &&
+         StrSort.leN n (.tuple y c₁ r) (.tuple y' d₁ r')
      | .numTuple _ p _ c', .numTuple _ q _ d' => (!q || p) && StrSort.leN n c' d'
      | _, _ => false)
 
@@ -348,14 +351,16 @@ inductive StrSort.Matches : StrSort → List Char → Prop
   | num : isCanon pos l = true → StrSort.Matches (.num pos) l
   | field : StrSort.Matches c l → StrSort.Matches (.tuple x c []) l
   | tuple : StrSort.Matches c l₁ → StrSort.Matches (.tuple y e r) l₂ → l = l₁ ++ δ :: l₂ →
-      StrSort.Matches (.tuple x c ((δ, y, e) :: r)) l
+      StrSort.Matches (.tuple x c ((δ, o, y, e) :: r)) l
+  | stop : StrSort.Matches c l → StrSort.Matches (.tuple x c ((δ, true, y, e) :: r)) l
   | union : a ∈ alts → StrSort.Matches a l → StrSort.Matches (.union alts) l
   | without : StrSort.Matches c l → (∀ ch ∈ cs, ch ∉ l) → StrSort.Matches (.without c cs) l
   | only : StrSort.Matches c l → (∀ ch ∈ l, ch ∈ cs) → StrSort.Matches (.only c cs) l
   | numTuple : isCanon pos l₁ = true → StrSort.Matches c l₂ → l = l₁ ++ l₂ →
       StrSort.Matches (.numTuple x pos y c) l
 \end{lean}
-Lists of characters make the proofs about splitting easy. The meaning of the sorts without
+The rule \code{stop} is for optional fields (\cref{sec:sorts-optional}). Lists of characters make the
+proofs about splitting easy. The meaning of the sorts without
 components is available on strings through four \code{simp} lemmas: \code{admits\_str},
 \code{admits\_strPlus}, \code{admits\_lit} and \code{admits\_num}.
 
@@ -373,8 +378,8 @@ The module \code{Semantics/Sorts.lean} proves:
   $\tcons{c}{\delta}{t}$, the first field is everything before the first $\delta$, and the rest of
   the tuple is everything after it:
 \begin{lean}
-theorem StrSort.Wf.tuple_piece (hw : (StrSort.tuple x c ((δ, y, e) :: r)).Wf)
-    (hm : (StrSort.tuple x c ((δ, y, e) :: r)).Matches l) :
+theorem StrSort.Wf.tuple_piece (hw : (StrSort.tuple x c ((δ, false, y, e) :: r)).Wf)
+    (hm : (StrSort.tuple x c ((δ, false, y, e) :: r)).Matches l) :
     c.Matches (l.takeWhile (· != δ)) ∧
       (StrSort.tuple y e r).Matches (l.dropWhile (· != δ)).tail
 \end{lean}
@@ -553,11 +558,11 @@ sorts (\code{StrSort.proj}), where $t$ is a tuple:
 \end{array}
 \]
 The conditions on $\delta$ always hold in a well-formed tuple. They are repeated here so that the
-theorems about projections do not need well-formedness as a hypothesis. A union has the fields that
+theorems about the values of projections do not need well-formedness as a hypothesis. A union has the fields that
 all its alternatives have at the same slot, so the kind of a party can be read whichever
-alternative the party belongs to. Subsorting keeps fields:
+alternative the party belongs to. Subsorting keeps the fields of a well-formed sort:
 \begin{lean}
-theorem StrSort.Le.proj (h : c ≤ d) : d.proj s = some d' →
+theorem StrSort.Le.proj (h : c ≤ d) (hw : c.Wf) : d.proj s = some d' →
     ∃ c', c.proj s = some c' ∧ c' ≤ d'
 \end{lean}
 An atom may therefore be replaced by one of a smaller sort, as index application does, and
@@ -881,6 +886,83 @@ A set of flags is one string to a formula. No formula says that \code{R} is amon
 cannot require that a field is listed in the index of required fields exactly when it has that flag.
 A \code{from} sort also admits a flag that is repeated, and flags that exclude each other.
 
+\subsection{Optional fields}
+\label{sec:sorts-optional}
+
+MUMPS programs often leave out the empty pieces at the end of a string, together with their
+delimiters. They can do so because \code{\$PIECE} reads a piece that is not there as the empty string.
+In a tuple sort, the fields at the end may be marked as optional (\code{Examples/Optional.lean}):
+\begin{lean}
+sort Person = tuple '^' { name : (str+ without '^'), room? : (pos | ""), note? : str }
+\end{lean}
+\code{ANN\^{}12\^{}new}, \code{ANN\^{}12} and \code{ANN} are strings of this sort. A string may stop before
+any optional field, and all the fields after that are then absent too. We write
+$\tcons{c}{\delta^{?}}{t}$ for a tuple that may stop after $c$, and $\delta^{o}$ for either $\delta$ or
+$\delta^{?}$.
+
+\begin{figure}[tbp]
+\begin{mathpar}
+\inferrule*[right=\rulename{SS-TupleOpt}]
+  {\vdash c \isstrsort \\ \delta \notin \chars(c) \\ \vdash t \isstrsort \\ \mathrm{skippable}(t)}
+  {\vdash \tcons{c}{\delta^{?}}{t} \isstrsort}
+\and
+\inferrule*[right=\rulename{C-TupleOpt}]{c \leq d \\ t \leq t'}
+  {\tcons{c}{\delta^{o}}{t} \leq \tcons{d}{\delta^{?}}{t'}}
+\end{mathpar}
+\[
+\begin{array}{lcl@{\qquad\quad}lcl}
+\mathrm{skippable}(\tone{c}) & \text{iff} & \mathrm{empty}(c) &
+\mathrm{skippable}(\tcons{c}{\delta^{?}}{t}) & \text{iff} & \mathrm{empty}(c) \text{ and } \mathrm{skippable}(t)
+\end{array}
+\]
+\caption{Formation and subsorting of tuples with optional fields. $\mathrm{skippable}$ does not hold of a
+tuple with a required delimiter. In Lean these rules share the constructors of \rulename{SS-Tuple} and
+\rulename{C-Tuple}.}
+\label{fig:optional-rules}
+\end{figure}
+
+\paragraph{Rules.}
+\Cref{fig:optional-rules} gives the rules. $\mathrm{empty}(c)$ (\code{StrSort.empty}) holds if the empty
+string has the sort $c$, as far as the syntax of $c$ shows. The premise $\mathrm{skippable}(t)$
+(\code{StrSort.mayStop}) says two things. First, after an optional field all fields are optional: a
+string cannot leave out a delimiter in the middle, because the next one would be taken for it. Second, the
+sort of an optional field contains the empty string, because the field reads as that when it is absent.
+So \code{age? :\ pos} is rejected, and \code{age? :\ (pos | "")} is what the author has to write:
+\begin{leanout}
+the optional field age reads as the empty string when it is absent, but the empty string does
+not have the sort pos
+\end{leanout}
+In a supersort more fields may be optional, but not fewer. The elaborator also rejects an optional
+first field, optional fields in \code{tuple +} and \code{tagged}, where no delimiter comes before the
+field, and optional fields in the sort of a key. The last is a choice and not needed for soundness:
+\code{ANN} and \code{ANN\^{}} would be two different keys with the same fields.
+
+\paragraph{Approximations.}
+Since a string may stop, an optional delimiter and what follows it need not occur in a string
+($\must$), and a string is only known to begin with the first field ($\disc$). So
+\code{(tuple '\^{}' \{ x :\ "A", y? :\ str \} | "A")} is rejected: the string \code{A} has both sorts.
+
+\paragraph{Semantics.}
+The rule \code{stop} of \code{StrSort.Matches} says that a string of $c$ is a string of
+$\tcons{c}{\delta^{?}}{t}$. A string is still read in only one way. If the delimiter occurs in it, the
+string has been split there, because $c$ excludes the delimiter; if not, it has stopped:
+\begin{lean}
+theorem StrSort.Wf.tuple_piece_opt (hw : (StrSort.tuple x c ((δ, true, y, e) :: r)).Wf)
+    (hm : (StrSort.tuple x c ((δ, true, y, e) :: r)).Matches l) :
+    c.Matches (l.takeWhile (· != δ)) ∧
+      (δ ∈ l → (StrSort.tuple y e r).Matches (l.dropWhile (· != δ)).tail)
+\end{lean}
+
+\paragraph{Fields.}
+A formula uses an optional field like any other. \code{projStr} needs no change: past the end of the
+string it returns the empty string, as \code{\$PIECE} does. The theorem \code{StrSort.proj\_admits} of
+\cref{sec:sorts-proj} holds for absent fields too, by the second part of the premise. Formation is also why
+\code{StrSort.Le.proj} asks that the smaller sort be well formed. A formula that is only about people who
+have a room uses a \code{case}:
+\begin{lean}
+{ p : Person | case p.room of | pos r => Room(i, r) | _ => true }
+\end{lean}
+
 \subsection{Example: packed keys}
 \label{sec:sorts-example}
 
@@ -932,9 +1014,10 @@ theorem visit_clinic (hρ : ρ.Sat Visits.preds) (hI : Visits.Conforms ρ glo)
 \item \emph{Building tuples in formulas.} A formula can take a packed string apart but not put one
   together. A guard cannot apply a predicate over visits to the visit made of a clinic $c$ and a day
   $d$ that are keys of their own.
-\item \emph{Optional pieces.} MUMPS programs often omit empty pieces at the end of a string. A tuple
-  sort requires every delimiter, so a sort for such strings must fuse the pieces that may be missing
-  into its last field, and formulas cannot reach them separately (\cref{sec:nodes-dd}).
+\item \emph{Pieces that are absent only together with something else.} An optional field
+  (\cref{sec:sorts-optional}) may always be absent. No sort says that a field is there exactly when
+  another field has a certain value, except by a union with one tuple for each case.
+\item \emph{Optional fields in keys.} The elaborator rejects them, since no schema has needed them.
 \item \emph{Formulas about single flags.} A \code{case} (\cref{sec:sorts-flags}) can tell alternatives
   apart by a character, but each alternative is a sort of its own. A string with several independent flags
   would need an alternative for every combination of them.

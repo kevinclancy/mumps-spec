@@ -160,6 +160,16 @@ def checkNotBuiltin (x : Ident) : CoreM Unit :=
     throwErrorAt x "'{identName x}' is a built-in string sort, so it cannot be defined"
   else pure ()
 
+/-- The name of a tuple field, and whether it is optional, `x?`. -/
+def tupleField (x : Ident) : Ident × Bool :=
+  let s := identName x
+  if s.endsWith "?" then (mkIdentFrom x (.mkSimple (s.dropEnd 1).toString), true) else (x, false)
+
+/-- Check that a field that cannot be absent is not written `x?`. -/
+def checkRequired (x : Ident) (why : String) : CoreM Unit :=
+  if (tupleField x).2 then throwErrorAt x "the field '{identName x}' cannot be optional: {why}"
+  else pure ()
+
 mutual
 partial def elabStrSort (sc : Scope) : TSyntax `st_strsort → CoreM StrSort
   | `(st_strsort| str) => pure .str
@@ -202,12 +212,13 @@ partial def elabTagged (sc : Scope) (stx : TSyntax `st_strsort) (s : StrLit)
     | `(st_tfield| $_:ident : $_ : $e:char) =>
       throwErrorAt e "the field of 'tagged' is not followed by a delimiter"
     | stx => throwErrorAt stx "unexpected tuple field"
+  checkRequired x "it is all that follows the tag"
   match s.getString.toList with
   | [] => throwErrorAt s "a tag cannot be the empty string"
   | δ :: δs =>
-    let rec rest (δ : Char) : List Char → List (Char × String × StrSort)
-      | [] => [(δ, identName x, c)]
-      | δ' :: δs => (δ, anonName, .lit "") :: rest δ' δs
+    let rec rest (δ : Char) : List Char → List (Char × Bool × String × StrSort)
+      | [] => [(δ, false, identName x, c)]
+      | δ' :: δs => (δ, false, anonName, .lit "") :: rest δ' δs
     return .tuple anonName (.lit "") (rest δ δs)
 
 /-- A tuple `tuple + { x : num, y : c }`. -/
@@ -220,6 +231,7 @@ partial def elabNumTuple (sc : Scope) (stx : TSyntax `st_strsort)
       throwErrorAt e "the fields of 'tuple +' have no delimiter between them"
     | stx => throwErrorAt stx "unexpected tuple field"
   checkDistinct "tuple field" (fields.map (·.1))
+  for (x, _) in fields do checkRequired x "no delimiter comes before it"
   match fields with
   | [(x, _, .num pos), (y, _, c)] => return .numTuple (identName x) pos (identName y) c
   | [(x, stx, c), _] => throwErrorAt stx "the first field of 'tuple +' is a number: '{identName x}' \
@@ -232,11 +244,22 @@ partial def elabTuple (sc : Scope) (d? : Option (TSyntax `char)) (fs : List (TSy
     CoreM StrSort := do
   let fields ← fs.mapM fun (f : TSyntax `st_tfield) => do
     match f with
-    | `(st_tfield| $x:ident : $c $[: $e?:char]?) => return (x, ← elabStrSort sc c, e?)
+    | `(st_tfield| $x:ident : $c $[: $e?:char]?) =>
+      let (x', o) := tupleField x
+      return (x', x, o, ← elabStrSort sc c, e?)
     | stx => throwErrorAt stx "unexpected tuple field"
   checkDistinct "tuple field" (fields.map (·.1))
+  if let (_, x, _) :: rest := fields then
+    checkRequired x "no delimiter comes before it"
+    let mut seen : Option Ident := none
+    for (x', x, o, _) in rest do
+      if let some y := seen then
+        unless o do
+          throwErrorAt x "the field '{identName x}' comes after the optional field '{identName y}', \
+            so it must be optional too: write '{identName x}? : …'"
+      if o then seen := some x'
   let n := fields.length
-  let delims ← (fields.zipIdx.mapM fun ((x, _, e?), i) => do
+  let delims ← (fields.zipIdx.mapM fun ((_, x, _, _, e?), i) => do
     match d?, e? with
     | some d, none => return d.getChar
     | some d, some e => throwErrorAt e "the tuple has the delimiter {d.getChar.quote} between all \
@@ -251,9 +274,9 @@ partial def elabTuple (sc : Scope) (d? : Option (TSyntax `char)) (fs : List (TSy
         '{identName x} : c : δ', or give one delimiter for the whole tuple after 'tuple'")
   match fields with
   | [] => throwError "a tuple has at least one field"
-  | (x, c, _) :: rest =>
+  | (x, _, _, c, _) :: rest =>
     -- the delimiter that precedes each later field is the one that follows the field before it
-    let rest := (delims.zip rest).map fun (δ, (y, e, _)) => (δ, identName y, e)
+    let rest := (delims.zip rest).map fun (δ, (y, _, o, e, _)) => (δ, o, identName y, e)
     return .tuple (identName x) c rest
 end
 
@@ -399,7 +422,13 @@ def mkDictChain (m : DictMode) : List (String × StrSort) → List Formula → T
 def elabKey (sc : Scope) : TSyntax `st_key → CoreM (Ident × StrSort)
   | `(st_key| $x:ident $[: $c?]?) => do
     match c? with
-    | some c => return (x, ← elabStrSort sc c)
+    | some c =>
+      let d ← elabStrSort sc c
+      -- not needed for soundness, but `a^b` and `a^b^` would be two keys with the same fields
+      if d.hasOptional then
+        throwErrorAt c "the sort of a key cannot have optional fields: two different keys could have \
+          the same fields"
+      return (x, d)
     | none => return (x, .str)
   | stx => throwErrorAt stx "unexpected dictionary key"
 

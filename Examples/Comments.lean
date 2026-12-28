@@ -45,6 +45,7 @@ field Slot › clinic: the clinic
 field Slot › rest: (none)
 field Slot › rest › day: a block / comment
 field Slot › rest › time: (none)
+optional field Slot › note: a note
 predicate Appt: an appointment
 field appts: the appointments
 key family appts › [s : Slot]: (as above)
@@ -66,7 +67,9 @@ no item: about the next sorts
       /- a block
          comment -/
       day : Code, -- a comment beside a field belongs to no item
-      time : str } }
+      time : str },
+    -- a note
+    note? : str }
   predicates
     -- an appointment
     Appt(s : Slot)

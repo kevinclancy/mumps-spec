@@ -55,8 +55,8 @@ def StrSort.leN : Nat → StrSort → StrSort → Bool
     (match c, d with
      | .lit s, .lit t => decide (s = t)
      | .tuple _ c₀ [], .tuple _ d₀ [] => StrSort.leN n c₀ d₀
-     | .tuple _ c₀ ((δ, y, c₁) :: r), .tuple _ d₀ ((δ', y', d₁) :: r') =>
-       decide (δ = δ') && StrSort.leN n c₀ d₀ && StrSort.leN n (.tuple y c₁ r) (.tuple y' d₁ r')
+     | .tuple _ c₀ ((δ, o, y, c₁) :: r), .tuple _ d₀ ((δ', o', y', d₁) :: r') =>
+       decide (δ = δ') && (!o || o') && StrSort.leN n c₀ d₀ && StrSort.leN n (.tuple y c₁ r) (.tuple y' d₁ r')
      | .numTuple _ p _ c', .numTuple _ q _ d' => (!q || p) && StrSort.leN n c' d'
      | _, _ => false)
 
@@ -74,9 +74,10 @@ def StrSort.wf : StrSort → Bool
   | .union alts => StrSort.wfAll alts && StrSort.allApart alts
   | .without c _ | .only c _ => c.wf
 /-- `wf`, for the fields of a tuple after the field `c`. -/
-def StrSort.wfRest : StrSort → List (Char × String × StrSort) → Bool
+def StrSort.wfRest : StrSort → List (Char × Bool × String × StrSort) → Bool
   | _, [] => true
-  | c, (δ, _, e) :: r => !c.chars δ && e.wf && StrSort.wfRest e r
+  | c, (δ, o, _, e) :: r =>
+    !c.chars δ && StrSort.mayStop o e r && e.wf && StrSort.wfRest e r
 /-- `wf`, for the alternatives of a union. -/
 def StrSort.wfAll : List StrSort → Bool
   | [] => true
@@ -121,13 +122,19 @@ def StrSort.wfProblem : StrSort → Option String
       s!"the field {y} of sort {Pretty.ppStrSort c} may begin with {Pretty.ppChar ch}, so it is \
         not clear where the number {x} before it ends"
   | .without c _ | .only c _ => c.wfProblem
-def StrSort.wfProblemRest : String → StrSort → List (Char × String × StrSort) → Option String
+def StrSort.wfProblemRest : String → StrSort → List (Char × Bool × String × StrSort) → Option String
   | _, _, [] => none
-  | x, c, (δ, y, e) :: r =>
+  | x, c, (δ, o, y, e) :: r =>
     if c.chars δ then
       some s!"the field {x} of sort {Pretty.ppStrSort c} may contain its delimiter \
         {Pretty.ppChar δ}, so a tuple cannot be split into its fields"
-    else e.wfProblem <|> StrSort.wfProblemRest y e r
+    else if o && !e.empty then
+      some s!"the optional field {y} reads as the empty string when it is absent, but the empty \
+        string does not have the sort {Pretty.ppStrSort e}"
+    else match o, r with
+      | true, (_, false, z, _) :: _ =>
+        some s!"the field {z} comes after the optional field {y}, so it must be optional too: {z}?"
+      | _, _ => e.wfProblem <|> StrSort.wfProblemRest y e r
 def StrSort.wfProblemAll : List StrSort → Option String
   | [] => none
   | a :: r => a.wfProblem <|> StrSort.wfProblemAll r

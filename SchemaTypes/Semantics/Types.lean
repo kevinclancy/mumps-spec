@@ -71,7 +71,9 @@ inductive StrSort.Matches : StrSort → List Char → Prop
   | field : StrSort.Matches c l → StrSort.Matches (.tuple x c []) l
   /-- A field of a tuple, its delimiter, and the rest of the tuple. -/
   | tuple : StrSort.Matches c l₁ → StrSort.Matches (.tuple y e r) l₂ → l = l₁ ++ δ :: l₂ →
-      StrSort.Matches (.tuple x c ((δ, y, e) :: r)) l
+      StrSort.Matches (.tuple x c ((δ, o, y, e) :: r)) l
+  /-- A field of a tuple, if the next field is optional and absent. -/
+  | stop : StrSort.Matches c l → StrSort.Matches (.tuple x c ((δ, true, y, e) :: r)) l
   | union : a ∈ alts → StrSort.Matches a l → StrSort.Matches (.union alts) l
   /-- A number, and what follows it. -/
   | numTuple : isCanon pos l₁ = true → StrSort.Matches c l₂ → l = l₁ ++ l₂ →

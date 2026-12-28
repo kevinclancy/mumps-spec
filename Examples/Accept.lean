@@ -335,15 +335,15 @@ schema sortedOperator :=
 
 -- Subsorting between the new sorts, decided by the kernel.
 example : StrSort.union [.lit "a", .lit "b"] ≤ .union [.lit "b", .lit "c", .lit "a"] := by decide
-example : StrSort.tuple "x" (.lit "a") [('|', "y", .strPlus)] ≤
-    .tuple "u" .str [('|', "v", .str)] := by decide
-example : ¬ StrSort.tuple "x" (.lit "a") [('|', "y", .strPlus)] ≤
-    .tuple "u" .str [(';', "v", .str)] := by decide
+example : StrSort.tuple "x" (.lit "a") [('|', false, "y", .strPlus)] ≤
+    .tuple "u" .str [('|', false, "v", .str)] := by decide
+example : ¬ StrSort.tuple "x" (.lit "a") [('|', false, "y", .strPlus)] ≤
+    .tuple "u" .str [(';', false, "v", .str)] := by decide
 example : StrSort.without (.without .str ['a']) ['b'] ≤ .without .str ['b', 'a'] := by decide
 example : (StrSort.union []).le (.lit "nothing") = true := by decide
 -- Equality of sorts is decided by the kernel as well.
-example : StrSort.tuple "x" .str [('|', "y", .union [.lit "a"])] ≠
-    .tuple "x" .str [('|', "y", .union [.lit "b"])] := by decide
+example : StrSort.tuple "x" .str [('|', false, "y", .union [.lit "a"])] ≠
+    .tuple "x" .str [('|', false, "y", .union [.lit "b"])] := by decide
 
 /-! ## Keywords that are not reserved
 

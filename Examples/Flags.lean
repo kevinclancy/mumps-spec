@@ -189,7 +189,7 @@ theorem link_indexed {ρ : Interp} {glo : Instance} (hρ : ρ.Sat Links.preds)
 /-! ## The strings of the sorts -/
 
 -- `apart` finds the character or compares the first ones.
-example : StrSort.apart (.tuple "l" (.only .str ['R']) [('P', "r", .str)]) (.only .str ['R']) = true := by
+example : StrSort.apart (.tuple "l" (.only .str ['R']) [('P', false, "r", .str)]) (.only .str ['R']) = true := by
   decide
 
 example : plusStr "200'X" = "200" ∧ afterNumStr "200'X" = "'X" := by decide
@@ -220,7 +220,7 @@ schema Tags :=
       | _ => true } } }
 
 -- `tagged` is short for a tuple in which each character of the tag ends an empty field.
-example : Tags.AB = .tuple "_" (.lit "") [('A', "_", .lit ""), ('B', "n", .num true)] := rfl
+example : Tags.AB = .tuple "_" (.lit "") [('A', false, "_", .lit ""), ('B', false, "n", .num true)] := rfl
 
 example : Tags.AB.Admits "AB12" := by
   unfold StrSort.Admits

@@ -181,9 +181,10 @@ partial def walkSort (ns : Names) (stx : TSyntax `st_strsort) : WalkM SortInfo :
 partial def walkFields (ns : Names) (fs : List (TSyntax `st_tfield)) : WalkM SortInfo := do
   let fields ← fs.mapM fun (f : TSyntax `st_tfield) => do
     let x : Ident := ⟨f.raw[0]⟩
-    let i ← newItem ns "field" (identName x) f
+    let (name, optional) := tupleField x
+    let i ← newItem ns (if optional then "optional field" else "field") (identName name) f
     define x i "field"
-    return (identName x, i, ← walkSort { ns with item := i } ⟨f.raw[2]⟩)
+    return (identName name, i, ← walkSort { ns with item := i } ⟨f.raw[2]⟩)
   return .mk none fields
 
 /-- A union has the fields that all of its alternatives have. They are described as in the first. -/

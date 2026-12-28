@@ -25,7 +25,8 @@ The grammar follows `Parser.fsy` of the F# implementation (and Table 2 of
 * a refinement may have several formulas, `{ x : c | φ₁, …, φₖ }`, and an atom may be a field of a
   tuple, `x.ℓ`;
 * string sorts include the sorts of the SchemaTypes2 implementation: character-delimited tuples
-  `tuple '|' { a : c₁, b : c₂ }`, prefix-discriminated unions `(c₁ | c₂)`, and `(c without 'd')`.
+  `tuple '|' { a : c₁, b : c₂ }`, whose last fields may be optional, `b? : c₂`; prefix-discriminated
+  unions `(c₁ | c₂)`; and `(c without 'd')`.
   Two more sorts describe strings such as `RP200'X`: `(c from 'R', 'I')`, the strings of `c` made of
   those characters only, and `tuple + { n : num, x : c }`, a number followed directly by a string.
   `tagged "E" { x : c }` is a fixed string followed by a string of `c`; it is short for a tuple.
@@ -77,7 +78,8 @@ a production and not a reserved word of Lean. -/
 declare_syntax_cat st_branches (behavior := symbol)
 /-- One branch of a `case`, `| c x => ψ₁, …, ψₖ`. -/
 declare_syntax_cat st_branch (behavior := symbol)
-/-- Fields of a tuple sort, `x : c` or `x : c : 'δ'`. -/
+/-- Fields of a tuple sort, `x : c` or `x : c : 'δ'`, with `x? : c` for an optional field. A question mark
+at the end of a Lean identifier is part of the identifier, so the elaborator tells the two apart. -/
 declare_syntax_cat st_tfield (behavior := symbol)
 /-- The excluded characters of a `without` sort, `without 'd₁', …, 'dₖ'`. A category of its own,
 so that `without` is the first atom of a production and not a reserved word of Lean. -/
@@ -105,7 +107,8 @@ syntax "pos" : st_strsort
 syntax ident : st_strsort
 /-- A character-delimited tuple, `tuple 'δ' { x₁ : c₁, …, xₙ : cₙ }` with the delimiter `δ` between
 every two fields, or `tuple { x₁ : c₁ : 'δ₁', …, xₙ : cₙ }` with a delimiter after each field but the
-last. -/
+last. The fields at the end may be optional, `xₙ? : cₙ`: a string may stop before an optional field, which
+then reads as the empty string. -/
 syntax "tuple " (char)? "{" st_tfield,+ "}" : st_strsort
 /-- A number and what follows it, `tuple + { x : num, y : c }` or `tuple + { x : pos, y : c }`, without
 a delimiter between them. It is named after the operator that reads the number, a unary `+`. -/

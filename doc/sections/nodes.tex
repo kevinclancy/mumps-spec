@@ -333,11 +333,12 @@ optional fields, as in \code{"AUDIT"? :\ \{ a :\ Audit | true \}}. FileMan store
 the dictionary in one way, with an optional header at \code{0} and entries numbered from \code{1}, so the
 schema has one type operator for lists:
 \begin{lean}
-sort ListHdr = tuple '^' { name : "", subfile : Piece, last : Piece, rest : str }
+sort ListHdr = tuple '^' { name : Piece, subfile? : Piece, last? : Piece, rest? : str }
 type Multiple = (T :: *) => { "0"? : { h : ListHdr | true }, [k : pos] : T }
 \end{lean}
 A header such as \code{\^{}.1\^{}3\^{}2} names the subfile that describes the entries, the entry added
-last, and the number of entries. The sort gives its form, but no formula can say that the number is
+last, and the number of entries. FileMan often leaves out the last pieces, as in \code{\^{}.1}, so they are
+optional (\cref{sec:sorts-optional}). The sort gives its form, but no formula can say that the number is
 right. The header of a field is a packed
 string whose first piece is the label of the field, and a formula about that piece
 (\cref{sec:sorts-proj}) says that it is the label recorded in the index \code{"B"}:
@@ -347,32 +348,36 @@ type FieldDef = (f : num) => prf File(f) => (n : pos) => prf Field(f, n) => {
     (case h.spec of
       | Pointer p => File(p.rest.file), PointedBy(p.rest.file, f, n)
       | _ => true),
-    case h.rest.pos of
-    | InMultiple m => Stored(f, n, h.rest.node, m)
-    | InPiece p => Stored(f, n, h.rest.node, p.piece)
-    | InChars c => Stored(f, n, h.rest.node, c.chars)
-    | Computed => true },
+    case h.loc.pos of
+    | Loc l => Stored(f, n, h.loc.node, l)
+    | _ => true },
   "1"? : (Multiple !{ "0" : { x : XrefHdr | File(x.file) }, "1"? : str, "2"? : str }),
   …
   "V"? : (Multiple !{ "0" : { v : VEntry | File(v.file) } })
 }
 \end{lean}
 The second \code{case} (\cref{sec:sorts-cases}) is about where the field is stored. The fourth piece of the
-header is \code{node;position}, and the form of the position says what kind of field it is and what
-follows:
+header is \code{node;position}:
 \begin{lean}
-sort InMultiple = "0"
-sort InPiece = tuple '^' { piece : pos, transform : str }
-sort InChars = tuple '^' { chars : tagged "E" { range : tuple ',' { first : pos, last : pos } },
-                           transform : str }
-sort Computed = tuple '^' { blank : " ", code : str }
-sort Position = | InMultiple | InPiece | InChars | Computed
+sort Chars = tagged "E" { range : tuple ',' { first : pos, last : pos } }
+sort Loc = | "0" | pos | Chars
+sort Position = | Loc | " " | ""
 sort FieldHdr = tuple '^' { label : Label, spec : Spec, ref : Piece,
-                            rest : tuple ';' { node : Node, pos : Position } }
+                            loc : tuple ';' { node : Node, pos? : Position },
+                            transform? : str }
 \end{lean}
-The position is \code{0} for a multiple, whose header ends there, a positive number for a field in a
-\code{\^{}}-piece, \code{E1,30} for one in the characters 1 to 30, and a blank for a computed field,
-which is not stored. In the first three cases the location must be the one in the index \code{"GL"}.
+The position is \code{0} for a multiple, a positive number for a field in a \code{\^{}}-piece,
+\code{E1,30} for one in the characters 1 to 30, and a blank for a computed field, which is not stored. In
+the first three cases it has the sort \code{Loc}, and the location must be the one in the index
+\code{"GL"}. The last piece is the input transform, code that checks a value typed by a user. A multiple
+has none, and its header ends after the location. The position is optional for the sake of the fields
+\code{.001}, which stand for the number of an entry, and whose location is a single space.
+
+An earlier version of this schema had no optional fields. The input transform was then part of
+\code{Position}, in a union with one alternative for each number of pieces, because the position
+decides whether a transform follows. That version was more precise: it said that a multiple has no
+transform. This one is simpler, and it puts the transform beside the other pieces, where a reader looks for
+it.
 
 The first \code{case} is about the second piece, which packs the type of the field and its flags into
 one string, as in \code{RP200'}: a required pointer to file 200. Its sort is a union of three forms
@@ -418,8 +423,8 @@ theorem header_label_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield : �
     glo.Active ["DD", f, "B", projStr [] (some '^') v, n]
 
 theorem header_location_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield : ρ.get 2 [f, n])
-    (hv : glo ["DD", f, n, "0"] = some v) (hs : ¬ FileManDD.Computed.Admits (position v)) :
-    glo.Active ["DD", f, "GL", node v, projStr [] (some '^') (position v), n]
+    (hv : glo ["DD", f, n, "0"] = some v) (hs : FileManDD.Loc.Admits (position v)) :
+    glo.Active ["DD", f, "GL", node v, position v, n]
 
 theorem header_pointer_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield : ρ.get 2 [f, n])
     (hv : glo ["DD", f, n, "0"] = some v)
@@ -431,16 +436,16 @@ and \code{\textasciicircum{}DD(f,"B")} hold data and are not fields. The third t
 header of a field and the index agree: \code{projStr [] (some '\^{}') v} is
 \code{\$PIECE(v,"\^{}",1)}, and it is a subscript of \code{\textasciicircum{}DD(f,"B")}. The fourth says
 the same of the location and the index \code{"GL"}. Here \code{node v} and \code{position v} are the
-parts of \code{\$PIECE(v,"\^{}",4)} before and after the semicolon, the latter with the pieces that
-follow it. The proof uses the fact that the four forms are all there are, so a position that is not
-that of a computed field has one of the first three. The fifth says that a pointer is in the index
+parts of \code{\$PIECE(v,"\^{}",4)} before and after the semicolon, and the hypothesis says that the field
+is stored. The fifth says that a pointer is in the index
 \code{"PT"} of the file that it points to. Here \code{target v} is
 \code{+\$PIECE(\$PIECE(v,"\^{}",2),"P",2)}, which is how FileMan itself finds that file.
 
-The sort \code{Spec} was checked with a script against the data dictionaries of VistA as WorldVistA
+The sorts of the headers were checked with a script against the data dictionaries of VistA as WorldVistA
 publishes them. Of 65{,}534 fields, all but 5 have a second piece of this sort, 10{,}079 of them
 pointers. The five have a letter or a mark that the FileMan manual does not document there, or a
-\code{P} without a number.
+\code{P} without a number. The fourth piece fits in all but 2 headers; without optional fields, no sort
+with \code{transform} as a field of its own would admit the 5{,}222 headers that have no fifth piece.
 
 \subsection{What node types leave out}
 

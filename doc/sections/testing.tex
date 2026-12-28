@@ -229,7 +229,8 @@ accepted schemas, on \code{Orders} (\cref{sec:fundeps}), on \code{Visits} (\cref
 on \code{Registry}, \code{Notes} and \code{FileManDD} (\cref{sec:nodes}), on the four schemas of
 \code{Fields.lean} (\cref{sec:sorts-proj}), on the two of \code{Cases.lean}
 (\cref{sec:sorts-cases}),
-and on the shadowing example of \cref{sec:printing}. Together these cover every derived form, as
+on \code{optionalFields}, whose tuples have optional fields, and on the shadowing example of
+\cref{sec:printing}. Together these cover every derived form, as
 well as operators of every kind, shadowing (in \code{captureAvoidance}), literals, functional
 dependencies, and both forms of tuples and of unions. The schema
 \code{dependencyBeforeArrow} has dependencies directly before \code{->} in a kind and before
@@ -295,6 +296,16 @@ form of the schema \code{Links}, whose links are written \code{RP200X}, are pinn
 file pins the tuple that a \code{tagged} sort stands for, how it is printed, and the messages for an empty tag, a
 second field, a delimiter, and two tags of which one is a prefix of the other.
 
+\subsection{Optional fields}
+
+\code{Optional.lean} tests \cref{sec:sorts-optional}. Ten rejected schemas have pinned messages: an
+optional first field, a required field after an optional one, a sort without the empty string, an
+optional tuple with a required delimiter, optional fields in \code{tagged}, \code{tuple +} and a
+key, subsorting in the wrong direction, and two unions whose alternatives are not apart because one of them
+may stop early. For the schema \code{Rooms} it proves that a person with and one without the optional
+pieces belong to the sort, and that the field \code{room} has its sort in every string, also when it is
+absent.
+
 \subsection{Numbers and FileMan's data dictionary}
 
 \code{Numbers.lean} tests the sorts of \cref{sec:sorts-numbers}. It sorts eleven canonical numbers
@@ -302,12 +313,13 @@ and eighteen strings that are close to one into $\num$ and $\pos$, decides eleve
 questions, and accepts and rejects unions, a tuple and node types with number sorts, with pinned
 messages, among them tuples that begin with a number. It also checks that \code{num} and \code{pos} cannot be redefined and can be used as names
 of variables and fields. \code{DataDictionary.lean} contains the schema \code{FileManDD} and the
-theorems of \cref{sec:nodes-dd}, pins the locations of its predicates, and proves that two headers
-from the FileMan manual, that of a multiple, \code{SKILL\^{}3.01A\^{}\^{}SX;0}, and that of a field in
-a piece, belong to the sort \code{FieldHdr}, and what their locations are. Two
-examples prove that \code{RP200'X} belongs to the sort \code{Pointer} and that it refers to file 200. Two
-more prove that the header of a list of entries and that of three lines of text belong to the sort
-\code{ListHdr}.
+theorems of \cref{sec:nodes-dd}, pins the locations of its predicates, and proves that three headers
+belong to the sort \code{FieldHdr}, and what their locations are: two from the FileMan manual, that of a
+multiple, \code{SKILL\^{}3.01A\^{}\^{}SX;0}, and that of a field in a piece, and one of a field
+\code{.001}, whose location has no position. Two
+examples prove that \code{RP200'X} belongs to the sort \code{Pointer} and that it refers to file 200. Three
+more prove that the header of a list of entries, one that stops after the second piece, and that of three
+lines of text belong to the sort \code{ListHdr}.
 
 \subsection{Clinic appointments}
 

@@ -69,7 +69,7 @@ example : StrSort.num true ≤ .without .str ['-'] := by decide
 #check_schema { [k : (num | tuple '.' { t : "1", n : str })] : str }
 
 -- A tuple whose first field is a number is told apart by that number and the delimiter after it.
-example : (StrSort.union [.lit "0", .tuple "n" (.num true) [('^', "x", .str)], .lit "E",
+example : (StrSort.union [.lit "0", .tuple "n" (.num true) [('^', false, "x", .str)], .lit "E",
     .num true]).wf = true := by decide
 
 /-- error: in the dictionary over k: the string sort ("5^" | tuple '^' { n : pos, x : str }) is not well formed: the alternatives "5^" and tuple '^' { n : pos, x : str } of a union may admit the same string (the string "5^" begins with a positive canonical number and '^'), and neither has a character that the other excludes -/

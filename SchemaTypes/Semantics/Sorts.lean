@@ -12,8 +12,9 @@ The meaning of a string sort is `StrSort.Matches` (on lists of characters) or `S
 * subsorting is sound: `StrSort.Le.admits`;
 * a well-formed tuple is *character-delimited*: each field ends at the first occurrence of the
   delimiter that follows it (`Wf.tuple_piece`), so a string of the tuple splits into its fields in
-  exactly one way (`Wf.tuple_split_unique`). The first field is what MUMPS computes with
-  `$PIECE(s, δ, 1)`, and the rest is what follows the first `δ`;
+  exactly one way (`Wf.tuple_split_unique`), also if it stops before an optional field
+  (`Wf.tuple_piece_opt`). The first field is what MUMPS computes with `$PIECE(s, δ, 1)`, and the rest
+  is what follows the first `δ`. A field that is absent reads as the empty string (`proj_sound`);
 * in a string of a well-formed `tuple +`, the number is what a unary `+` reads, and the other field is
   what follows it (`Wf.numTuple_split`);
 * no string belongs to two alternatives of a well-formed union (`Wf.union_disjoint`), because they
@@ -42,6 +43,7 @@ theorem StrSort.Matches.chars {c : StrSort} {l : List Char} (h : c.Matches l) {c
     · exact Or.inl (Or.inl (ih₁ hch))
     · exact Or.inl (Or.inr rfl)
     · exact Or.inr (ih₂ hch)
+  | stop _ ih => rw [StrSort.chars_tuple_cons]; simp [ih hch]
   | union ha _ ih =>
     simp only [StrSort.chars, StrSort.charsAny_eq, List.any_eq_true]
     exact ⟨_, ha, ih hch⟩
@@ -71,6 +73,7 @@ theorem StrSort.Matches.nonempty {c : StrSort} {l : List Char} (h : c.Matches l)
   | num h => exact isCanon_nonempty h
   | field _ ih => exact ih hc
   | tuple _ _ hl => subst hl; simp
+  | stop _ ih => exact ih (by simpa [StrSort.nonempty] using hc)
   | union ha _ ih =>
     simp only [StrSort.nonempty, StrSort.nonemptyAll_eq, List.all_eq_true] at hc
     exact ih (hc _ ha)
@@ -81,7 +84,7 @@ theorem StrSort.Matches.nonempty {c : StrSort} {l : List Char} (h : c.Matches l)
 theorem StrSort.Matches.canon {c : StrSort} {pos : Bool} {l : List Char} (h : c.Matches l)
     (hc : c.numeric pos = true) : isCanon pos l = true := by
   induction h with
-  | str | strPlus | tuple | numTuple => simp [StrSort.numeric] at hc
+  | str | strPlus | tuple | stop | numTuple => simp [StrSort.numeric] at hc
   | lit hl => subst hl; exact hc
   | @num q _ h =>
     refine isCanon_mono (q := q) ?_ h
@@ -92,6 +95,33 @@ theorem StrSort.Matches.canon {c : StrSort} {pos : Bool} {l : List Char} (h : c.
     simp only [StrSort.numeric, StrSort.numericAll_eq, List.all_eq_true] at hc
     exact ih (hc _ ha)
   | without _ _ ih | only _ _ ih => simp only [StrSort.numeric] at hc; exact ih hc
+
+mutual
+/-- `StrSort.empty` is sound. -/
+theorem StrSort.empty_sound : ∀ {c : StrSort}, c.empty = true → c.Matches []
+  | .str, _ => .str
+  | .strPlus, h | .num _, h | .numTuple .., h => by simp [StrSort.empty] at h
+  | .lit s, h => .lit (by simp only [StrSort.empty, beq_iff_eq] at h; simp [h])
+  | .tuple _ c [], h => .field (StrSort.empty_sound (by simpa only [StrSort.empty] using h))
+  | .tuple _ c ((_, o, _, _) :: _), h => by
+    simp only [StrSort.empty, Bool.and_eq_true] at h
+    obtain ⟨rfl, h⟩ := h
+    exact .stop (StrSort.empty_sound h)
+  | .union alts, h => by
+    obtain ⟨a, ha, h⟩ := StrSort.emptyAny_sound (alts := alts) h
+    exact .union ha h
+  | .without c _, h => .without (StrSort.empty_sound (c := c) h) (by simp)
+  | .only c _, h => .only (StrSort.empty_sound (c := c) h) (by simp)
+theorem StrSort.emptyAny_sound : ∀ {alts : List StrSort}, StrSort.emptyAny alts = true →
+    ∃ a ∈ alts, a.Matches []
+  | [], h => by simp [StrSort.emptyAny] at h
+  | a :: r, h => by
+    simp only [StrSort.emptyAny, Bool.or_eq_true] at h
+    rcases h with h | h
+    · exact ⟨a, List.mem_cons_self, StrSort.empty_sound h⟩
+    · obtain ⟨b, hb, h⟩ := StrSort.emptyAny_sound h
+      exact ⟨b, List.mem_cons_of_mem _ hb, h⟩
+end
 
 /-! ## First characters, and characters that always occur -/
 
@@ -110,7 +140,8 @@ theorem StrSort.Matches.first {c : StrSort} {l : List Char} (h : c.Matches l) {c
   | lit hl => subst hl; simpa [StrSort.first] using hh
   | num h => exact isCanonPrefix_head h hh
   | field _ ih => simp only [StrSort.first]; exact ih hh
-  | @tuple c l₁ _ _ _ _ _ _ _ h₁ _ hl ih₁ _ =>
+  | stop _ ih => simp [StrSort.first, ih hh]
+  | @tuple c l₁ _ _ _ _ _ _ _ _ h₁ _ hl ih₁ _ =>
     subst hl
     simp only [StrSort.first, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq]
     cases l₁ with
@@ -157,13 +188,17 @@ theorem StrSort.Matches.must {c : StrSort} {l : List Char} (h : c.Matches l) {ch
   | tuple _ _ hl ih₁ ih₂ =>
     subst hl
     simp only [StrSort.must, StrSort.mustRest, List.mem_append, List.mem_cons] at hc ih₂ ⊢
-    exact hc.imp ih₁ (·.imp id ih₂)
+    refine hc.imp ih₁ fun hc => ?_
+    split at hc
+    · cases hc
+    · simp only [List.mem_cons, List.mem_append] at hc; exact hc.imp id ih₂
+  | stop _ ih => exact ih (by simpa [StrSort.must, StrSort.mustRest] using hc)
   | numTuple _ _ hl ih => subst hl; exact List.mem_append_right _ (ih hc)
   | union ha _ ih => exact ih (StrSort.mem_mustAll ha hc)
   | without _ _ ih | only _ _ ih => exact ih hc
 
 /-- What follows the number of a well-formed `tuple +` does not continue the number. -/
-theorem StrSort.Matches.stop {c : StrSort} {l : List Char} (h : c.Matches l)
+theorem StrSort.Matches.head_stops {c : StrSort} {l : List Char} (h : c.Matches l)
     (hc : c.endsNum = true) : ∀ ch, l.head? = some ch → isNumMid ch = false := by
   intro ch hh
   have hf := h.first hh
@@ -256,7 +291,14 @@ theorem StrSort.Matches.disc {c : StrSort} {l : List Char} (h : c.Matches l) : c
   | lit hl => exact hl
   | num h => exact h
   | field _ ih => rw [StrSort.disc_tuple_nil]; exact ih
-  | tuple _ _ hl ih₁ ih₂ => subst hl; rw [StrSort.disc_tuple_cons]; exact Disc.sat_cat ih₁ ih₂
+  | @tuple _ _ _ _ _ _ _ _ _ o _ _ hl ih₁ ih₂ =>
+    subst hl
+    cases o with
+    | false => rw [StrSort.disc_tuple_cons]; exact Disc.sat_cat ih₁ ih₂
+    | true =>
+      rw [StrSort.disc_tuple_opt]
+      exact ih₁.prefix.trans (List.prefix_append _ _)
+  | stop _ ih => rw [StrSort.disc_tuple_opt]; exact ih.prefix
   | @union alts a l ha _ ih =>
     simp only [StrSort.disc, Disc.Sat]
     cases hd : StrSort.discAny alts with
@@ -395,7 +437,10 @@ theorem StrSort.Le.sound {c d : StrSort} (h : c ≤ d) {l : List Char} (hm : c.M
   | num h => exact .num (hm.canon h)
   | lit => exact hm
   | field _ ih => cases hm with | field hm => exact .field (ih hm)
-  | tuple _ _ ih₀ ih₁ => cases hm with | tuple h₁ h₂ hl => exact .tuple (ih₀ h₁) (ih₁ h₂) hl
+  | tuple ho _ _ ih₀ ih₁ =>
+    cases hm with
+    | tuple h₁ h₂ hl => exact .tuple (ih₀ h₁) (ih₁ h₂) hl
+    | stop hm => cases ho rfl; exact .stop (ih₀ hm)
   | unionL _ ih => cases hm with | union ha hm => exact ih _ ha hm
   | unionR ha _ ih => exact .union ha (ih hm)
   | numTuple hpos _ ih =>
@@ -435,16 +480,30 @@ theorem dropWhile_delim {δ : Char} : ∀ {l₁ : List Char} (l₂ : List Char),
     simp only [List.mem_cons, not_or] at h
     simp [Ne.symm h.1, dropWhile_delim l₂ h.2]
 
+theorem takeWhile_absent {δ : Char} {l : List Char} (h : δ ∉ l) : l.takeWhile (· != δ) = l := by
+  induction l with
+  | nil => rfl
+  | cons a l ih =>
+    simp only [List.mem_cons, not_or] at h
+    simp [Ne.symm h.1, ih h.2]
+
+theorem dropWhile_absent {δ : Char} {l : List Char} (h : δ ∉ l) : l.dropWhile (· != δ) = [] := by
+  induction l with
+  | nil => rfl
+  | cons a l ih =>
+    simp only [List.mem_cons, not_or] at h
+    simp [Ne.symm h.1, ih h.2]
+
 /-- In a string of a well-formed tuple, the first field is everything before the first occurrence
 of the delimiter that follows it (`$PIECE(s, δ, 1)` in MUMPS), and the rest of the tuple is
-everything after it. -/
+everything after it. Here the second field is not optional; see `Wf.tuple_piece_opt`. -/
 theorem StrSort.Wf.tuple_piece {x y : String} {c e : StrSort} {δ : Char}
-    {r : List (Char × String × StrSort)} (hw : (StrSort.tuple x c ((δ, y, e) :: r)).Wf)
-    {l : List Char} (hm : (StrSort.tuple x c ((δ, y, e) :: r)).Matches l) :
+    {r : List (Char × Bool × String × StrSort)} (hw : (StrSort.tuple x c ((δ, false, y, e) :: r)).Wf)
+    {l : List Char} (hm : (StrSort.tuple x c ((δ, false, y, e) :: r)).Matches l) :
     c.Matches (l.takeWhile (· != δ)) ∧
       (StrSort.tuple y e r).Matches (l.dropWhile (· != δ)).tail := by
   cases hw with
-  | tuple _ hδ _ =>
+  | tuple _ hδ _ _ =>
     cases hm with
     | tuple h₁ h₂ hl =>
       subst hl
@@ -452,13 +511,34 @@ theorem StrSort.Wf.tuple_piece {x y : String} {c e : StrSort} {δ : Char}
       rw [takeWhile_delim _ hn, dropWhile_delim _ hn]
       exact ⟨h₁, h₂⟩
 
+/-- As `Wf.tuple_piece`, for an optional second field: if the delimiter does not occur, the string is
+the first field, and otherwise the rest of the tuple is what follows the delimiter. So a string is
+read in only one way, whether or not it stops early. -/
+theorem StrSort.Wf.tuple_piece_opt {x y : String} {c e : StrSort} {δ : Char}
+    {r : List (Char × Bool × String × StrSort)} (hw : (StrSort.tuple x c ((δ, true, y, e) :: r)).Wf)
+    {l : List Char} (hm : (StrSort.tuple x c ((δ, true, y, e) :: r)).Matches l) :
+    c.Matches (l.takeWhile (· != δ)) ∧
+      (δ ∈ l → (StrSort.tuple y e r).Matches (l.dropWhile (· != δ)).tail) := by
+  cases hw with
+  | tuple _ hδ _ _ =>
+    cases hm with
+    | tuple h₁ h₂ hl =>
+      subst hl
+      have hn : δ ∉ _ := fun hin => by rw [h₁.chars hin] at hδ; cases hδ
+      rw [takeWhile_delim _ hn, dropWhile_delim _ hn]
+      exact ⟨h₁, fun _ => h₂⟩
+    | stop h =>
+      have hn : δ ∉ l := fun hin => by rw [h.chars hin] at hδ; cases hδ
+      rw [takeWhile_absent hn]
+      exact ⟨h, fun hin => absurd hin hn⟩
+
 /-- A string of a well-formed tuple splits into its first field and the rest in only one way. -/
-theorem StrSort.Wf.tuple_split_unique {x y : String} {c e : StrSort} {δ : Char}
-    {r : List (Char × String × StrSort)} (hw : (StrSort.tuple x c ((δ, y, e) :: r)).Wf)
+theorem StrSort.Wf.tuple_split_unique {x y : String} {c e : StrSort} {δ : Char} {o : Bool}
+    {r : List (Char × Bool × String × StrSort)} (hw : (StrSort.tuple x c ((δ, o, y, e) :: r)).Wf)
     {l₁ l₂ m₁ m₂ : List Char} (hl : c.Matches l₁) (hm : c.Matches m₁)
     (h : l₁ ++ δ :: l₂ = m₁ ++ δ :: m₂) : l₁ = m₁ ∧ l₂ = m₂ := by
   cases hw with
-  | tuple _ hδ _ =>
+  | tuple _ hδ _ _ =>
     have hl' : δ ∉ l₁ := fun hin => by rw [hl.chars hin] at hδ; cases hδ
     have hm' : δ ∉ m₁ := fun hin => by rw [hm.chars hin] at hδ; cases hδ
     have h₁ := takeWhile_delim l₂ hl'
@@ -478,7 +558,7 @@ theorem StrSort.Wf.numTuple_split {x y : String} {pos : Bool} {c : StrSort}
     cases hm with
     | numTuple hn hm hl =>
       subst hl
-      rw [numHead_append hn (hm.stop he), numRest_append hn (hm.stop he)]
+      rw [numHead_append hn (hm.head_stops he), numRest_append hn (hm.head_stops he)]
       exact ⟨hn, hm⟩
 
 /-! ## Fields of tuples -/
@@ -497,8 +577,13 @@ theorem Slot.read_sublist : ∀ (f : Slot) (l : List Char), (f.read l).Sublist l
   | .num, l => numHead_sublist l
   | .rest, l => numRest_sublist l
 
-/-- In a string of a tuple, the field at a slot is what `projStr` reads. -/
-theorem StrSort.projRest_sound {after : Option Char} : ∀ {rest : List (Char × String × StrSort)}
+theorem skipPast_nil : ∀ ds : List Char, skipPast ds [] = []
+  | [] => rfl
+  | _ :: ds => by simp [skipPast, skipPast_nil ds]
+
+/-- In a string of a tuple, the field at a slot is what `projStr` reads. An absent field reads as the
+empty string. -/
+theorem StrSort.projRest_sound {after : Option Char} : ∀ {rest : List (Char × Bool × String × StrSort)}
     {x : String} {c d : StrSort} {before l : List Char},
     StrSort.projRest after c rest before = some d → (StrSort.tuple x c rest).Matches l →
     d.Matches (upTo after (skipPast before l))
@@ -521,12 +606,17 @@ theorem StrSort.projRest_sound {after : Option Char} : ∀ {rest : List (Char ×
         have hn : δ ∉ _ := fun hin => by rw [h₁.chars hin] at hδ; cases hδ
         simp only [skipPast, upTo]
         rw [takeWhile_delim _ hn]; exact h₁
+      | stop hm =>
+        have hn : δ ∉ _ := fun hin => by rw [hm.chars hin] at hδ; cases hδ
+        simp only [skipPast, upTo]
+        rw [takeWhile_absent hn]; exact hm
     · simp at h
-  | (δ, y, e) :: r, x, c, d, δ' :: ds, l, h, hm => by
+  | (δ, _, y, e) :: r, x, c, d, δ' :: ds, l, h, hm => by
     simp only [StrSort.projRest] at h
     split at h
     · rename_i ha
       obtain ⟨rfl, hδ⟩ := ha
+      obtain ⟨h, he⟩ := Option.filter_eq_some_iff.mp h
       cases hm with
       | tuple h₁ h₂ hl =>
         subst hl
@@ -534,6 +624,13 @@ theorem StrSort.projRest_sound {after : Option Char} : ∀ {rest : List (Char ×
         simp only [skipPast]
         rw [dropWhile_delim _ hn]
         exact StrSort.projRest_sound h h₂
+      | stop hm =>
+        have hn : δ' ∉ _ := fun hin => by rw [hm.chars hin] at hδ; cases hδ
+        simp only [skipPast]
+        rw [dropWhile_absent hn, List.tail_nil, skipPast_nil]
+        have : upTo after [] = [] := by cases after <;> rfl
+        rw [this]
+        exact StrSort.empty_sound (by simpa using he)
     · simp at h
   | [], _, _, _, _ :: _, _, h, _ => by simp [StrSort.projRest] at h
 
@@ -552,14 +649,19 @@ theorem StrSort.proj_sound {f : Slot} {c d : StrSort}
       · next he =>
         simp only [Option.some.injEq] at h; subst h
         first
-          | exact .num (by rw [Slot.read, numHead_append hn (hm.stop he)]; exact hn)
-          | rw [Slot.read, numRest_append hn (hm.stop he)]; exact hm
+          | exact .num (by rw [Slot.read, numHead_append hn (hm.head_stops he)]; exact hn)
+          | rw [Slot.read, numRest_append hn (hm.head_stops he)]; exact hm
       · cases h
   | field hm =>
     cases f with
     | num | rest => simp [StrSort.proj] at h
     | piece before after => ?_
     exact StrSort.projRest_sound (x := "") (by simpa only [StrSort.proj] using h) (.field hm)
+  | stop h₁ =>
+    cases f with
+    | num | rest => simp [StrSort.proj] at h
+    | piece before after => ?_
+    exact StrSort.projRest_sound (x := "") (by simpa only [StrSort.proj] using h) (.stop h₁)
   | tuple h₁ h₂ hl =>
     cases f with
     | num | rest => simp [StrSort.proj] at h
