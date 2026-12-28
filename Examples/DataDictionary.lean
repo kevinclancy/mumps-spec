@@ -13,8 +13,9 @@ schema needs node types, the sort `pos`, and formulas about the fields of tuples
 * `^DD(f,0)` holds the header of the file and has children too, so it has a root.
 * The nodes of a field that need not be there are optional fields, such as `"DT"`.
 * The first piece of `^DD(f,n,0)` is the label of the field, which is also a subscript of the index
-  `^DD(f,"B")`. The refinement `{ h : FieldHdr | Label(f, n, h.label) }` says that they agree
-  (`header_label_indexed`). In the same way, the files named by a cross-reference and by an entry
+  `^DD(f,"B")`. The refinement `{ h : FieldHdr | Name(f, n, h.label) }` says that they agree
+  (`header_label_indexed`). The index has the titles of fields too, so a field may have two names
+  there, and a name may belong to several fields. In the same way, the files named by a cross-reference and by an entry
   of a variable pointer are files of the dictionary.
 
 File numbers have the sort `num` instead of `pos`, because `^DD(0)` describes the data dictionary
@@ -42,7 +43,7 @@ namespace Examples.DataDictionary
 open SchemaTypes SchemaTypes.Surface SchemaTypes.Surface.DSL
 
 schema FileManDD :=
-  -- the name of a field, such as `SKILL`
+  -- the label or the title of a field, such as `SKILL`
   sort Label = (str+ without '^')
   -- a `^`-piece that the schema does not look into; it may be empty
   sort Piece = (str without '^')
@@ -85,13 +86,30 @@ schema FileManDD :=
   -- so types and flags use different characters. Case matters.
 
   -- A pointer: a field that holds the number of an entry of another file. `RP200'X` is a required
-  -- pointer to file 200.
+  -- pointer to file 200, with the flags `'` and `X`.
+  -- Type:
+  --   `P`  a pointer; the number of the other file follows
+  -- Flags before the type:
+  --   `R`  the field is required
+  --   `M`  the user is asked for another entry after each one (only in a multiple)
+  --   `*`  a screen restricts the entries that may be chosen
+  -- Flags after the number (in a few fields, `'`, `X`, `I` or `O` comes before the type):
+  --   `'`  the user may not add a new entry to the other file (no LAYGO)
+  --   `X`  the definition may not be edited, because its input transform was edited by hand
+  --   `I`  the value may not be edited
+  --   `O`  the field has an output transform, M code that changes how the value is shown
+  --   `a`  changes are always audited
+  --   `e`  changes are audited when the value is edited or deleted
   sort Pointer = tuple 'P' {
     -- the flags before the type:
     --   `R`  the field is required
     --   `M`  the user is asked for another entry after each one (only in a multiple)
     --   `*`  a screen restricts the entries that may be chosen
-    -- A few fields have `'`, `X`, `I` or `O` here instead of after the type.
+    -- In a few fields these are here instead of after the type:
+    --   `'`  the user may not add a new entry to the other file (no LAYGO)
+    --   `X`  the definition may not be edited, because its input transform was edited by hand
+    --   `I`  the value may not be edited
+    --   `O`  the field has an output transform, M code that changes how the value is shown
     before : (str from 'R', 'M', '*', '\'', 'X', 'I', 'O'),
     -- what follows the `P`
     rest : tuple + {
@@ -109,6 +127,13 @@ schema FileManDD :=
   }
   -- A multiple of pointers: a multiple in whose subfile the field .01 is a pointer, such as
   -- `120.505P`. Here the number is that of the subfile. The file pointed to is in the subfile.
+  -- Type:
+  --   `P`  the field .01 of the subfile is a pointer; the number of the subfile comes before it
+  -- Flags, before or after the `P`:
+  --   `A`  the user is not asked to confirm a new entry
+  --   `I`  the value may not be edited
+  -- Flag after the `P`:
+  --   `O`  the field has an output transform, M code that changes how the value is shown
   sort PointerMultiple = tuple 'P' {
     -- what comes before the `P`
     sub : tuple + {
@@ -119,21 +144,38 @@ schema FileManDD :=
       --   `I`  the value may not be edited
       before : (str from 'A', 'I')
     },
-    -- the flags after the type: `A` and `I` as above, and `O`, an output transform
+    -- the flags after the type:
+    --   `A`  the user is not asked to confirm a new entry
+    --   `I`  the value may not be edited
+    --   `O`  the field has an output transform, M code that changes how the value is shown
     after : (str from 'A', 'I', 'O')
   }
   -- Every other field: `RF` is required free text, `NJ3,0` a number of up to 3 digits, and `3.01A`
   -- a multiple with the subfile 3.01.
   -- Types:
-  --   `F`  free text                      `S`  a code from a set of codes
-  --   `N`  a number                       `D`  a date
-  --   `W`  word processing: lines of text `K`  M code
+  --   `F`  free text
+  --   `S`  a code from a set of codes
+  --   `N`  a number
+  --   `D`  a date
+  --   `W`  word processing: lines of text
+  --   `K`  M code
   --   `V`  a variable pointer, which may point to any of several files
-  --   `C`  computed, not stored; `BC` true or false, `DC` a date, `Cm` several lines
-  --   `B`, `m`  only with `C`, as above
+  --   `C`  computed, not stored; with `D`, as in `DC`, the result is a date
+  --   `B`  only with `C`, as in `BC`: the result is true or false
+  --   `m`  only with `C`, as in `Cm`: the result has several lines
   --   `p`  computed, with a pointer to the file whose number follows
   --   `t`  a data type defined by the site, with its number
-  -- Flags, besides those of a pointer (`R`, `M`, `*`, `'`, `X`, `I`, `O`, `a`, `e`):
+  -- Flags:
+  --   `R`  the field is required
+  --   `M`  the user is asked for another entry after each one (only in a multiple)
+  --   `*`  a screen restricts the codes that may be chosen (with `S`)
+  --   `'`  no new entries in the other file; it means something only for a pointer, but a few other
+  --        fields have it
+  --   `X`  the definition may not be edited, because its input transform was edited by hand
+  --   `I`  the value may not be edited
+  --   `O`  the field has an output transform, M code that changes how the value is shown
+  --   `a`  changes are always audited
+  --   `e`  changes are audited when the value is edited or deleted
   --   `A`  the user is not asked to confirm a new entry (of a multiple)
   --   `J`  the width for printing, and the number of decimals: `J8,2`
   --   `L`  lines of text are printed as they are, without word wrap
@@ -191,8 +233,8 @@ schema FileManDD :=
     rest : str
   }
 
-  -- yes or no
-  sort YN = | "y" | "n"
+  -- yes or no; empty if it was not filled in
+  sort YN = | "y" | "n" | ""
   -- `^DD(f,n,"V",k,0)`: one of the files that a variable pointer may point to
   sort VEntry = tuple '^' {
     -- the number of that file
@@ -200,16 +242,19 @@ schema FileManDD :=
     -- the message that describes the file to the user
     msg : Piece,
     -- the place of the file in the order in which the files are searched
-    order : Piece,
+    order? : Piece,
     -- the prefix that a user types to select this file
-    pfx : Piece,
+    pfx? : Piece,
     -- whether a screen restricts the entries that may be chosen
-    screen : YN,
+    screen? : YN,
     -- whether the user may add a new entry to the file (LAYGO)
-    laygo : YN
+    laygo? : YN
   }
   -- when changes of a field are audited: yes, always; when edited or deleted; or no, never
   sort Audit = | "y" | "e" | "n"
+  -- the value of an entry of the index of names: `1` if the name is the title of the field, and empty
+  -- if it is only the label
+  sort NameKind = | "" | "1"
 
   predicates
     -- `f` is the number of a file or a subfile
@@ -218,8 +263,9 @@ schema FileManDD :=
     FileName(f : num, nm : str+ | File(f)) where f -> nm
     -- the file `f` has a field with the number `n`
     Field(f : num, n : pos | File(f))
-    -- the name of the field `n` of `f` is `l`; no two fields of a file have the same name
-    Label(f : num, n : pos, l : Label | File(f), Field(f, n)) where f, n -> l; f, l -> n
+    -- the field `n` of `f` can be looked up by the name `nm`, which is its label or its title. A field
+    -- may have both, and two fields of a file may share a name.
+    Name(f : num, n : pos, nm : Label | File(f), Field(f, n))
     -- the field `n` of `f` is stored at `loc` in the node `node` of each record; no two fields
     -- of a file share a location
     Stored(f : num, n : pos, node : Node, loc : Loc | File(f), Field(f, n))
@@ -230,8 +276,9 @@ schema FileManDD :=
     Indexed(f : num, n : pos | File(f), Field(f, n))
     -- the field `n` of `f` is a multiple, whose entries are the records of the subfile `s`
     Sub(f : num, n : pos, s : num | File(f), Field(f, n), File(s)) where f, n -> s; s -> f, n
-    -- the file `f` is pointed to by the field `m` of the file `g`
-    PointedBy(f : num, g : num, m : pos | File(f), File(g), Field(g, m)) where g, m -> f
+    -- the file `f` is pointed to by the field `m` of the file `g`. A variable pointer points to several
+    -- files, so `g` and `m` do not determine `f`.
+    PointedBy(f : num, g : num, m : pos | File(f), File(g), Field(g, m))
     -- the cross-reference `x` of the file `f` is set by the field `m` of `g`, where `g` is `f` or
     -- a subfile of it
     Xref(f : num, x : str+, g : num, m : pos | File(f), File(g), Field(g, m))
@@ -254,7 +301,7 @@ schema FileManDD :=
   type FieldDef = (f : num) => prf File(f) => (n : pos) => prf Field(f, n) => {
     -- the header: name, type, what it refers to, location and input transform. A pointer is listed
     -- under the file it points to, and a field that is stored in the index of locations.
-    "0" : { h : FieldHdr | Label(f, n, h.label),
+    "0" : { h : FieldHdr | Name(f, n, h.label),
       (case h.spec of
       | Pointer p => File(p.rest.file), PointedBy(p.rest.file, f, n)
       | _ => true),
@@ -288,8 +335,8 @@ schema FileManDD :=
     "DT"? : num,
     -- for a variable pointer, a field that may point to any of several files: those files
     "V"? : (Multiple !{
-      -- the file, and how it is offered to the user
-      "0" : { v : VEntry | File(v.file) }
+      -- the file, and how it is offered to the user; the file lists the field in its index `"PT"`
+      "0" : { v : VEntry | File(v.file), PointedBy(v.file, f, n) }
     })
   }
 
@@ -306,8 +353,8 @@ schema FileManDD :=
       -- the cross-references of this file by name, with the field `m` of `g` that sets each
       "IX" : { [x : str+, g : num, m : pos] File(g), Field(g, m), Xref(f, x, g, m) : str }
     },
-    -- the fields by name
-    "B" : { [l : Label, n : pos] Field(f, n), Label(f, n, l) : str },
+    -- the fields by name: by label, and some by title as well
+    "B" : { [nm : Label, n : pos] Field(f, n), Name(f, n, nm) : { k : NameKind | true } },
     -- the fields by location (`GL` is for global location)
     "GL" : { [node : Node, loc : Loc, n : pos] Field(f, n), Stored(f, n, node, loc) : str },
     -- the fields that have cross-references
@@ -329,7 +376,7 @@ schema FileManDD :=
 info: File at ^DD(f)
 FileName at ^DD(f,"0","NM",nm)
 Field at ^DD(f,n)
-Label at ^DD(f,"B",l,n)
+Name at ^DD(f,"B",nm,n)
 Stored at ^DD(f,"GL",node,loc,n)
 Required at ^DD(f,"RQ",n)
 Indexed at ^DD(f,"IX",n)
@@ -343,7 +390,7 @@ Xref at ^DD(f,"0","IX",x,g,m)
 
 theorem loc_file : FileManDD.locate 0 = [.field "DD", .comp 0] := by decide
 theorem loc_field : FileManDD.locate 2 = [.field "DD", .comp 0, .comp 1] := by decide
-theorem loc_label : FileManDD.locate 3 = [.field "DD", .comp 0, .field "B", .comp 2, .comp 1] := by
+theorem loc_name : FileManDD.locate 3 = [.field "DD", .comp 0, .field "B", .comp 2, .comp 1] := by
   decide
 
 theorem loc_pointedBy : FileManDD.locate 8 =
@@ -430,9 +477,9 @@ theorem header_label_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield : �
     glo.Active ["DD", f, "B", projStr [] (some '^') v, n] := by
   obtain ⟨v', hv', -, hlabel, -, -⟩ := header hρ hI hfile hfield
   obtain rfl : v = v' := by simpa [hv] using hv'
-  simpa [loc_label, Obs.Seg.inst] using
+  simpa [loc_name, Obs.Seg.inst] using
     (FileManDD.observe FileManDD.observable hρ hI (i := 3) rfl
-      ((hρ.get (i := 3) (P := "Label") rfl).2.1 _ hlabel).1).mp hlabel
+      ((hρ.get (i := 3) (P := "Name") rfl).2.1 _ hlabel).1).mp hlabel
 
 /-- The location of a stored field is in the index `^DD(f,"GL")`, under the node and then the place:
 `0` for a multiple, the number of the piece, or `E1,30`. -/
@@ -455,6 +502,40 @@ theorem header_pointer_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield :
   obtain ⟨v', hv', -, -, hpt, -⟩ := header hρ hI hfile hfield
   obtain rfl : v = v' := by simpa [hv] using hv'
   have hpt := hpt hp
+  simpa [loc_pointedBy, Obs.Seg.inst] using
+    (FileManDD.observe FileManDD.observable hρ hI (i := 8) rfl
+      ((hρ.get (i := 8) (P := "PointedBy") rfl).2.1 _ hpt).1).mp hpt
+
+/-- Every file that a variable pointer may point to lists the field in its index `"PT"`: if `v` is an entry
+of `^DD(f,n,"V")`, its first piece is the number of such a file. -/
+theorem variable_pointer_indexed {f n k v : String} (hfile : ρ.get 0 [f]) (hfield : ρ.get 2 [f, n])
+    (hk : isCanon true k.toList = true) (hv : glo ["DD", f, n, "V", k, "0"] = some v) :
+    glo.Active ["DD", projStr [] (some '^') v, "0", "PT", f, n] := by
+  have hN := (FileManDD.conforms_iff FileManDD.normalize_eq hρ glo).mp hI
+  have hadm : isCanon false f.toList = true ∧ isCanon true n.toList = true := by
+    simpa [PredSig.sorts] using ((hρ.get (i := 2) (P := "Field") rfl).2.1 [f, n] hfield).1
+  simp only [FileManDD.normalForm, NTy.Mem.record_iff] at hN
+  have hdd := hN.2.2 _ (List.mem_singleton_self _)
+  simp only [NTy.Mem.dict_iff] at hdd
+  have hf := hdd.2.2 f (by simpa using hadm.1) (by simpa using hfile) trivial
+  rw [NTy.Mem.node_iff] at hf
+  have hn := hf.2.2.2 _ (List.mem_singleton_self _) n (by simpa using hadm.2)
+    (by simpa using hfield) trivial
+  rw [NTy.Mem.node_iff] at hn
+  -- the node `"V"`, the last optional field of the definition, and its entry `k`
+  have hV := hn.2.2.2 _ (List.mem_of_getLast? rfl) "V" (by simp) (by simp) ⟨[k, "0"], by simp [hv]⟩
+  simp only [List.getLast_cons_cons, List.getLast_singleton] at hV
+  rw [NTy.Mem.node_iff] at hV
+  have hentry := hV.2.2.2 _ (List.mem_of_getLast? rfl) k (by simpa using hk) (by simp)
+    ⟨["0"], by simp [hv]⟩
+  simp only [List.getLast_cons_cons, List.getLast_singleton] at hentry
+  rw [NTy.Mem.node_iff] at hentry
+  have h0 := hentry.2.2.1 _ List.mem_cons_self
+  rw [NTy.Mem.refine_iff] at h0
+  obtain ⟨v', hv', -, h⟩ := h0
+  obtain rfl : v = v' := by simpa [hv] using congrFun hv' []
+  simp only [List.forall_mem_cons] at h
+  have hpt : ρ.get 8 [projStr [] (some '^') v, f, n] := by simpa using h.2.1
   simpa [loc_pointedBy, Obs.Seg.inst] using
     (FileManDD.observe FileManDD.observable hρ hI (i := 8) rfl
       ((hρ.get (i := 8) (P := "PointedBy") rfl).2.1 _ hpt).1).mp hpt
@@ -542,6 +623,27 @@ example : FileManDD.ListHdr.Admits "^^3^3^2940908^" := by
   refine .tuple (l₁ := []) (l₂ := "3^3^2940908^".toList) (.without .str (by decide)) ?_ (by decide)
   exact .tuple (l₁ := "3".toList) (l₂ := "3^2940908^".toList) (.without .str (by decide))
     (.field .str) (by decide)
+
+/-- An entry of a variable pointer with all its pieces, and one that ends after the prefix. -/
+example : FileManDD.VEntry.Admits "2^Patient^1^P^^n" := by
+  unfold StrSort.Admits
+  rw [FileManDD.VEntry.eq_1]
+  refine .tuple (l₁ := "2".toList) (l₂ := "Patient^1^P^^n".toList) (.num (by decide)) ?_ (by decide)
+  refine .tuple (l₁ := "Patient".toList) (l₂ := "1^P^^n".toList) (.without .str (by decide)) ?_
+    (by decide)
+  refine .tuple (l₁ := "1".toList) (l₂ := "P^^n".toList) (.without .str (by decide)) ?_ (by decide)
+  refine .tuple (l₁ := "P".toList) (l₂ := "^n".toList) (.without .str (by decide)) ?_ (by decide)
+  exact .tuple (l₁ := []) (l₂ := "n".toList) (.union (a := .lit "") (by simp) (.lit rfl))
+    (.field (.union (a := .lit "n") (by simp) (.lit rfl))) (by decide)
+example : FileManDD.VEntry.Admits "2^Patient file entry^1^PAT" := by
+  unfold StrSort.Admits
+  rw [FileManDD.VEntry.eq_1]
+  refine .tuple (l₁ := "2".toList) (l₂ := "Patient file entry^1^PAT".toList) (.num (by decide)) ?_
+    (by decide)
+  refine .tuple (l₁ := "Patient file entry".toList) (l₂ := "1^PAT".toList)
+    (.without .str (by decide)) ?_ (by decide)
+  exact .tuple (l₁ := "1".toList) (l₂ := "PAT".toList) (.without .str (by decide))
+    (.stop (.without .str (by decide))) (by decide)
 
 /-- The field headers above have the locations `SX;0` and `0;1`, and a space without a place. -/
 example : node "SKILL^3.01A^^SX;0" = "SX" ∧ position "SKILL^3.01A^^SX;0" = "0" ∧

@@ -315,7 +315,7 @@ type FileDef = (f : num) => prf File(f) => {
     "PT" : { [g : num, m : pos] File(g), Field(g, m), PointedBy(f, g, m) : str },
     "IX" : { [x : str+, g : num, m : pos] File(g), Field(g, m), Xref(f, x, g, m) : str }
   },
-  "B" : { [l : Label, n : pos] Field(f, n), Label(f, n, l) : str },
+  "B" : { [nm : Label, n : pos] Field(f, n), Name(f, n, nm) : { k : NameKind | true } },
   "GL" : { [node : Node, loc : Loc, n : pos] Field(f, n), Stored(f, n, node, loc) : str },
   "IX" : { [n : pos] Field(f, n), Indexed(f, n) : str },
   "RQ" : { [n : pos] Field(f, n), Required(f, n) : str },
@@ -341,10 +341,10 @@ last, and the number of entries. FileMan often leaves out the last pieces, as in
 optional (\cref{sec:sorts-optional}). The sort gives its form, but no formula can say that the number is
 right. The header of a field is a packed
 string whose first piece is the label of the field, and a formula about that piece
-(\cref{sec:sorts-proj}) says that it is the label recorded in the index \code{"B"}:
+(\cref{sec:sorts-proj}) says that it is a name of the field in the index \code{"B"}:
 \begin{lean}
 type FieldDef = (f : num) => prf File(f) => (n : pos) => prf Field(f, n) => {
-  "0" : { h : FieldHdr | Label(f, n, h.label),
+  "0" : { h : FieldHdr | Name(f, n, h.label),
     (case h.spec of
       | Pointer p => File(p.rest.file), PointedBy(p.rest.file, f, n)
       | _ => true),
@@ -353,7 +353,7 @@ type FieldDef = (f : num) => prf File(f) => (n : pos) => prf Field(f, n) => {
     | _ => true },
   "1"? : (Multiple !{ "0" : { x : XrefHdr | File(x.file) }, "1"? : str, "2"? : str }),
   …
-  "V"? : (Multiple !{ "0" : { v : VEntry | File(v.file) } })
+  "V"? : (Multiple !{ "0" : { v : VEntry | File(v.file), PointedBy(v.file, f, n) } })
 }
 \end{lean}
 The second \code{case} (\cref{sec:sorts-cases}) is about where the field is stored. The fourth piece of the
@@ -393,14 +393,20 @@ sort Spec = | Pointer | PointerMultiple | NotPointer
 In the file, a comment above each set of flags explains every flag. The second form is that of a
 multiple whose entries are pointers, such as \code{120.505P}, in which the number is that of the
 subfile and not of the file pointed to. If the field is a pointer, the file that it points to must
-exist, and must list the field in its index \code{"PT"}.
+exist, and must list the field in its index \code{"PT"}. A variable pointer, a field that may point to any
+of several files, names them in the entries of its node \code{"V"}, and each of those files must list it
+too. So \code{PointedBy} has no dependency: a field does not determine the file that it points to. An
+earlier version of the schema had one, which every variable pointer to two files violates. Without it,
+the schema accepts an entry of \code{"PT"} that was left behind when a pointer was changed to another file.
+The language cannot state the dependency for ordinary pointers only, since a dependency is about all of a
+predicate.
 
 All ten predicates are observable, at the locations where a FileMan programmer would look:
 \begin{leanout}
 File at ^DD(f)
 FileName at ^DD(f,"0","NM",nm)
 Field at ^DD(f,n)
-Label at ^DD(f,"B",l,n)
+Name at ^DD(f,"B",nm,n)
 Stored at ^DD(f,"GL",node,loc,n)
 Required at ^DD(f,"RQ",n)
 Indexed at ^DD(f,"IX",n)
@@ -408,7 +414,7 @@ Sub at ^DD(f,"SB",s,n)
 PointedBy at ^DD(f,"0","PT",g,m)
 Xref at ^DD(f,"0","IX",x,g,m)
 \end{leanout}
-The file proves five theorems about a conforming global:
+The file proves six theorems about a conforming global:
 \begin{lean}
 theorem field_iff {f n : String} (hf : isCanon false f.toList = true)
     (hn : isCanon true n.toList = true) :
@@ -430,6 +436,11 @@ theorem header_pointer_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield :
     (hv : glo ["DD", f, n, "0"] = some v)
     (hp : FileManDD.Pointer.Admits (projStr ['^'] (some '^') v)) :
     glo.Active ["DD", target v, "0", "PT", f, n]
+
+theorem variable_pointer_indexed {f n k v : String} (hfile : ρ.get 0 [f])
+    (hfield : ρ.get 2 [f, n]) (hk : isCanon true k.toList = true)
+    (hv : glo ["DD", f, n, "V", k, "0"] = some v) :
+    glo.Active ["DD", projStr [] (some '^') v, "0", "PT", f, n]
 \end{lean}
 As for patients, the hypothesis on \code{n} is needed, because \code{\textasciicircum{}DD(f,0)}
 and \code{\textasciicircum{}DD(f,"B")} hold data and are not fields. The third theorem says that the
@@ -439,13 +450,23 @@ the same of the location and the index \code{"GL"}. Here \code{node v} and \code
 parts of \code{\$PIECE(v,"\^{}",4)} before and after the semicolon, and the hypothesis says that the field
 is stored. The fifth says that a pointer is in the index
 \code{"PT"} of the file that it points to. Here \code{target v} is
-\code{+\$PIECE(\$PIECE(v,"\^{}",2),"P",2)}, which is how FileMan itself finds that file.
+\code{+\$PIECE(\$PIECE(v,"\^{}",2),"P",2)}, which is how FileMan itself finds that file. The
+sixth says the same of each file that a variable pointer may point to.
 
 The sorts of the headers were checked with a script against the data dictionaries of VistA as WorldVistA
 publishes them. Of 65{,}534 fields, all but 5 have a second piece of this sort, 10{,}079 of them
 pointers. The five have a letter or a mark that the FileMan manual does not document there, or a
 \code{P} without a number. The fourth piece fits in all but 2 headers; without optional fields, no sort
 with \code{transform} as a field of its own would admit the 5{,}222 headers that have no fifth piece.
+All 483 entries of variable pointers fit the sort \code{VEntry}, in which every piece after the second is
+optional, and 476 of the 482 files that they name list the field in their index \code{"PT"}.
+
+The same data corrected the index \code{"B"}. An earlier version of the schema called its predicate
+\code{Label} and gave it two functional dependencies: a field has one label, and no two fields of a file
+share one. The index also lists 3{,}954 fields under their title (node \code{.1}), with the value
+\code{1} instead of the empty string, and 203 of its names belong to several fields. So neither
+dependency holds, and \code{Name} has none. The price is that the schema no longer
+rules out an entry left over from an old label, because such an entry is only one more name.
 
 \subsection{What node types leave out}
 

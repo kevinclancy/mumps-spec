@@ -171,8 +171,7 @@ The layout below follows the VA FileMan~22.2 Programmer Manual, chapter ``Global
 Structure'' \cite{fm-gfs3a,fm-gfs3b,fm-gfs3c,fm-gfs3d,fm-gfs2b}, and, for nodes that the manual
 does not describe, the FileMan routines that read and write them \cite{vivian}. Three nodes,
 marked \textdagger{} below, appear in neither: \g{DD(f,"B",\ldots)}, \g{DD(f,"IX",n)} and
-\g{DD(f,"RQ",n)}. Their shape is the one commonly seen on running systems, and should be checked
-against a live \g{DD} before a schema relies on it. Throughout, $f$ is a file or subfile number,
+\g{DD(f,"RQ",n)}. Their shape is taken from the data dictionaries of VistA as published by WorldVistA. Throughout, $f$ is a file or subfile number,
 $n$ a field number, and both are MUMPS canonical numbers such as \code{2}, \code{200},
 \code{3.01} or \code{.01}.
 
@@ -207,7 +206,7 @@ Node & Value \\
   \code{"DT"}, \code{"SCR"}, \code{"VR"}, \code{"VRPK"}, \code{"VRRV"}$\}$ &
   post-action code, DD-audit flag, special lookup routine, compiled cross-reference routine, date,
   file screen, version, package, revision \\
-\g{DD(f,"B",label,n)}\textdagger & field-label index \\
+\g{DD(f,"B",name,n)}\textdagger & name index: \code{""} for the label of field $n$, \code{1} for its title \\
 \g{DD(f,"GL",node,piece,n)} & global-location index: field $n$ is stored at \code{node;piece} \\
 \g{DD(f,"IX",n)}\textdagger & field $n$ has cross-references \\
 \g{DD(f,"RQ",n)}\textdagger & field $n$ is required \\
@@ -216,7 +215,7 @@ Node & Value \\
 \bottomrule
 \end{tabularx}
 \caption{File-level nodes of \g{DD} (Table~112 of the manual and the routines \code{DICATT4},
-\code{DIU0}, \code{DIDH}, \code{DIKZ}). \textdagger: not confirmed in these sources.}
+\code{DIU0}, \code{DIDH}, \code{DIKZ}). \textdagger: not in these sources, but in the published data.}
 \label{tab:file-level}
 \end{table}
 
@@ -331,15 +330,16 @@ The translation follows six rules. Each uses only features of the base language.
   \g{DD(f,n)} exists.
 \item \emph{FileMan's indexes of its own dictionary define the remaining predicates.} Each index
   becomes a total dictionary whose guards end with one predicate, and whose values are populated
-  (the stored string). The predicate is then observable at the index: $\mathit{Label}(f,n,l)$ at
-  \g{DD(f,"B",l,n)}, $\mathit{Sub}(f,n,s)$ at \g{DD(f,"SB",s,n)}, and so on. These are the
+  (the stored string). The predicate is then observable at the index: $\mathit{Name}(f,n,\mathit{nm})$ at
+  \g{DD(f,"B",nm,n)}, $\mathit{Sub}(f,n,s)$ at \g{DD(f,"SB",s,n)}, and so on. These are the
   secondary indexes of the report's section on functional dependencies.
-\item \emph{FileMan's uniqueness rules are functional dependencies.} A field has one label
-  ($f, n \to l$). A field is stored in one place ($f, n \to \mathit{node}, \mathit{pos}$), and no
+\item \emph{FileMan's uniqueness rules are functional dependencies.} A field is stored in one place ($f, n \to \mathit{node}, \mathit{pos}$), and no
   two fields share one ($f, \mathit{node}, \mathit{pos} \to n$). A multiple has one subfile
-  ($f, n \to s$), and a subfile one parent field ($s \to f, n$). A pointer field points to one file
-  ($g, m \to f$). A file has one name ($f \to \mathit{nm}$). Labels are unique within a file
-  ($f, l \to n$). This last one is an assumption about FileMan's editor that should be confirmed.
+  ($f, n \to s$), and a subfile one parent field ($s \to f, n$). A file has one name ($f \to \mathit{nm}$). The index \code{"B"} has no such rule. It lists a field under its
+  label and often under its title too, and two fields of a file may have the same title or label. In the
+  published VistA, 3{,}954 fields have two names in the index, and 203 names belong to several fields.
+  The index \code{"PT"} has none either. An ordinary pointer points to one file, but a variable pointer
+  points to several, and each of them lists the field. The published VistA has 122 such fields.
 \item \emph{Packed values are tuple sorts with delimiter \caret.} The field 0-node, the file
   header and the variable-pointer entry are tuples. Enumerations such as the \code{"AUDIT"} flag
   are unions of literals, \code{| "y" | "e" | "n"}.
@@ -378,13 +378,13 @@ schema DDCore :=
     File(f : Num)
     FileName(f : Num, nm : str+ | File(f)) where f -> nm
     Field(f : Num, n : Num | File(f))
-    Label(f : Num, n : Num, l : Label | File(f), Field(f, n)) where f, n -> l; f, l -> n
+    Name(f : Num, n : Num, nm : Label | File(f), Field(f, n))
     Stored(f : Num, n : Num, node : Node, pos : Pos | File(f), Field(f, n))
       where f, n -> node, pos; f, node, pos -> n
     Required(f : Num, n : Num | File(f), Field(f, n))
     Indexed(f : Num, n : Num | File(f), Field(f, n))
     Sub(f : Num, n : Num, s : Num | File(f), Field(f, n), File(s)) where f, n -> s; s -> f, n
-    PointedBy(f : Num, g : Num, m : Num | File(f), File(g), Field(g, m)) where g, m -> f
+    PointedBy(f : Num, g : Num, m : Num | File(f), File(g), Field(g, m))
     Xref(f : Num, x : str+, g : Num, m : Num | File(f), File(g), Field(g, m))
   end
 
@@ -403,7 +403,7 @@ schema DDCore :=
     PT : { [g : Num, m : Num] File(g), Field(g, m), PointedBy(f, g, m) : str },
     XR : { [x : str+, g : Num, m : Num] File(g), Field(g, m), Xref(f, x, g, m) : str },
     fields : { [n : Num] Field(f, n) : (FieldDef f n) },
-    B : { [l : Label, n : Num] Field(f, n), Label(f, n, l) : str },
+    B : { [nm : Label, n : Num] Field(f, n), Name(f, n, nm) : str },
     GL : { [node : Node, pos : Pos, n : Num] Field(f, n), Stored(f, n, node, pos) : str },
     IX : { [n : Num] Field(f, n), Indexed(f, n) : str },
     RQ : { [n : Num] Field(f, n), Required(f, n) : str },
@@ -425,7 +425,7 @@ Every predicate is observable, at the locations
 File at ^DD(f)                       Indexed at ^DD(f,"IX",n)
 FileName at ^DD(f,"NM",nm)           Sub at ^DD(f,"SB",s,n)
 Field at ^DD(f,"fields",n)           PointedBy at ^DD(f,"PT",g,m)
-Label at ^DD(f,"B",l,n)              Xref at ^DD(f,"XR",x,g,m)
+Name at ^DD(f,"B",nm,n)              Xref at ^DD(f,"XR",x,g,m)
 Stored at ^DD(f,"GL",node,pos,n)
 Required at ^DD(f,"RQ",n)
 \end{leanout}
@@ -442,12 +442,13 @@ maintenance has to keep consistent:
 \item an entry of \code{"B"}, \code{"GL"}, \code{"IX"}, \code{"RQ"} or \code{"SB"} names a field
   of the same file that exists. Each is guarded by \code{Field(f, n)}, and \code{Field} is
   observable at the field's definition;
-\item conversely, every labelled field has its \code{"B"} entry, and every subfile its
+\item conversely, every name of a field has its \code{"B"} entry, and every subfile its
   \code{"SB"} entry. These are total dictionaries, so the index is complete, not just sound;
 \item the subfile of a multiple is a file in \g{DD} (\code{Sub} requires \code{File(s)});
 \item the indexes obey the functional dependencies of rule~4. As in the report's
-  \code{OrderIndex} example, a routine that re-labels a field but forgets to kill the old
-  \code{"B"} entry cannot be proven to preserve the schema;
+  \code{OrderIndex} example, a routine that moves a field but forgets to kill the old
+  \code{"GL"} entry cannot be proven to preserve the schema. For \code{"B"}, which has no dependencies, an
+  old entry that was left behind is only one more name;
 \item the header of every field is a well-formed 0-node. \code{FieldHdr} admits, for example,
   the manual's 0-node
   \code{"SKILL\textasciicircum3.01A\textasciicircum\textasciicircum{}SX;0"}. This was proven
@@ -595,7 +596,7 @@ not populate the node.
 \E4 lets a refinement take a list of formulas, like the guards of a dictionary, and lets atoms
 project a field of a tuple-sorted variable:
 \begin{lean}
-"0" : { h : FieldHdr | Label(f, n, h.label) }
+"0" : { h : FieldHdr | Name(f, n, h.label) }
 "0" : { v : VEntry | File(v.file) }
 \end{lean}
 An atom $x.\ell_1.\cdots.\ell_k$ is well formed when the sort of $x$ is a tuple with a field
@@ -626,7 +627,7 @@ predicates are observable at the locations that FileMan uses:
 File at ^DD(f)                       Indexed at ^DD(f,"IX",n)
 FileName at ^DD(f,"0","NM",nm)       Sub at ^DD(f,"SB",s,n)
 Field at ^DD(f,n)                    PointedBy at ^DD(f,"0","PT",g,m)
-Label at ^DD(f,"B",l,n)              Xref at ^DD(f,"0","IX",x,g,m)
+Name at ^DD(f,"B",nm,n)              Xref at ^DD(f,"0","IX",x,g,m)
 Stored at ^DD(f,"GL",node,loc,n)
 Required at ^DD(f,"RQ",n)
 \end{leanout}
@@ -664,7 +665,7 @@ schema FileManDD :=
   type Code = (Multiple !{ "0" : str })
 
   type FieldDef = (f : num) => prf File(f) => (n : pos) => prf Field(f, n) => {
-    "0"     : { h : FieldHdr | Label(f, n, h.label) },       -- E4; PointedBy, Stored by cases (U6)
+    "0"     : { h : FieldHdr | Name(f, n, h.label) },        -- E4; PointedBy, Stored by cases (U6)
     ".1"?   : str,
     "1"?    : (Multiple !{ "0" : { x : XrefHdr | File(x.file) },
                            "1"? : str, "2"? : str, "%D"? : Lines, "DT"? : num }),
@@ -680,7 +681,8 @@ schema FileManDD :=
     "21"?   : Lines,  "22"? : str,  "23"? : Lines,
     "AUDIT"? : { a : Audit | true },  "AX"? : str,
     "DEL"?  : Code,  "LAYGO"? : Code,  "DT"? : num,
-    "V"?    : (Multiple !{ "0" : { v : VEntry | File(v.file) }, "1"? : str, "2"? : str })
+    "V"?    : (Multiple !{ "0" : { v : VEntry | File(v.file), PointedBy(v.file, f, n) },
+                           "1"? : str, "2"? : str })
   }
 
   type FileDef = (f : num) => prf File(f) => {
@@ -694,7 +696,7 @@ schema FileManDD :=
       "ACT"? : str, "DDA"? : str, "DIC"? : str, "DIK"? : str, "DT"? : num,
       "SCR"? : str, "VR"? : str, "VRPK"? : str, "VRRV"? : str
     },
-    "B"  : { [l : Label, n : pos] Field(f, n), Label(f, n, l) : str },
+    "B"  : { [nm : Label, n : pos] Field(f, n), Name(f, n, nm) : { k : NameKind | true } },
     "GL" : { [node : Node, p : Pos, n : pos] Field(f, n), Stored(f, n, node, p) : str },
     "IX" : { [n : pos] Field(f, n), Indexed(f, n) : str },
     "RQ" : { [n : pos] Field(f, n), Required(f, n) : str },
@@ -878,7 +880,7 @@ sort FieldHdr = tuple '^' { label : Label, spec : Spec, ref : Piece,
                             loc : tuple ';' { node : Node, pos? : Position },
                             transform? : str }
 …
-"0" : { h : FieldHdr | Label(f, n, h.label),
+"0" : { h : FieldHdr | Name(f, n, h.label),
   case h.loc.pos of
   | Loc l => Stored(f, n, h.loc.node, l)
   | _ => true }
@@ -935,10 +937,10 @@ space as its location, without a semicolon. A script compared piece~4 with the p
 65{,}534 headers fit. One exception is the \code{E1,245} with a space, and the other is a header that consists
 of a label only.
 
-The entries of cross-references and variable pointers do not use optional fields yet. In
-\code{FileManDD} the pieces of a cross-reference after the first are still fused, and a variable-pointer
-entry needs all six pieces. The published VistA has 483 such entries, of which 12 have fewer. In
-another 121 the fifth piece is empty, which the sort \code{YN} does not allow either.
+In a variable-pointer entry every piece after the second is optional, and the two \code{y}/\code{n} pieces
+may be empty. All 483 entries of the published VistA fit; 12 of them have fewer than six pieces, and in
+another 121 the fifth is empty. The pieces of a cross-reference after the first are still fused in
+\code{FileManDD}.
 
 \emph{What is lost.} An optional field may always be absent, so the sort does not say in which headers it is.
 
@@ -972,7 +974,8 @@ more field of the top-level record.
 \emph{Remedy (a).} \E4 handles the pieces that are cleanly delimited. The label, and the file of a
 cross-reference or variable-pointer entry, are tied to their predicates in \code{FileManDD}. So is
 the location in piece~4, with cases for the forms of its position (\U6), and the flag \code{P}$g$, with
-cases for the forms of piece~2 (\U5). The name in a
+cases for the forms of piece~2 (\U5). Every file of a variable pointer must list the field in
+its index \code{"PT"} as well (\code{variable\_pointer\_indexed}). The name in a
 cross-reference entry could be tied to \code{"IX"} now that pieces may be missing (\U7), but
 \code{FileManDD} does not do so. The flag \code{R} needs formulas about single flags (\U5). The
 global root in piece~3 needs \U6 and \g{DIC}.
