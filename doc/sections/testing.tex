@@ -338,8 +338,10 @@ specifications once their sort names are resolved.
 specification, and of a function and a specification that use every construct of the notation
 gives back the same term, and it pins the printed forms of the latter two. A function
 \code{PACK} tests concatenation: the printer drops the parentheses of a left-nested concatenation
-and keeps those of a right-nested one, and the printed form parses back to the same term. It also pins the
-messages of seven malformed functions (an unknown command, a missing indentation, \code{QUIT}
+and keeps those of a right-nested one, and the printed form parses back to the same term. Four small functions test \code{NEW} (\cref{sec:locals}): one without it changes a variable of its caller, two with
+it do not, also if a variable is saved twice, and a variable is undefined after it. The lists of leaked variables
+are checked with \code{decide}. It also pins the
+messages of ten malformed functions (three forms of \code{NEW} that are not in the fragment, an unknown command, a missing indentation, \code{QUIT}
 inside an \code{IF} and before the last line, a number, \code{\$ORDER}, and an unterminated
 string) and of twelve malformed specifications: five syntax errors, a header that disagrees with
 the function in its name or its parameters, an unknown schema, a sort that the schema does not

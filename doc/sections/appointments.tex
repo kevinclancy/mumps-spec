@@ -97,10 +97,11 @@ Combined with conformance, they read the database:
 
 \subsection{Booking a slot}
 
-\code{BOOK} builds the slot from its pieces, and books it if it is free:
+\code{BOOK} builds the slot from its pieces in a local variable \code{s}, and books it if it is free:
 \begin{lean}
 mumps_func book := r#"
 BOOK(c,d,t,p)
+ NEW s
  SET s=c_"^"_d_"^"_t
  IF '$DATA(^appts(s)) SET ^appts(s,"party")=p SET ^byParty(p,s)="*"
  QUIT
@@ -121,6 +122,11 @@ The header gives the parameters the schema's sorts, which \code{mumps\_spec} res
 constants \code{Clinic.Code}, \code{Clinic.Day}, \code{Clinic.Num} and \code{Clinic.Patient}. Only
 patients book through \code{BOOK}. The conditions and effects use concatenation too: a predicate's
 arguments are expressions of the fragment.
+
+\code{NEW s} keeps the variable \code{s} of the caller, if there is one, from being overwritten. The
+specification says nothing about it, because the database is the same without the \code{NEW}. The
+theorem \code{book\_locals} does: a call of \code{BOOK} leaves all local variables of its caller as they
+were (\cref{sec:locals}).
 
 \paragraph{The case \code{booked}.}
 \code{book\_args} turns the sorts of the arguments into the two facts that the proof needs. The

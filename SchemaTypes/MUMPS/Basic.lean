@@ -13,11 +13,20 @@ specified and proven correct in `SchemaTypes.MUMPS.Spec`, and printed as MUMPS c
 * global references `^g(e₁, …, eₙ)`;
 * conditions: `$DATA(^g(…))`, true when a value is stored at the node or below it, and
   negation `'c`;
-* commands: `SET` and `KILL` on globals, `SET` on locals, sequencing, and `IF c₁,…,cₙ body`.
+* commands: `SET` and `KILL` on globals, `SET` and `NEW` on locals, sequencing, and
+  `IF c₁,…,cₙ body`.
 
 An `IF` with several conditions evaluates them from left to right and stops at the first false
 one, so a later condition is not evaluated (and cannot fail) when an earlier one is false.
-`SET x=e₁,y=e₂` is `SET x=e₁ SET y=e₂`, a sequence.
+`SET x=e₁,y=e₂` is `SET x=e₁ SET y=e₂`, a sequence, and so is `NEW x,y`.
+
+## Local variables
+
+A function sees the local variables of its caller, and a `SET` on one of them changes it for the
+caller too. `NEW x` prevents this: it saves the value of `x` and makes `x` undefined, and the end of the
+function, its `QUIT`, gives `x` the saved value back. A state therefore keeps the values that `NEW` has
+saved, and `State.leave` restores them. In MUMPS an `IF` does not end the scope of a `NEW`, and neither
+does it here: `NEW` in the body of an `IF` lasts until the end of the function.
 
 ## Errors
 
@@ -32,7 +41,8 @@ fragment yet.
 
 ## Not modeled
 
-`$TEST` (no command in the fragment reads it), concurrent processes, and transactions.
+`$TEST` (no command in the fragment reads it), concurrent processes, and transactions. `NEW` without
+arguments and `NEW (x)`, which save all variables or all but `x`, are not in the fragment.
 -/
 
 namespace SchemaTypes.MUMPS
@@ -73,6 +83,9 @@ inductive Cmd where
   | kill (g : GRef)
   /-- `SET x=e`, for a local variable `x` -/
   | setLocal (x : String) (e : Expr)
+  /-- `NEW x`: save the value of the local variable `x` until the function ends, and make `x`
+  undefined. -/
+  | newLocal (x : String)
   /-- `c₁` then `c₂` -/
   | seq (c₁ c₂ : Cmd)
   /-- `IF c₁,…,cₙ body`: run `body` when every condition holds. -/
@@ -84,10 +97,19 @@ inductive Cmd where
 /-- Local variables. -/
 abbrev Locals := String → Option String
 
-/-- A state: the database, and the local variables. -/
+/-- The locals `L`, with `v` as the value of `x`; `none` makes `x` undefined. -/
+def Locals.update (L : Locals) (x : String) (v : Option String) : Locals :=
+  fun y => if y = x then v else L y
+
+@[simp] theorem Locals.update_apply (L : Locals) (x y : String) (v : Option String) :
+    L.update x v y = if y = x then v else L y := rfl
+
+/-- A state: the database, the local variables, and the values that `NEW` has saved in the current
+function, the latest first. -/
 structure State where
   glo : Instance
   loc : Locals
+  saved : List (String × Option String) := []
 
 /-- The result of running a command. Either way, the effects performed so far persist. -/
 inductive Outcome where
@@ -150,8 +172,9 @@ noncomputable def exec : Cmd → State → Outcome
     | none => .error s
   | .setLocal x e, s =>
     match e.eval s.loc with
-    | some v => .ok { s with loc := fun y => if y = x then some v else s.loc y }
+    | some v => .ok { s with loc := s.loc.update x (some v) }
     | none => .error s
+  | .newLocal x, s => .ok { s with loc := s.loc.update x none, saved := (x, s.loc x) :: s.saved }
   | .seq c₁ c₂, s =>
     match exec c₁ s with
     | .ok s' => exec c₂ s'
@@ -161,5 +184,11 @@ noncomputable def exec : Cmd → State → Outcome
     | some true => exec body s
     | some false => .ok s
     | none => .error s
+
+/-- Give the saved variables their values back, the latest `NEW` first. If a variable was saved more than
+once, it ends with the value that it had before the first `NEW`. -/
+def restore : List (String × Option String) → Locals → Locals
+  | [], L => L
+  | (x, v) :: r, L => restore r (L.update x v)
 
 end SchemaTypes.MUMPS

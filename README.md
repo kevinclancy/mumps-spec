@@ -28,6 +28,7 @@ Then, we can define several MUMPS functions and pair them with specifications:
 ```
 mumps_func book := r#"
 BOOK(c,d,t,p)
+ NEW s
  SET s=c_"^"_d_"^"_t
  IF '$DATA(^appts(s)) SET ^appts(s,"party")=p SET ^byParty(p,s)="*"
  QUIT

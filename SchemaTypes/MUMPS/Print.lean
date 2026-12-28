@@ -57,6 +57,7 @@ def inline : Cmd → Except String String
   | .set g e => pure s!"SET {gref g}={expr e}"
   | .kill g => pure s!"KILL {gref g}"
   | .setLocal x e => pure s!"SET {x}={expr e}"
+  | .newLocal x => pure s!"NEW {x}"
   | .seq c₁ c₂ => do
     if endsWithIf c₁ then
       throw "a command follows a nested IF on the same line; this needs a DO block"

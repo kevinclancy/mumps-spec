@@ -18,6 +18,7 @@ import SchemaTypes.Semantics.Normal
 import SchemaTypes.Semantics.Observable
 import SchemaTypes.MUMPS.Basic
 import SchemaTypes.MUMPS.Spec
+import SchemaTypes.MUMPS.Locals
 import SchemaTypes.MUMPS.Print
 import SchemaTypes.MUMPS.Parse
 import SchemaTypes.MUMPS.Elab

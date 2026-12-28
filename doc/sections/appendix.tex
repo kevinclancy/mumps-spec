@@ -10,7 +10,7 @@
 \toprule
 File & Lines & Contents \\
 \midrule
-\code{SchemaTypes.lean} & 24 & root module; imports everything below \\
+\code{SchemaTypes.lean} & 25 & root module; imports everything below \\
 \code{SchemaTypes/Util.lean} & 38 & \code{Forall₂}, \code{all₂} and their correspondence \\
 \code{SchemaTypes/Surface/Syntax.lean} & 489 & abstract syntax, schemas, substitution \\
 \code{SchemaTypes/Surface/FunDep.lean} & 220 & functional dependencies, attribute closure \\
@@ -29,10 +29,11 @@ File & Lines & Contents \\
 \code{SchemaTypes/Semantics/Sorts.lean} & 756 & semantics of string sorts and its properties \\
 \code{SchemaTypes/Semantics/Normal.lean} & 1049 & normal forms, the normalizer and its correctness \\
 \code{SchemaTypes/Semantics/Observable.lean} & 706 & observability on normal forms, and its soundness \\
-\code{SchemaTypes/MUMPS/Basic.lean} & 165 & a MUMPS fragment and its semantics \\
-\code{SchemaTypes/MUMPS/Spec.lean} & 258 & functions and their specifications \\
-\code{SchemaTypes/MUMPS/Print.lean} & 117 & printing functions and specifications \\
-\code{SchemaTypes/MUMPS/Parse.lean} & 438 & parsing functions and specifications \\
+\code{SchemaTypes/MUMPS/Basic.lean} & 194 & a MUMPS fragment and its semantics \\
+\code{SchemaTypes/MUMPS/Spec.lean} & 272 & functions and their specifications \\
+\code{SchemaTypes/MUMPS/Locals.lean} & 123 & the variables of its caller that a function may change \\
+\code{SchemaTypes/MUMPS/Print.lean} & 118 & printing functions and specifications \\
+\code{SchemaTypes/MUMPS/Parse.lean} & 445 & parsing functions and specifications \\
 \code{SchemaTypes/MUMPS/Elab.lean} & 172 & \code{mumps\_func}, \code{mumps\_spec} \\
 \code{SchemaTypes/Html/Symbols.lean} & 546 & names of a schema, their comments and definitions \\
 \code{SchemaTypes/Html/Page.lean} & 223 & a web page for a schema (with \code{page.css}, \code{page.js}) \\
@@ -44,8 +45,8 @@ File & Lines & Contents \\
 \code{Examples/AddCard.lean} & 331 & \code{ADDCARD} meets its specification \\
 \code{Examples/OrderIndex.lean} & 438 & a secondary index; \code{REASSIGN} meets its specification \\
 \code{Examples/PackedKeys.lean} & 117 & tuple and union sorts for packed keys \\
-\code{Examples/Appointments.lean} & 614 & every feature; \code{BOOK} and \code{CANCEL} meet their specifications \\
-\code{Examples/MUMPSNotation.lean} & 263 & MUMPS notation: round trips, errors \\
+\code{Examples/Appointments.lean} & 623 & every feature; \code{BOOK} and \code{CANCEL} meet their specifications \\
+\code{Examples/MUMPSNotation.lean} & 357 & MUMPS notation: round trips, errors \\
 \code{Examples/Nodes.lean} & 248 & node types: roots, labels, key families \\
 \code{Examples/Numbers.lean} & 134 & the sorts of canonical numbers \\
 \code{Examples/Fields.lean} & 240 & fields of tuples in formulas \\
@@ -55,7 +56,7 @@ File & Lines & Contents \\
 \code{Examples/Comments.lean} & 145 & comments and definitions of names \\
 \code{Examples/DataDictionary.lean} & 653 & the layout of FileMan's \code{\^{}DD} \\
 \midrule
-Total & 16{,}082 & \\
+Total & 16{,}360 & \\
 \bottomrule
 \end{tabular}
 \caption{Modules of the development}

@@ -26,7 +26,8 @@ A call that matches no case has no guarantee.
 The conditions mention only the arguments, never the caller's local variables. A MUMPS function
 can still read a caller's variable (MUMPS scopes local variables dynamically), so the meaning of a
 case quantifies over all the caller's local variables: the function must meet its specification
-whatever they are.
+whatever they are. A case also says nothing about the caller's variables after the call. A function that
+sets a variable without a `NEW` can meet its specification and still change a variable of its caller.
 
 The vocabulary is meant to be familiar to MUMPS programmers: `$DATA(^g(…))`, `x=y` and `x'=y`
 on strings, `'` for negation, and the schema's predicates applied to arguments, as in
@@ -46,14 +47,27 @@ structure Func where
 
 /-- Bind the formal parameters to the arguments, over the locals `L`. -/
 def bindArgs : List String → List String → Locals → Locals
-  | x :: xs, v :: vs, L => bindArgs xs vs (fun y => if y = x then some v else L y)
+  | x :: xs, v :: vs, L => bindArgs xs vs (L.update x (some v))
   | _, _, L => L
 
+/-- The state after the `QUIT` of a function with the parameters `ps`, called from the locals `L`. The
+variables that the function saved with `NEW` have their values back, and so have the parameters, which
+MUMPS saves by itself. Any other variable that the function has set stays set. -/
+def State.leave (s : State) (ps : List String) (L : Locals) : State where
+  glo := s.glo
+  loc y := if y ∈ ps then L y else restore s.saved s.loc y
+
+@[simp] theorem State.leave_glo (s : State) (ps : List String) (L : Locals) :
+    (s.leave ps L).glo = s.glo := rfl
+
 /-- Call `f` with the arguments `args`, on the database `glo`, from a caller whose local variables
-are `L`. -/
+are `L`. After an error the locals stay as they are, because the function has not reached its
+`QUIT`. -/
 noncomputable def Func.call (f : Func) (args : List String) (glo : Instance) (L : Locals) :
     Outcome :=
-  exec f.body ⟨glo, bindArgs f.params args L⟩
+  match exec f.body { glo, loc := bindArgs f.params args L } with
+  | .ok s => .ok (s.leave f.params L)
+  | .error s => .error s
 
 /-- The arguments as a valuation of the parameters, with no other variable defined. -/
 def Func.argVals (f : Func) (args : List String) : Locals :=

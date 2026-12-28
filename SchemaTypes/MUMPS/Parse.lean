@@ -28,8 +28,8 @@ character literal. So these are hand-written parsers over a string. The commands
 
 The first nonblank line is the label with its formal parameters. Every other nonblank line is
 indented further, and holds commands separated by spaces. The commands are those of the fragment
-(`SchemaTypes.MUMPS.Basic`): `SET`, `KILL` and `IF`, with the abbreviations `S`, `K` and `I`, in
-upper or lower case. An `IF` takes the rest of its line as its body. A final `QUIT` (or `Q`), alone
+(`SchemaTypes.MUMPS.Basic`): `SET`, `KILL`, `NEW` and `IF`, with the abbreviations `S`, `K`, `N` and
+`I`, in upper or lower case. An `IF` takes the rest of its line as its body. A final `QUIT` (or `Q`), alone
 on the last line, is optional. Sequences nest to the right.
 
 ## Specifications
@@ -217,6 +217,13 @@ partial def cmds (allowQuit : Bool) : P (List Cmd × Bool) := do
     space
     if (← peek) != some '^' then fail "only globals can be killed in the fragment"
     one ((← sepBy1 gref).map .kill)
+  | "NEW" | "N" => do
+    skipSpaces
+    match ← peek with
+    | none => fail "NEW without a variable is not in the fragment"
+    | some '(' => fail "NEW with a list of excepted variables is not in the fragment"
+    | some '^' => fail "NEW is for local variables, not for globals"
+    | _ => one ((← sepBy1 (name "a variable")).map .newLocal)
   | "IF" | "I" => do
     space
     let cs ← sepBy1 cond
@@ -226,7 +233,7 @@ partial def cmds (allowQuit : Bool) : P (List Cmd × Bool) := do
     | [] => fail "expected a command after the conditions of IF"
     | b :: bs => pure ([.ifThen cs (seqOf b bs)], false)
   | "" => fail s!"expected a command, found {← found}"
-  | kw => do set start; fail s!"{kw} is not a command of the fragment (SET, KILL, IF, QUIT)"
+  | kw => do set start; fail s!"{kw} is not a command of the fragment (SET, KILL, NEW, IF, QUIT)"
 
 /-- `NAME(p₁,…,pₙ)` -/
 def label : P (String × List String) := do

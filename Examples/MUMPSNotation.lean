@@ -30,16 +30,18 @@ def roundTripSpec (f : Func) (schema : String) (spec : FuncSpec) : Bool :=
 #guard roundTripSpec addCard "ECommerce" addCardSpec
 
 /-- Every command of the fragment, abbreviations and lower case, `""` in a string, nested `IF`s,
-and a `SET` with several arguments. -/
+and a `NEW` and a `SET` with several arguments. -/
 mumps_func everything := r#"
 MOVE(x,y)
- s t=x,^log(x)="moved ""x""" i '$d(^a(y)) I $D(^a(x)) SET ^a(y)=t KILL ^a(x)
+ n t,u s t=x,^log(x)="moved ""x""" i '$d(^a(y)) I $D(^a(x)) SET ^a(y)=t KILL ^a(x)
  K ^tmp
  q
 "#
 
 /--
 info: MOVE(x,y)
+ NEW t
+ NEW u
  SET t=x
  SET ^log(x)="moved ""x"""
  IF '$DATA(^a(y)) IF $DATA(^a(x)) SET ^a(y)=t KILL ^a(x)
@@ -114,10 +116,80 @@ info: SPEC PACK(a:num,b:pos) FOR S
 
 #guard roundTripSpec pack "S" numberSpec
 
+/-! ## Local variables -/
+
+mumps_func leaky := r#"
+F(x)
+ SET t=x
+"#
+
+mumps_func tidy := r#"
+F(x)
+ NEW t
+ SET t=x
+"#
+
+-- A function without `NEW` changes the variable `t` of its caller.
+example {glo : Instance} {L : Locals} {a : String} :
+    ∃ s, leaky.call [a] glo L = .ok s ∧ s.loc "t" = some a := by
+  simp [leaky, Func.call, exec, Expr.eval, bindArgs, State.leave, restore, Locals.update]
+
+-- With `NEW` the call leaves all variables of the caller as they were, `t` and the parameter `x` too.
+example {glo : Instance} {L : Locals} {a : String} :
+    ∃ s, tidy.call [a] glo L = .ok s ∧ s.loc = L := by
+  simp only [tidy, Func.call, exec, Expr.eval, bindArgs, State.leave]
+  refine ⟨_, rfl, funext fun y => ?_⟩
+  by_cases hx : y = "x" <;> by_cases ht : y = "t" <;> simp_all [restore]
+
+/-- The caller's value comes back even if the variable was set before the `NEW`, or saved twice. After
+the `NEW` of a parameter, the argument is gone. -/
+mumps_func twice := r#"
+F(x)
+ NEW t
+ SET t="1"
+ NEW t,x
+ SET t="2"
+"#
+
+example {glo : Instance} {L : Locals} {a : String} :
+    ∃ s, twice.call [a] glo L = .ok s ∧ s.loc = L := by
+  simp only [twice, Func.call, exec, Expr.eval, bindArgs, State.leave]
+  refine ⟨_, rfl, funext fun y => ?_⟩
+  by_cases hx : y = "x" <;> by_cases ht : y = "t" <;> simp_all [restore]
+
+/-- A variable is undefined after `NEW`, so this function stops with an error, whatever the caller's `t`
+is. -/
+mumps_func undefined := r#"
+F(x)
+ NEW t
+ SET ^a(x)=t
+"#
+
+example {glo : Instance} {L : Locals} {a : String} :
+    ∃ s, undefined.call [a] glo L = .error s ∧ s.glo = glo := by
+  by_cases h : a = "" <;>
+    simp [undefined, Func.call, exec, Expr.eval, bindArgs, Locals.update, GRef.path, evalSubs, h]
+
+-- `leaks` finds the variables that a function may change for its caller.
+example : leaky.leaks = ["t"] := by decide
+example : tidy.leaks = [] := by decide
+example : twice.leaks = [] := by decide
+
+/-- A `NEW` after the `SET` is too late, and one in the body of an `IF` counts only in that body. -/
+mumps_func late := r#"
+F(x)
+ SET t=x
+ NEW t
+ IF $DATA(^a(x)) NEW u SET u=x
+ SET u=x
+"#
+
+example : late.leaks = ["t", "u"] := by decide
+
 /-! ## Errors in functions -/
 
 -- Errors are reported at their position in the text; the messages are pinned here.
-/-- error: WRITE is not a command of the fragment (SET, KILL, IF, QUIT) -/
+/-- error: WRITE is not a command of the fragment (SET, KILL, NEW, IF, QUIT) -/
 #guard_msgs in
 mumps_func bad := r#"
 F(x)
@@ -159,6 +231,28 @@ F(x)
 mumps_func bad := r#"
 F(x)
  IF $ORDER(^a(x)) SET ^a(x)="y"
+"#
+
+/-- error: NEW without a variable is not in the fragment -/
+#guard_msgs in
+mumps_func bad := r#"
+F(x)
+ NEW
+ SET y=x
+"#
+
+/-- error: NEW with a list of excepted variables is not in the fragment -/
+#guard_msgs in
+mumps_func bad := r#"
+F(x)
+ NEW (x) SET y=x
+"#
+
+/-- error: NEW is for local variables, not for globals -/
+#guard_msgs in
+mumps_func bad := r#"
+F(x)
+ NEW ^a
 "#
 
 /-- error: unterminated string literal -/

@@ -1047,13 +1047,13 @@ again.
 literals, unsubscripted local variables, and concatenations $e_1\code{\_}e_2$, which build packed
 keys (\cref{sec:appointments}). Conditions are \code{\$DATA(\textasciicircum{}g(\ldots))},
 which holds when a value is stored at the node or below it, and negation. Commands are \code{SET}
-and \code{KILL} on globals, \code{SET} on locals, sequencing, and \code{IF $c_1$,\ldots,$c_n$
+and \code{KILL} on globals, \code{SET} and \code{NEW} on locals, sequencing, and \code{IF $c_1$,\ldots,$c_n$
 body}, which evaluates the conditions from left to right and stops at the first false one.
-\code{SET x=e,y=f} is a sequence. Functions are written in MUMPS notation inside Lean files and
+\code{SET x=e,y=f} is a sequence, and so is \code{NEW x,y}. Functions are written in MUMPS notation inside Lean files and
 parsed (\cref{sec:mumps-notation}), and they can be printed back as MUMPS code.
 
-The semantics is a function, \code{exec : Cmd → State → Outcome}, where a state has the database
-and the local variables. It models the two errors that the fragment can raise: reading an undefined
+The semantics is a function, \code{exec : Cmd → State → Outcome}, where a state has the database,
+the local variables, and the values that \code{NEW} has saved (\cref{sec:locals}). It models the two errors that the fragment can raise: reading an undefined
 local variable, and using the empty string as a subscript. An error stops the routine, and the
 effects before it persist, so the outcome carries the state in either case. A concatenation is
 undefined when either side is, so it raises the same errors as its operands. The function is
@@ -1107,7 +1107,31 @@ else. The proofs remain Lean proofs, which an AI assistant can be asked to write
 A function (\code{Func} in \code{MUMPS/Spec.lean}) is a label with formal parameters, such as
 \code{ADDCARD(c,k,a,t)}, and a body. It is called with \code{DO} or \code{\$\$}. Calling it binds
 the formals to the arguments over the caller's local variables and runs the body
-(\code{Func.call}).
+(\code{Func.call}). At the end the formals have the values that they had in the caller, as in MUMPS.
+
+\paragraph{Local variables.}
+\label{sec:locals}
+MUMPS has no declarations of local variables. A function sees the variables of its caller, and
+\code{SET x=e} changes the caller's \code{x} if there is one. \code{NEW x} prevents this. It saves the
+value of \code{x} and makes \code{x} undefined, and the \code{QUIT} of the function gives \code{x} its old
+value back:
+\begin{lean}
+| .newLocal x, s => .ok { s with loc := s.loc.update x none, saved := (x, s.loc x) :: s.saved }
+\end{lean}
+\code{State.leave} restores the saved values at the end of a call, the latest first, so a variable that was
+saved twice ends with the value that it had in the caller. An \code{IF} does not end the scope of a
+\code{NEW}. \code{NEW} without arguments and \code{NEW (x)}, which save all variables or all but
+\code{x}, are not in the fragment.
+
+A specification is about the database, so a function that forgets a \code{NEW} can still meet it. A
+separate check finds the omission (\code{MUMPS/Locals.lean}). \code{f.leaks} lists the variables that
+\code{f} may set although they are not parameters and no \code{NEW} came before, and if there are none, a
+call changes no variable of its caller:
+\begin{lean}
+theorem Func.call_loc (hf : f.leaks = []) (h : f.call args glo L = .ok s) : s.loc = L
+\end{lean}
+The premise is proven by \code{decide}. The check is conservative: a \code{NEW} in the body of an
+\code{IF} counts only in that body.
 
 \paragraph{Specifications.}
 A specification of a function, relative to a schema (\code{FuncSpec}), gives sorts to some of the
@@ -1155,7 +1179,8 @@ Two choices in this definition matter in practice.
   scopes local variables dynamically, however, so a function can read a variable of its caller.
   To stay sound, the statement quantifies over all of the caller's local variables $L$. A function
   that depends on one of them cannot be proven to meet any case that does not determine it, which
-  no case can.
+  no case can. A case also promises nothing about the caller's variables after the call; that is the
+  subject of \code{Func.call\_loc} above.
 \item \emph{Parameter sorts are part of the specification, not of the function.} MUMPS has no
   types, and a function may well be called with an empty string. The sort \code{str+} of a
   parameter only says that such a call has no guarantee. It replaces a condition $x\code{'=""}$ in
@@ -1219,8 +1244,8 @@ the quotes of MUMPS string literals need no escape.
 \paragraph{The notation.}
 A function is a label line \code{NAME(p$_1$,\ldots,p$_n$)}, followed by lines that are indented
 further, as in MUMPS. Each line holds commands separated by spaces: \code{SET} (with several
-arguments, on globals and locals), \code{KILL} on globals, and \code{IF}, which takes the rest of
-its line as its body. The abbreviations \code{S}, \code{K}, \code{I}, \code{Q} and \code{\$D}, and
+arguments, on globals and locals), \code{KILL} on globals, \code{NEW} on locals, and \code{IF}, which takes the rest of
+its line as its body. The abbreviations \code{S}, \code{K}, \code{N}, \code{I}, \code{Q} and \code{\$D}, and
 lower case, are accepted. A final \code{QUIT} alone on the last line is optional. In a string
 literal, \code{""} stands for \code{"}. An expression is a literal, a variable, or a
 concatenation \code{e\_f}, which associates to the left, as in MUMPS. Parentheses group, and the

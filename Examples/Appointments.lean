@@ -239,12 +239,14 @@ end Read
 
 /-! ## Booking a slot
 
-`BOOK` builds the slot from its pieces with the concatenation operator `_`. -/
+`BOOK` builds the slot from its pieces with the concatenation operator `_`. It keeps the slot in the local
+variable `s`, and `NEW s` saves the value that `s` may have in the caller (`book_locals`). -/
 
 /-- Book the slot of the clinic `c` on the day `d` at the time `t` for the party `p`, if it is
 free. -/
 mumps_func book := r#"
 BOOK(c,d,t,p)
+ NEW s
  SET s=c_"^"_d_"^"_t
  IF '$DATA(^appts(s)) SET ^appts(s,"party")=p SET ^byParty(p,s)="*"
  QUIT
@@ -432,6 +434,12 @@ theorem book_meets : book.Meets Clinic bookSpec := by
   · exact booked_holds
   · exact taken_holds
 
+/-- `BOOK` does not change the local variables of its caller. Without `NEW s`, `book.leaks` would be
+`["s"]`: the caller's `s` would be the slot after the call. -/
+theorem book_locals {args : List String} {glo : Instance} {L : Locals} {s' : State}
+    (h : book.call args glo L = .ok s') : s'.loc = L :=
+  Func.call_loc (by decide) h
+
 /-! ## Cancelling an appointment -/
 
 /-- Cancel the appointment in the slot `s`, which the party `p` booked. -/
@@ -551,6 +559,7 @@ The specifications print with the names of their sorts. -/
 
 /--
 info: BOOK(c,d,t,p)
+ NEW s
  SET s=c_"^"_d_"^"_t
  IF '$DATA(^appts(s)) SET ^appts(s,"party")=p SET ^byParty(p,s)="*"
  QUIT
