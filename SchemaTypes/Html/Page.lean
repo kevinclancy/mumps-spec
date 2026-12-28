@@ -47,14 +47,16 @@ where
     | [] => ""
 
 /-- The lines of a comment as paragraphs. Lines that are indented by two spaces or more, such as a
-list of flags, keep their layout. An empty line or a bullet begins a paragraph, and so does a line
+list of flags, keep their layout, a row each. An empty line or a bullet begins a paragraph, and so does a line
 such as `Types:` after the end of a sentence. -/
 def commentHtml (lines : List String) : String :=
   let flush (out : String) (pre : Bool) : List String → String
     | [] => out
     | ls =>
       let ls := ls.reverse
-      if pre then out ++ "<pre>" ++ inlineHtml ("\n".intercalate (ls.map (dropSpaces 2))) ++ "</pre>"
+      if pre then
+        let rows := ls.map fun l => tag "span" "row" (inlineHtml (dropSpaces 2 l))
+        out ++ "<pre>" ++ "".intercalate rows ++ "</pre>"
       else out ++ "<p>" ++ inlineHtml (" ".intercalate ls) ++ "</p>"
   let headsList (l : String) (before : List String) : Bool :=
     l.endsWith ":" && (before.head?.map (·.endsWith ".")).getD false

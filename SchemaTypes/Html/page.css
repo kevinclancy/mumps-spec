@@ -50,6 +50,8 @@ span[data-s].var[id], span[data-s].key[id] { font-weight: inherit; }
 .text { border-top: 1px solid var(--line); margin-top: .5rem; padding-top: .5rem; }
 .text p { margin: 0 0 .4rem; }
 .text p:last-child { margin-bottom: 0; }
-.text pre { margin: 0 0 .4rem; font-size: .82rem; overflow-x: auto; }
+.text pre { margin: 0 0 .4rem; font-size: .82rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* a long row, such as a flag and its meaning, continues below the meaning */
+.text .row { display: block; padding-left: 3ch; text-indent: -3ch; }
 .text pre code { font-size: inherit; }
 .text .from { color: var(--dim); font-size: .8rem; }

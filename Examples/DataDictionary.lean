@@ -169,8 +169,7 @@ schema FileManDD :=
   --   `R`  the field is required
   --   `M`  the user is asked for another entry after each one (only in a multiple)
   --   `*`  a screen restricts the codes that may be chosen (with `S`)
-  --   `'`  no new entries in the other file; it means something only for a pointer, but a few other
-  --        fields have it
+  --   `'`  no effect: FileMan reads it only for pointers, but three free-text fields have it
   --   `X`  the definition may not be edited, because its input transform was edited by hand
   --   `I`  the value may not be edited
   --   `O`  the field has an output transform, M code that changes how the value is shown
