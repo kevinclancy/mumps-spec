@@ -53,7 +53,7 @@ The contravariant call \code{κ₁.ge κ₂} recurses on \code{κ₁}, a subterm
 
 \paragraph{Subsorting and entailment.}
 \code{StrSort.le} tries every subsorting rule whose conclusion fits, and recurses on a bound on
-the size of the two sorts, because the rules for unions and \code{without} recurse into either sort
+the size of the two sorts, because the rules for unions, \code{without} and \code{from} recurse into either sort
 (\cref{sec:sorts-checking}). On the sorts of the specification and $\strplus$ it is a table:
 everything is below $\str$, $\strplus$ is below itself, and a literal is below itself and, if it
 is not empty, below $\strplus$. \code{StrSort.wf} decides the formation of string sorts.

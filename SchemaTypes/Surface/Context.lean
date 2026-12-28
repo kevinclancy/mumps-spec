@@ -91,9 +91,9 @@ def Atom.sortIn (Δ : PCtx) (Ω : Ctx) : Atom → Option IdxSort
   | .var i => Ω.lookup i
   | .glob i => (Δ.sig? i).map .pred
   | .lit s => some (.str (.lit s))
-  | .proj e b a =>
+  | .proj e s =>
     match e.sortIn Δ Ω with
-    | some (.str c) => (c.proj b a).map .str
+    | some (.str c) => (c.proj s).map .str
     | _ => none
 
 /-- Shift a kind context past one new index binder. -/

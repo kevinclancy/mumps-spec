@@ -62,7 +62,7 @@ def Seg.inst (ts : List String) : List Seg → List String
 def renameAtom (f : Nat → Nat) : NAtom → NAtom
   | .key ℓ => .key (f ℓ)
   | .lit s => .lit s
-  | .proj a before after => .proj (renameAtom f a) before after
+  | .proj a s => .proj (renameAtom f a) s
 
 /-- Rename the keys of an application. -/
 def renameApp (f : Nat → Nat) (a : NApp) : NApp := ⟨a.pred, a.args.map (renameAtom f)⟩
@@ -84,7 +84,7 @@ theorem renameApp_holds {ρ : Interp} {ts : List String} {n : Nat} (hn : ts.leng
   funext x
   induction x with
   | lit s => rfl
-  | proj a b f ih =>
+  | proj a b ih =>
     simp only [Function.comp_apply] at ih
     simp only [Function.comp_apply, renameAtom, NAtom.str_proj, ih]
   | key ℓ =>
@@ -169,16 +169,15 @@ theorem chooseFam_eq {s : StrSort} {Fs pre post : List (Family NApp NTy)} {F : F
 /-- The keys of the family `F` are not among the labels `ls`, nor keys of the families
 `others`. -/
 def exclusive (ls : List String) (others : List (Family NApp NTy)) (F : Family NApp NTy) : Bool :=
-  ls.all (fun l => F.c.disc.disjoint (.exact l.toList)) &&
-    others.all (fun G => G.c.disc.disjoint F.c.disc)
+  ls.all (fun l => F.c.apart (.lit l)) && others.all (fun G => G.c.apart F.c)
 
 theorem exclusive_sound {ls : List String} {others : List (Family NApp NTy)} {F : Family NApp NTy}
     (h : exclusive ls others F = true) {t : String} (ht : F.c.Admits t) :
     t ∉ ls ∧ ∀ G ∈ others, ¬ G.c.Admits t := by
   simp only [exclusive, Bool.and_eq_true, List.all_eq_true] at h
   refine ⟨fun hl => ?_, fun G hG hGt => ?_⟩
-  · exact Disc.disjoint_sound (h.1 t hl) ht.disc (rfl : (Disc.exact t.toList).Sat t.toList)
-  · exact Disc.disjoint_sound (h.2 G hG) hGt.disc ht.disc
+  · exact StrSort.apart_sound (h.1 t hl) ht (.lit rfl)
+  · exact StrSort.apart_sound (h.2 G hG) hGt ht
 
 /-- A key of a family that is exclusive in its node satisfies the guards of that family. -/
 theorem key_of_exclusive {ρ : Interp} {keys : List String} {t : String}

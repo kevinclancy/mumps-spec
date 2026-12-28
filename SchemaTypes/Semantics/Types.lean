@@ -73,7 +73,11 @@ inductive StrSort.Matches : StrSort → List Char → Prop
   | tuple : StrSort.Matches c l₁ → StrSort.Matches (.tuple y e r) l₂ → l = l₁ ++ δ :: l₂ →
       StrSort.Matches (.tuple x c ((δ, y, e) :: r)) l
   | union : a ∈ alts → StrSort.Matches a l → StrSort.Matches (.union alts) l
+  /-- A number, and what follows it. -/
+  | numTuple : isCanon pos l₁ = true → StrSort.Matches c l₂ → l = l₁ ++ l₂ →
+      StrSort.Matches (.numTuple x pos y c) l
   | without : StrSort.Matches c l → (∀ ch ∈ cs, ch ∉ l) → StrSort.Matches (.without c cs) l
+  | only : StrSort.Matches c l → (∀ ch ∈ l, ch ∈ cs) → StrSort.Matches (.only c cs) l
 
 /-- The strings of a string sort. -/
 def StrSort.Admits (c : StrSort) (s : String) : Prop := c.Matches s.toList
@@ -116,14 +120,34 @@ theorem projStr_projStr (ds ds' : List Char) (after : Option Char) (s : String) 
     projStr ds' after (projStr ds none s) = projStr (ds ++ ds') after s := by
   simp [projStr, upTo, skipPast_append]
 
+/-- The number at the beginning of `s`, which MUMPS computes with a unary `+`. -/
+def plusStr (s : String) : String := String.ofList (numHead s.toList)
+
+/-- What follows the number at the beginning of `s`: `$EXTRACT(s,$LENGTH(+s)+1,$LENGTH(s))`. -/
+def afterNumStr (s : String) : String := String.ofList (numRest s.toList)
+
+/-- The characters of the field at a slot of the string `l`. -/
+def Slot.read : Slot → List Char → List Char
+  | .piece before after, l => upTo after (skipPast before l)
+  | .num, l => numHead l
+  | .rest, l => numRest l
+
+/-- The field at a slot of the string `s`. -/
+def Slot.str (f : Slot) (s : String) : String := String.ofList (f.read s.toList)
+
+@[simp] theorem Slot.str_piece (before : List Char) (after : Option Char) (s : String) :
+    (Slot.piece before after).str s = projStr before after s := rfl
+@[simp] theorem Slot.str_num (s : String) : Slot.num.str s = plusStr s := rfl
+@[simp] theorem Slot.str_rest (s : String) : Slot.rest.str s = afterNumStr s := rfl
+
 /-- The value of an atom. -/
 def Atom.val (ρ : Interp) (η : Env) : Atom → Option Val
   | .var i => η[i]?
   | .glob i => some (.rel (ρ.get i))
   | .lit s => some (.str s)
-  | .proj e before after =>
+  | .proj e f =>
     match e.val ρ η with
-    | some (.str s) => some (.str (projStr before after s))
+    | some (.str s) => some (.str (f.str s))
     | _ => none
 
 /-- The strings denoted by a list of atoms, if they all denote strings. -/
@@ -433,10 +457,10 @@ def Schema.Conforms (S : Schema) (ρ : Interp) (I : Instance) : Prop := Ty.Mem �
 @[simp] theorem Atom.val_glob (ρ : Interp) (η : Env) (i : Nat) :
     (Atom.glob i).val ρ η = some (.rel (ρ.get i)) := rfl
 @[simp] theorem Atom.val_lit (ρ : Interp) (η : Env) (s : String) : (Atom.lit s).val ρ η = some (.str s) := rfl
-@[simp] theorem Atom.val_proj (ρ : Interp) (η : Env) (e : Atom) (b : List Char) (a : Option Char) :
-    (Atom.proj e b a).val ρ η =
+@[simp] theorem Atom.val_proj (ρ : Interp) (η : Env) (e : Atom) (f : Slot) :
+    (Atom.proj e f).val ρ η =
       match e.val ρ η with
-      | some (.str s) => some (.str (projStr b a s))
+      | some (.str s) => some (.str (f.str s))
       | _ => none := rfl
 
 @[simp] theorem Atom.strs_nil (ρ : Interp) (η : Env) : Atom.strs ρ η [] = some [] := rfl

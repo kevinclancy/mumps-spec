@@ -72,6 +72,8 @@ lists of characters (\code{StrSort.Matches}, \cref{sec:sorts-semantics}):
 \sem{\tcons{c}{\delta}{t}}_{\rho;\eta} & = & \{ s\,\delta\,s' \mid s \in \sem{c}_{\rho;\eta},\ s' \in \sem{t}_{\rho;\eta} \} \\
 \sem{(c_1 \mid \cdots \mid c_n)}_{\rho;\eta} & = & \textstyle\bigcup_i \sem{c_i}_{\rho;\eta} \\
 \sem{\without{c}{D}}_{\rho;\eta} & = & \{ s \in \sem{c}_{\rho;\eta} \mid \text{no character of } D \text{ occurs in } s \} \\
+\sem{\from{c}{D}}_{\rho;\eta} & = & \{ s \in \sem{c}_{\rho;\eta} \mid \text{every character of } s \text{ is in } D \} \\
+\sem{\ntup{p}{c}}_{\rho;\eta} & = & \{ s\,s' \mid s \in \sem{p}_{\rho;\eta},\ s' \in \sem{c}_{\rho;\eta} \} \qquad (p \in \{\num, \pos\}) \\
 \sem{\pred{(a_1 : c_1, \ldots, a_n : c_n \mid \overline{\alpha})}}_{\rho;\eta} & = &
   \{ R \mid \forall \overline{t} \in \textstyle\prod_i \sem{c_i}.\ \ \overline{t} \in R \Rightarrow \rho; \eta, \overline{t} \models \overline{\alpha} \}
 \end{array}

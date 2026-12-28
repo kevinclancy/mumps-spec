@@ -36,25 +36,28 @@ applications. The rules recurse into either sort or into both, so the recursion 
 def StrSort.leN : Nat → StrSort → StrSort → Bool
   | 0, _, _ => false
   | n + 1, c, d =>
-    -- the rules for the shape of `d`: `C-Str`, `C-StrPlus`, `C-Num`, `C-UnionR`, `C-WithoutR`
+    -- the rules for the shape of `d`: `C-Str`, `C-StrPlus`, `C-Num`, `C-UnionR`, `C-WithoutR`,
+    -- `C-FromR`
     (match d with
      | .str => true
      | .strPlus => c.nonempty
      | .num pos => c.numeric pos
      | .union alts => alts.any (StrSort.leN n c)
      | .without d' cs => StrSort.leN n c d' && cs.all (fun ch => !c.chars ch)
+     | .only d' cs => StrSort.leN n c d' && c.within cs
      | _ => false) ||
-    -- the rules for the shape of `c`: `C-UnionL`, `C-WithoutL`
+    -- the rules for the shape of `c`: `C-UnionL`, `C-WithoutL`, `C-FromL`
     (match c with
      | .union alts => alts.all (fun a => StrSort.leN n a d)
-     | .without c' _ => StrSort.leN n c' d
+     | .without c' _ | .only c' _ => StrSort.leN n c' d
      | _ => false) ||
-    -- the rules for both: `C-Lit`, `C-Field`, `C-Tuple`
+    -- the rules for both: `C-Lit`, `C-Field`, `C-Tuple`, `C-NumTuple`
     (match c, d with
      | .lit s, .lit t => decide (s = t)
      | .tuple _ c₀ [], .tuple _ d₀ [] => StrSort.leN n c₀ d₀
      | .tuple _ c₀ ((δ, y, c₁) :: r), .tuple _ d₀ ((δ', y', d₁) :: r') =>
        decide (δ = δ') && StrSort.leN n c₀ d₀ && StrSort.leN n (.tuple y c₁ r) (.tuple y' d₁ r')
+     | .numTuple _ p _ c', .numTuple _ q _ d' => (!q || p) && StrSort.leN n c' d'
      | _, _ => false)
 
 /-- Decides `c ≤ d`. -/
@@ -67,8 +70,9 @@ mutual
 def StrSort.wf : StrSort → Bool
   | .str | .strPlus | .lit _ | .num _ => true
   | .tuple _ c rest => c.wf && StrSort.wfRest c rest
-  | .union alts => StrSort.wfAll alts && StrSort.allDisjoint alts
-  | .without c _ => c.wf
+  | .numTuple _ _ _ c => c.wf && c.endsNum
+  | .union alts => StrSort.wfAll alts && StrSort.allApart alts
+  | .without c _ | .only c _ => c.wf
 /-- `wf`, for the fields of a tuple after the field `c`. -/
 def StrSort.wfRest : StrSort → List (Char × String × StrSort) → Bool
   | _, [] => true
@@ -112,7 +116,11 @@ def StrSort.wfProblem : StrSort → Option String
   | .str | .strPlus | .lit _ | .num _ => none
   | .tuple x c rest => c.wfProblem <|> StrSort.wfProblemRest x c rest
   | .union alts => StrSort.wfProblemAll alts <|> StrSort.disjointProblem alts
-  | .without c _ => c.wfProblem
+  | .numTuple x _ y c => c.wfProblem <|>
+    (numContinue.find? c.first).map fun ch =>
+      s!"the field {y} of sort {Pretty.ppStrSort c} may begin with {Pretty.ppChar ch}, so it is \
+        not clear where the number {x} before it ends"
+  | .without c _ | .only c _ => c.wfProblem
 def StrSort.wfProblemRest : String → StrSort → List (Char × String × StrSort) → Option String
   | _, _, [] => none
   | x, c, (δ, y, e) :: r =>
@@ -123,15 +131,15 @@ def StrSort.wfProblemRest : String → StrSort → List (Char × String × StrSo
 def StrSort.wfProblemAll : List StrSort → Option String
   | [] => none
   | a :: r => a.wfProblem <|> StrSort.wfProblemAll r
-/-- The first two alternatives of a union whose discriminators are not disjoint. -/
+/-- The first two alternatives of a union that are not apart. -/
 def StrSort.disjointProblem : List StrSort → Option String
   | [] => none
   | a :: r =>
-    match r.find? (fun b => !a.disc.disjoint b.disc) with
+    match r.find? (fun b => !a.apart b) with
     | some b =>
       some s!"the alternatives {Pretty.ppStrSort a} and {Pretty.ppStrSort b} of a union may \
-        admit the same string ({a.disc.overlap b.disc}), so a union is not discriminated by \
-        prefixes"
+        admit the same string ({a.disc.overlap b.disc}), and neither has a character that the other \
+        excludes"
     | none => StrSort.disjointProblem r
 end
 
@@ -321,7 +329,7 @@ def StrSort.allSeparate : List StrSort → Bool
 def StrSort.separateProblem (cs : List StrSort) : String :=
   let all := cs.zipIdx.flatMap fun (c, i) => c.alternatives.map (·, i)
   let clashes := all.flatMap fun (a, i) => all.filterMap fun (b, j) =>
-    if i < j && !a.disc.disjoint b.disc then
+    if i < j && !a.apart b then
       some s!"those for {ppStrSort a} and {ppStrSort b} may both apply ({a.disc.overlap b.disc})"
     else none
   clashes.headD "two branches may both apply"
@@ -339,7 +347,7 @@ def checkClause (Δ : PCtx) (Ω : Ctx) : Clause → Except String Unit
     | none => throw s!"unbound index variable {Ω.ppAtom Δ e} in a case"
     checkStrSorts (bs.map (·.c))
     ensure (StrSort.allSeparate (bs.map (·.c))) s!"the branches of the case on {Ω.ppAtom Δ e} \
-      are not told apart by prefixes: {StrSort.separateProblem (bs.map (·.c))}"
+      are not told apart: {StrSort.separateProblem (bs.map (·.c))}"
     checkBranches Δ Ω bs
 /-- Decides `Δ; Ω ⊢ ψ₁, …, ψₖ clauses`. -/
 def checkClauses (Δ : PCtx) (Ω : Ctx) : List Clause → Except String Unit
@@ -366,13 +374,13 @@ def checkRoot (Δ : PCtx) (Ω : Ctx) (loc : String) :
 /-- Decides whether the key families `Fs` are told apart from the labels `ls` and from each other
 by their key sorts (`Family.Separate`). -/
 def Family.separate {G α : Type} (ls : List String) (Fs : List (Family G α)) : Bool :=
-  Fs.all (fun F => ls.all fun l => F.c.disc.disjoint (.exact l.toList)) &&
-    StrSort.allDisjoint (Fs.map (·.c))
+  Fs.all (fun F => ls.all fun l => F.c.apart (.lit l)) &&
+    StrSort.allApart (Fs.map (·.c))
 
 /-- The first two of the key families `Fs` whose key sorts may share a string. -/
 def Family.clash {G α : Type} : List (Family G α) → Option (Family G α × Family G α)
   | [] => none
-  | F :: Fs => ((Fs.find? fun G => !F.c.disc.disjoint G.c.disc).map (F, ·)) <|> Family.clash Fs
+  | F :: Fs => ((Fs.find? fun G => !F.c.apart G.c).map (F, ·)) <|> Family.clash Fs
 
 /-- Why the key families `Fs` are not separate, for error messages. The label of an optional field
 is described like that of a field. -/
@@ -380,7 +388,7 @@ def Family.separateProblem {G α : Type} (ls : List String) (Fs : List (Family G
   let admits (F : Family G α) (l : String) :=
     s!"the key sort {Pretty.ppStrSort F.c} of the key family over {F.x} admits the label {l.quote}"
   let labelClash := Fs.findSome? fun F =>
-    (ls.find? fun l => !F.c.disc.disjoint (.exact l.toList)).map (admits F)
+    (ls.find? fun l => !F.c.apart (.lit l)).map (admits F)
   match labelClash, Family.clash Fs with
   | some msg, _ => msg
   | none, some (F, G) =>

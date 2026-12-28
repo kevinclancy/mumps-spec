@@ -26,6 +26,9 @@ The grammar follows `Parser.fsy` of the F# implementation (and Table 2 of
   tuple, `x.ℓ`;
 * string sorts include the sorts of the SchemaTypes2 implementation: character-delimited tuples
   `tuple '|' { a : c₁, b : c₂ }`, prefix-discriminated unions `(c₁ | c₂)`, and `(c without 'd')`.
+  Two more sorts describe strings such as `RP200'X`: `(c from 'R', 'I')`, the strings of `c` made of
+  those characters only, and `tuple + { n : num, x : c }`, a number followed directly by a string.
+  `tagged "E" { x : c }` is a fixed string followed by a string of `c`; it is short for a tuple.
   A schema may begin with sort definitions `sort X = c`, which name a string sort for the rest of
   the schema. The elaborator expands each name to its definition; the abstract syntax has no
   sort names.
@@ -79,6 +82,9 @@ declare_syntax_cat st_tfield (behavior := symbol)
 /-- The excluded characters of a `without` sort, `without 'd₁', …, 'dₖ'`. A category of its own,
 so that `without` is the first atom of a production and not a reserved word of Lean. -/
 declare_syntax_cat st_without (behavior := symbol)
+/-- The allowed characters of a `from` sort, `from 'd₁', …, 'dₖ'`. A category of its own, like
+`st_without`. -/
+declare_syntax_cat st_from (behavior := symbol)
 /-- Sort definitions, `sort X = c`. -/
 declare_syntax_cat st_sortdef (behavior := symbol)
 /-- A `predicates` block, `predicates P₁ S₁ … Pₙ Sₙ end`. A category of its own, so that
@@ -101,15 +107,26 @@ syntax ident : st_strsort
 every two fields, or `tuple { x₁ : c₁ : 'δ₁', …, xₙ : cₙ }` with a delimiter after each field but the
 last. -/
 syntax "tuple " (char)? "{" st_tfield,+ "}" : st_strsort
-/-- A prefix-discriminated union `(c₁ | … | cₙ)` of two or more sorts. -/
+/-- A number and what follows it, `tuple + { x : num, y : c }` or `tuple + { x : pos, y : c }`, without
+a delimiter between them. It is named after the operator that reads the number, a unary `+`. -/
+syntax "tuple " "+" "{" st_tfield,+ "}" : st_strsort
+/-- The tag `s` followed directly by a string of sort `c`, `tagged "s" { x : c }`. It is short for the
+tuple `tuple { _ : "" : 'δ₁', …, _ : "" : 'δₖ', x : c }`, where `δ₁ … δₖ` are the characters of `s`: each
+is a delimiter after an empty field without a name. -/
+syntax "tagged " str "{" st_tfield,+ "}" : st_strsort
+/-- A discriminated union `(c₁ | … | cₙ)` of two or more sorts. -/
 syntax "(" st_strsort " | " sepBy1(st_strsort, " | ") ")" : st_strsort
-/-- A prefix-discriminated union written with a leading bar, `(| c₁ | … | cₙ)`, which may have a
+/-- A discriminated union written with a leading bar, `(| c₁ | … | cₙ)`, which may have a
 single alternative. -/
 syntax "(" " | " sepBy1(st_strsort, " | ") ")" : st_strsort
 /-- The strings of sort `c` that contain none of the characters `d₁, …, dₖ`,
 `(c without 'd₁', …, 'dₖ')`. -/
 syntax "(" st_strsort st_without ")" : st_strsort
 syntax "without " char,+ : st_without
+/-- The strings of sort `c` that contain only the characters `d₁, …, dₖ`, in any order and number,
+`(c from 'd₁', …, 'dₖ')`. -/
+syntax "(" st_strsort st_from ")" : st_strsort
+syntax "from " char,+ : st_from
 
 syntax ident " : " st_strsort (" : " char)? : st_tfield
 

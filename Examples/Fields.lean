@@ -173,7 +173,7 @@ info: {
 #eval IO.println Renamed.showNormalForm
 
 /-- The fact behind this (`StrSort.Le.proj`): a subsort has the fields of its supersorts. -/
-example : ∃ c, Renamed.D.proj ['^'] none = some c ∧ c ≤ .str :=
+example : ∃ c, Renamed.D.proj (.piece ['^'] none) = some c ∧ c ≤ .str :=
   StrSort.Le.proj (c := Renamed.D) (d := Renamed.E) (by decide) (by decide)
 
 /-! ## Errors -/

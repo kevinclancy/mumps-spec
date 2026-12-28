@@ -51,7 +51,8 @@ def ppChar (c : Char) : String := c.quote
 mutual
 /-- A string sort. A tuple whose delimiters are all the same is printed with one delimiter after
 `tuple`; otherwise each field but the last is followed by its delimiter. A union with fewer than
-two alternatives is printed with a leading `|`, so that it is not read as parentheses. -/
+two alternatives is printed with a leading `|`, so that it is not read as parentheses. A tuple whose
+fields but the last are empty and anonymous is printed as the `tagged` sort that it stands for. -/
 def ppStrSort : StrSort → String
   | .str => "str"
   | .strPlus => "str+"
@@ -61,7 +62,10 @@ def ppStrSort : StrSort → String
     match rest with
     | [] => s!"tuple \{ {x} : {ppStrSort c} }"
     | (d, _, _) :: _ =>
-      if rest.all (·.1 == d) then
+      let tag := if x == "_" && c == .lit "" then ppTagRest rest else none
+      if let some (s, field) := tag then
+        s!"tagged {(String.ofList s).quote} \{ {field} }"
+      else if rest.all (·.1 == d) then
         s!"tuple {ppChar d} \{ {x} : {ppStrSort c}{ppTupleUniform rest} }"
       else s!"tuple \{ {x} : {ppStrSort c}{ppTupleFields rest} }"
   | .union alts =>
@@ -69,7 +73,17 @@ def ppStrSort : StrSort → String
     match alts with
     | [] | [_] => s!"(| {body})"
     | _ => s!"({body})"
+  | .numTuple x pos y c =>
+    s!"tuple + \{ {x} : {if pos then "pos" else "num"}, {y} : {ppStrSort c} }"
   | .without c cs => s!"({ppStrSort c} without {", ".intercalate (cs.map ppChar)})"
+  | .only c cs => s!"({ppStrSort c} from {", ".intercalate (cs.map ppChar)})"
+/-- If all later fields of a tuple but the last are empty and anonymous, the delimiters before the
+last field, which are the tag of a `tagged` sort, and that field. -/
+def ppTagRest : List (Char × String × StrSort) → Option (List Char × String)
+  | [] => none
+  | [(d, y, e)] => some ([d], s!"{y} : {ppStrSort e}")
+  | (d, y, e) :: r =>
+    if y == "_" && e == .lit "" then (ppTagRest r).map fun (s, field) => (d :: s, field) else none
 /-- The later fields of a tuple whose delimiters are all the same. -/
 def ppTupleUniform : List (Char × String × StrSort) → String
   | [] => ""
@@ -96,12 +110,15 @@ def varNames (vs : List Var) : List String := vs.map Var.name
 
 /-- The field `x.ℓ` of an atom that is printed as `x` and has the sort `c`, and the sort of the
 field. A field without a name, which the concrete syntax cannot write, is printed by its position. -/
-def ppProj (x : String) (c : Option StrSort) (before : List Char) (after : Option Char) :
-    String × Option StrSort :=
-  let name := match (c.map (·.slots)).getD [] |>.find? (fun s => s.2 == (before, after)) with
+def ppProj (x : String) (c : Option StrSort) (s : Slot) : String × Option StrSort :=
+  let name := match (c.map (·.slots)).getD [] |>.find? (fun s' => s'.2 == s) with
     | some (l, _) => l
-    | none => s!"#{before.length}"
-  (s!"{x}.{name}", c.bind (·.proj before after))
+    | none =>
+      match s with
+      | .piece before _ => s!"#{before.length}"
+      | .num => "#num"
+      | .rest => "#rest"
+  (s!"{x}.{name}", c.bind (·.proj s))
 
 /-- An atom, with its sort if it is known to be a string. A declared predicate whose name is also
 the name of a variable in scope is marked with `✝`; the printer renames its own binders away from
@@ -116,9 +133,9 @@ def ppAtomSort (G : List String) (names : List Var) : Atom → String × Option 
     let x := G.getD i s!"#g{i}"
     (if x ∈ varNames names then x ++ "✝" else x, none)
   | .lit s => (s.quote, some (.lit s))
-  | .proj e before after =>
+  | .proj e s =>
     let (x, c) := ppAtomSort G names e
-    ppProj x c before after
+    ppProj x c s
 
 def ppAtom (G : List String) (names : List Var) (e : Atom) : String := (ppAtomSort G names e).1
 
@@ -179,7 +196,7 @@ def ppKind (G : List String) (names : List Var) : Kind → String
 of the surface language. -/
 def reservedLabels : List String :=
   ["at", "by", "def", "do", "else", "end", "fun", "have", "if", "in", "let", "match", "prefix",
-    "infix", "notation", "open", "pred", "prf", "show", "sort", "str", "then", "true", "tuple",
+    "infix", "notation", "open", "pred", "prf", "show", "sort", "str", "then", "true", "tuple", "tagged",
     "type", "where", "with", "without", "predicates", "theorem", "import", "namespace", "section",
     "variable", "structure", "inductive", "instance", "class", "deriving", "mutual", "partial",
     "private", "protected", "universe", "from", "fun", "return", "for", "unless", "try", "catch",

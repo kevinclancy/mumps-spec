@@ -9,6 +9,9 @@ fractional part without trailing zeros. A number below one has no integer part: 
 * `isCanon pos l` decides whether `l` is a canonical number, and a positive one if `pos`. The sorts
   `num` and `pos` (`StrSort.num`) admit these strings. `isCanonPos_iff` states the grammar
   declaratively.
+* `numHead l` is the number at the beginning of `l`, which MUMPS reads with a unary `+`, and
+  `numRest l` is what follows it. If `l` is a canonical number followed by something that does not
+  begin with a digit or a point, `numHead l` is that number (`numHead_append`).
 * `isCanonPrefix pos l` decides whether `l` can be continued to such a number
   (`isCanonPrefix_iff`). The discriminator of the sorts uses it.
 
@@ -60,7 +63,54 @@ def isCanonPrefix (pos : Bool) (l : List Char) : Bool :=
 def isNumChar (pos : Bool) (ch : Char) : Bool :=
   ch.isDigit || ch == '.' || (!pos && ch == '-')
 
+/-- The characters of a canonical number, as a list (`mem_numChars`). -/
+def numChars (pos : Bool) : List Char :=
+  ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.'] ++ if pos then [] else ['-']
+
+/-- A character that may continue a number: a digit or a point. -/
+def isNumMid (ch : Char) : Bool := ch.isDigit || ch == '.'
+
+/-- The number at the beginning of `l`: a minus sign, if there is one, and the digits and points that
+follow. For a string that begins with a canonical number which is not followed by a digit, a point or
+an `E`, this is what a unary `+` computes in MUMPS: `+"200'X"` is `200`. (MUMPS reads `2E3` as 2000,
+and `+` normalizes a number that is not canonical, such as `007`.) -/
+def numHead : List Char → List Char
+  | [] => []
+  | c :: l => if c = '-' then c :: l.takeWhile isNumMid else (c :: l).takeWhile isNumMid
+
+/-- What follows the number at the beginning of `l`. In MUMPS, `$EXTRACT(s,$LENGTH(+s)+1,$LENGTH(s))`. -/
+def numRest (l : List Char) : List Char := l.drop (numHead l).length
+
 /-! ## Simple facts -/
+
+theorem isDigit_mem {ch : Char} (h : ch.isDigit = true) :
+    ch ∈ ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] := by
+  have hn : 48 ≤ ch.toNat ∧ ch.toNat ≤ 57 := by
+    simp only [Char.isDigit, Bool.and_eq_true, decide_eq_true_eq, ge_iff_le, UInt32.le_iff_toNat_le]
+      at h
+    exact h
+  have hc : ch = Char.ofNat ch.toNat := (Char.ofNat_toNat ch).symm
+  have : ch.toNat = 48 ∨ ch.toNat = 49 ∨ ch.toNat = 50 ∨ ch.toNat = 51 ∨ ch.toNat = 52 ∨
+      ch.toNat = 53 ∨ ch.toNat = 54 ∨ ch.toNat = 55 ∨ ch.toNat = 56 ∨ ch.toNat = 57 := by omega
+  rcases this with h | h | h | h | h | h | h | h | h | h <;> (rw [h] at hc; rw [hc]; decide)
+
+/-- `numChars` lists the characters of canonical numbers. -/
+theorem mem_numChars {pos : Bool} {ch : Char} : ch ∈ numChars pos ↔ isNumChar pos ch = true := by
+  constructor
+  · intro h
+    cases pos <;> simp only [numChars, List.mem_append, List.mem_cons, List.not_mem_nil, or_false,
+      ite_true, Bool.false_eq_true, ite_false] at h
+    · rcases h with (h | h | h | h | h | h | h | h | h | h | h) | h <;> subst h <;> decide
+    · rcases h with h | h | h | h | h | h | h | h | h | h | h <;> subst h <;> decide
+  · intro h
+    simp only [isNumChar, Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [numChars, List.mem_append]
+    rcases h with (h | rfl) | ⟨rfl, rfl⟩
+    · have := isDigit_mem h
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at this ⊢
+      left; rcases this with h | h | h | h | h | h | h | h | h | h <;> simp [h]
+    · left; decide
+    · right; decide
 
 theorem isCanon_nonempty {pos : Bool} {l : List Char} (h : isCanon pos l = true) : l ≠ [] := by
   rintro rfl
@@ -222,6 +272,64 @@ theorem isCanonPrefix_iff {pos : Bool} {q : List Char} :
       | nil => exact Or.inl rfl
       | cons c q => exact Or.inr ⟨hpos, Or.inr ⟨hhd, isCanonPos_prefix h⟩⟩
 
+theorem isCanonPrefix_mono {p q : Bool} (hpq : p = true → q = true) {l : List Char}
+    (h : isCanonPrefix q l = true) : isCanonPrefix p l = true := by
+  obtain ⟨t, ht⟩ := isCanonPrefix_iff.mp h
+  exact isCanonPrefix_iff.mpr ⟨t, isCanon_mono hpq ht⟩
+
+/-! ## The number at the beginning of a string -/
+
+/-- The canonical numbers: the positive ones, `0`, and the negations of the positive ones. -/
+theorem isCanon_iff {l : List Char} : isCanon false l = true ↔
+    isCanonPos l = true ∨ l = ['0'] ∨ ∃ m, l = '-' :: m ∧ isCanonPos m = true := by
+  cases l with
+  | nil => simp [isCanon]
+  | cons c l => simp [isCanon, and_assoc]
+
+theorem takeWhile_append_stop {p : Char → Bool} : ∀ {l₁ l₂ : List Char}, (∀ ch ∈ l₁, p ch = true) →
+    (∀ ch, l₂.head? = some ch → p ch = false) → (l₁ ++ l₂).takeWhile p = l₁
+  | [], [], _, _ => rfl
+  | [], c :: l₂, _, h => by simp [h c rfl]
+  | c :: l₁, l₂, h₁, h₂ => by
+    simp [h₁ c (List.mem_cons_self ..),
+      takeWhile_append_stop (fun ch hch => h₁ ch (List.mem_cons_of_mem _ hch)) h₂]
+
+/-- A canonical number is read back from the beginning of a string, if what follows it does not begin
+with a digit or a point. -/
+theorem numHead_append {pos : Bool} {l₁ l₂ : List Char} (h : isCanon pos l₁ = true)
+    (h₂ : ∀ ch, l₂.head? = some ch → isNumMid ch = false) : numHead (l₁ ++ l₂) = l₁ := by
+  have hmid : ∀ {l : List Char}, isCanonPos l = true → ∀ ch ∈ l, isNumMid ch = true := by
+    intro l h ch hch
+    rcases isCanonPos_chars h ch hch with h | h <;> simp [isNumMid, h]
+  have hpos : ∀ {l : List Char}, isCanonPos l = true → numHead (l ++ l₂) = l := by
+    intro l h
+    cases l with
+    | nil => simp [isCanonPos] at h
+    | cons c l =>
+      have hc : c ≠ '-' := by
+        rintro rfl; have := hmid h '-' (List.mem_cons_self ..); revert this; decide
+      have := takeWhile_append_stop (hmid h) h₂
+      simpa only [numHead, List.cons_append, ite_eq_right hc] using this
+  rcases isCanon_iff.mp (isCanon_mono (p := false) (by simp) h) with hm | rfl | ⟨m, rfl, hm⟩
+  · exact hpos hm
+  · exact takeWhile_append_stop (l₁ := ['0']) (by decide) h₂
+  · simp only [numHead, List.cons_append, ite_true]
+    rw [takeWhile_append_stop (hmid hm) h₂]
+
+theorem numRest_append {pos : Bool} {l₁ l₂ : List Char} (h : isCanon pos l₁ = true)
+    (h₂ : ∀ ch, l₂.head? = some ch → isNumMid ch = false) : numRest (l₁ ++ l₂) = l₂ := by
+  simp [numRest, numHead_append h h₂]
+
+theorem numHead_sublist : ∀ l : List Char, (numHead l).Sublist l
+  | [] => List.Sublist.refl _
+  | c :: l => by
+    simp only [numHead]
+    split
+    · exact (List.takeWhile_sublist _).cons_cons _
+    · exact List.takeWhile_sublist _
+
+theorem numRest_sublist (l : List Char) : (numRest l).Sublist l := List.drop_sublist ..
+
 /-! ## The grammar -/
 
 theorem isFrac_iff : ∀ {l : List Char}, isFrac l = true ↔
@@ -305,13 +413,6 @@ theorem isCanonPos_iff {l : List Char} : isCanonPos l = true ↔
           exact .inl ⟨h.1 ▸ ⟨hd, hd0⟩, ip, [], hip', .inl ⟨rfl, h.2⟩⟩
         · simp only [List.cons_append, List.cons.injEq] at h
           exact .inl ⟨h.1 ▸ ⟨hd, hd0⟩, ip, fp, hip', .inr ⟨h₁, h.2⟩⟩
-
-/-- The canonical numbers: the positive ones, `0`, and the negations of the positive ones. -/
-theorem isCanon_iff {l : List Char} : isCanon false l = true ↔
-    isCanonPos l = true ∨ l = ['0'] ∨ ∃ m, l = '-' :: m ∧ isCanonPos m = true := by
-  cases l with
-  | nil => simp [isCanon]
-  | cons c l => simp [isCanon, and_assoc]
 
 theorem isCanon_true {l : List Char} : isCanon true l = isCanonPos l := by simp [isCanon]
 

@@ -29,6 +29,7 @@ It provides the following commands:
 
 namespace SchemaTypes.Surface
 
+deriving instance Lean.ToExpr for Slot
 deriving instance Lean.ToExpr for Atom
 deriving instance Lean.ToExpr for PredApp
 deriving instance Lean.ToExpr for Formula
@@ -108,9 +109,9 @@ def resolveField (x : Ident) (s : String) (e : Atom) (c : Option StrSort) (ℓ :
     CoreM (Atom × Option StrSort) := do
   let some c := c | throwErrorAt x "'{s}' is a predicate, so it has no field '{ℓ}'"
   match c.slots.lookup ℓ with
-  | some (before, after) => return (.proj e before after, c.proj before after)
+  | some f => return (.proj e f, c.proj f)
   | none =>
-    let fields := c.slots.map Prod.fst
+    let fields := (c.slots.map Prod.fst).filter (· != anonName)
     let which := if fields.isEmpty then "which is not a sort of tuples"
       else s!"whose fields are {", ".intercalate fields}"
     throwErrorAt x "'{s}' has no field '{ℓ}': its sort is {Pretty.ppStrSort c}, {which}"
@@ -180,7 +181,50 @@ partial def elabStrSort (sc : Scope) : TSyntax `st_strsort → CoreM StrSort
     | `(st_without| without $ds,*) =>
       return .without (← elabStrSort sc c) (ds.getElems.toList.map (·.getChar))
     | stx => throwErrorAt stx "unexpected excluded characters"
+  | `(st_strsort| ( $c $w:st_from )) =>
+    match w with
+    | `(st_from| from $ds,*) =>
+      return .only (← elabStrSort sc c) (ds.getElems.toList.map (·.getChar))
+    | stx => throwErrorAt stx "unexpected allowed characters"
+  | stx@`(st_strsort| tuple + { $fs,* }) => elabNumTuple sc stx fs.getElems.toList
+  | stx@`(st_strsort| tagged $s:str { $fs,* }) => elabTagged sc stx s fs.getElems.toList
   | stx => throwErrorAt stx "unexpected string sort"
+
+/-- A tag and what follows it, `tagged "s" { x : c }`: a tuple in which each character of `s` is the
+delimiter after an empty, anonymous field. -/
+partial def elabTagged (sc : Scope) (stx : TSyntax `st_strsort) (s : StrLit)
+    (fs : List (TSyntax `st_tfield)) : CoreM StrSort := do
+  let [f] := fs
+    | throwErrorAt stx "'tagged' has one field, which is what follows the tag; for more fields, give \
+        it the sort of a tuple"
+  let (x, c) ← match f with
+    | `(st_tfield| $x:ident : $c) => pure (x, ← elabStrSort sc c)
+    | `(st_tfield| $_:ident : $_ : $e:char) =>
+      throwErrorAt e "the field of 'tagged' is not followed by a delimiter"
+    | stx => throwErrorAt stx "unexpected tuple field"
+  match s.getString.toList with
+  | [] => throwErrorAt s "a tag cannot be the empty string"
+  | δ :: δs =>
+    let rec rest (δ : Char) : List Char → List (Char × String × StrSort)
+      | [] => [(δ, identName x, c)]
+      | δ' :: δs => (δ, anonName, .lit "") :: rest δ' δs
+    return .tuple anonName (.lit "") (rest δ δs)
+
+/-- A tuple `tuple + { x : num, y : c }`. -/
+partial def elabNumTuple (sc : Scope) (stx : TSyntax `st_strsort)
+    (fs : List (TSyntax `st_tfield)) : CoreM StrSort := do
+  let fields ← fs.mapM fun (f : TSyntax `st_tfield) => do
+    match f with
+    | `(st_tfield| $x:ident : $c) => return (x, c, ← elabStrSort sc c)
+    | `(st_tfield| $_:ident : $_ : $e:char) =>
+      throwErrorAt e "the fields of 'tuple +' have no delimiter between them"
+    | stx => throwErrorAt stx "unexpected tuple field"
+  checkDistinct "tuple field" (fields.map (·.1))
+  match fields with
+  | [(x, _, .num pos), (y, _, c)] => return .numTuple (identName x) pos (identName y) c
+  | [(x, stx, c), _] => throwErrorAt stx "the first field of 'tuple +' is a number: '{identName x}' \
+      must have the sort num or pos, not {Pretty.ppStrSort c}"
+  | _ => throwErrorAt stx "'tuple +' has two fields: a number, and what follows it"
 
 /-- A tuple `tuple δ? { f₁, …, fₙ }`. With a delimiter `δ` for the whole tuple, no field gives its
 own; otherwise each field but the last gives the delimiter that follows it. -/

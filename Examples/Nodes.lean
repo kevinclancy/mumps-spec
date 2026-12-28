@@ -231,7 +231,7 @@ example : (st% { [x : "a"] : str } : Ty) = .dict "x" (.lit "a") .subset [] (.ref
 #guard_msgs in
 #check_schema { "1"? : str, [n : pos] : str }
 
-/-- error: in the optional field a: in the dictionary over k: the string sort (str | "x") is not well formed: the alternatives str and "x" of a union may admit the same string (the string "x" begins with the prefix ""), so a union is not discriminated by prefixes -/
+/-- error: in the optional field a: in the dictionary over k: the string sort (str | "x") is not well formed: the alternatives str and "x" of a union may admit the same string (the string "x" begins with the prefix ""), and neither has a character that the other excludes -/
 #guard_msgs in
 #check_schema { a? : { [k : (str | "x")] : str } }
 

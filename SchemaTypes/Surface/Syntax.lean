@@ -44,6 +44,19 @@ the argument of an index application. Such applications are never needed, becaus
 
 namespace SchemaTypes.Surface
 
+/-- The place of a field in a packed string. A program reads each with one or two functions of MUMPS
+(`Slot.read`). -/
+inductive Slot where
+  /-- A field between delimiters: it comes after the first occurrences of the characters `before`, in
+  order, and extends to the first occurrence of `after`, or to the end if it is the last field. In
+  MUMPS, `$PIECE`. -/
+  | piece (before : List Char) (after : Option Char)
+  /-- The number at the beginning of the string. In MUMPS, a unary `+`. -/
+  | num
+  /-- What follows the number at the beginning of the string. In MUMPS, `$EXTRACT`. -/
+  | rest
+  deriving DecidableEq, Repr, Inhabited
+
 /-- An atom is an index variable, a declared predicate, a string literal, or a field of an atom.
 Atoms are the only indices that can be passed as arguments. -/
 inductive Atom where
@@ -53,12 +66,11 @@ inductive Atom where
   | glob (i : Nat)
   /-- A string literal. -/
   | lit (s : String)
-  /-- `e.ℓ`: a field of the packed string `e`, whose sort is a tuple. The field is given by the
-  delimiters that surround it: it comes after the first occurrences of the characters `before`, in
-  order, and extends to the first occurrence of `after`, or to the end if it is the last field. The
-  name `ℓ` that the schema author wrote is resolved to this position, because field names are only
-  documentation: subsorting ignores them, but keeps the delimiters. -/
-  | proj (e : Atom) (before : List Char) (after : Option Char)
+  /-- `e.ℓ`: a field of the packed string `e`, whose sort is a tuple. The field is given by its slot:
+  the delimiters that surround it, or its side of the end of a number. The name `ℓ` that the schema
+  author wrote is resolved to this position, because field names are only documentation: subsorting
+  ignores them, but keeps the delimiters. -/
+  | proj (e : Atom) (s : Slot)
   deriving DecidableEq, Repr, Inhabited
 
 /-- A predicate applied to all of its string arguments, `P(e₁, …, eₙ)`.
@@ -78,9 +90,11 @@ inductive Formula where
 
 /-- String sorts. Every string sort is a subsort of `str`.
 
-`str+`, `num` and `pos` are not in the specification. The last three formers are not either; they
-come from the SchemaTypes2 implementation, and describe strings that are packed out of smaller strings, as MUMPS programs
-do with `$PIECE`. -/
+`str+`, `num` and `pos` are not in the specification, and neither are the formers after them, which
+describe strings that are packed out of smaller strings, as MUMPS programs do with `$PIECE`.
+`tuple`, `union` and `without` come from the SchemaTypes2 implementation. `numTuple` and `only` are
+for strings such as `RP200'X`, in which flags, a type and a number follow each other without
+delimiters. -/
 inductive StrSort where
   /-- `str`: all strings -/
   | str
@@ -98,8 +112,15 @@ inductive StrSort where
   holds each later field with the delimiter that precedes it. The field names are documentation:
   no judgment looks at them. -/
   | tuple (x : String) (c : StrSort) (rest : List (Char × String × StrSort))
+  /-- `tuple + { x : num, y : c }`: a canonical number, positive if `pos`, followed directly by a
+  string of sort `c`. The number ends where a unary `+` stops reading, so `c` may not begin with a
+  character that could continue it. -/
+  | numTuple (x : String) (pos : Bool) (y : String) (c : StrSort)
   /-- `(c₁ | … | cₙ)`: a prefix-discriminated union, the strings of any of the sorts `cᵢ`. -/
   | union (alts : List StrSort)
+  /-- `(c from d₁, …, dₖ)`: the strings of sort `c` in which only the characters `dᵢ` occur, in any
+  order and number. For sets of flags, such as `RI`. -/
+  | only (c : StrSort) (cs : List Char)
   /-- `(c without d₁, …, dₖ)`: the strings of sort `c` in which none of the characters `dᵢ`
   occurs. A field of a tuple needs such a sort, because it must exclude the delimiter that
   follows it. -/
@@ -128,22 +149,36 @@ def StrSort.decEq : (a b : StrSort) → Decidable (a = b)
     match StrSort.decEqList a b with
     | isTrue h => isTrue (h ▸ rfl)
     | isFalse h => isFalse fun e => by injection e; contradiction
-  | .without c cs, .without c' cs' =>
+  | .without c cs, .without c' cs' | .only c cs, .only c' cs' =>
     if hcs : cs = cs' then
       match StrSort.decEq c c' with
       | isTrue hc => isTrue (by subst hc hcs; rfl)
       | isFalse hc => isFalse fun e => by injection e; contradiction
     else isFalse fun e => by injection e; contradiction
-  | .num _, .str | .num _, .strPlus | .num _, .lit _ | .num _, .tuple .. | .num _, .union _
-  | .num _, .without .. | .str, .num _ | .strPlus, .num _ | .lit _, .num _ | .tuple .., .num _
-  | .union _, .num _ | .without .., .num _
-  | .str, .strPlus | .str, .lit _ | .str, .tuple .. | .str, .union _ | .str, .without .. 
-  | .strPlus, .str | .strPlus, .lit _ | .strPlus, .tuple .. | .strPlus, .union _
-  | .strPlus, .without .. | .lit _, .str | .lit _, .strPlus | .lit _, .tuple .. | .lit _, .union _
-  | .lit _, .without .. | .tuple .., .str | .tuple .., .strPlus | .tuple .., .lit _
-  | .tuple .., .union _ | .tuple .., .without .. | .union _, .str | .union _, .strPlus
-  | .union _, .lit _ | .union _, .tuple .. | .union _, .without .. | .without .., .str
-  | .without .., .strPlus | .without .., .lit _ | .without .., .tuple .. | .without .., .union _ =>
+  | .numTuple x p y c, .numTuple x' p' y' c' =>
+    if hx : x = x' ∧ p = p' ∧ y = y' then
+      match StrSort.decEq c c' with
+      | isTrue hc => isTrue (by obtain ⟨rfl, rfl, rfl⟩ := hx; subst hc; rfl)
+      | isFalse hc => isFalse fun e => by injection e; contradiction
+    else isFalse fun e => by injection e with h₁ h₂ h₃; exact hx ⟨h₁, h₂, h₃⟩
+  | .str, .strPlus | .str, .lit _ | .str, .num _ | .str, .tuple .. | .str, .numTuple ..
+  | .str, .union _ | .str, .without .. | .str, .only .. | .strPlus, .str | .strPlus, .lit _
+  | .strPlus, .num _ | .strPlus, .tuple .. | .strPlus, .numTuple .. | .strPlus, .union _
+  | .strPlus, .without .. | .strPlus, .only .. | .lit _, .str | .lit _, .strPlus
+  | .lit _, .num _ | .lit _, .tuple .. | .lit _, .numTuple .. | .lit _, .union _
+  | .lit _, .without .. | .lit _, .only .. | .num _, .str | .num _, .strPlus | .num _, .lit _
+  | .num _, .tuple .. | .num _, .numTuple .. | .num _, .union _ | .num _, .without ..
+  | .num _, .only .. | .tuple .., .str | .tuple .., .strPlus | .tuple .., .lit _
+  | .tuple .., .num _ | .tuple .., .numTuple .. | .tuple .., .union _ | .tuple .., .without ..
+  | .tuple .., .only .. | .numTuple .., .str | .numTuple .., .strPlus | .numTuple .., .lit _
+  | .numTuple .., .num _ | .numTuple .., .tuple .. | .numTuple .., .union _
+  | .numTuple .., .without .. | .numTuple .., .only .. | .union _, .str | .union _, .strPlus
+  | .union _, .lit _ | .union _, .num _ | .union _, .tuple .. | .union _, .numTuple ..
+  | .union _, .without .. | .union _, .only .. | .without .., .str | .without .., .strPlus
+  | .without .., .lit _ | .without .., .num _ | .without .., .tuple ..
+  | .without .., .numTuple .. | .without .., .union _ | .without .., .only .. | .only .., .str
+  | .only .., .strPlus | .only .., .lit _ | .only .., .num _ | .only .., .tuple ..
+  | .only .., .numTuple .. | .only .., .union _ | .only .., .without .. =>
     isFalse nofun
 def StrSort.decEqRest : (a b : List (Char × String × StrSort)) → Decidable (a = b)
   | [], [] => isTrue rfl
@@ -364,7 +399,7 @@ def Atom.shift (k : Nat) : Atom → Atom
   | .var i => .var (i + k)
   | .glob i => .glob i
   | .lit s => .lit s
-  | .proj e b a => .proj (e.shift k) b a
+  | .proj e s => .proj (e.shift k) s
 
 /-- A substitution maps each de Bruijn index to an atom. -/
 abbrev Subst := Nat → Atom
@@ -398,7 +433,7 @@ def Atom.subst (σ : Subst) : Atom → Atom
   | .var i => σ i
   | .glob i => .glob i
   | .lit s => .lit s
-  | .proj e b a => .proj (e.subst σ) b a
+  | .proj e s => .proj (e.subst σ) s
 
 def PredApp.subst (σ : Subst) (α : PredApp) : PredApp :=
   ⟨α.head.subst σ, α.args.map (Atom.subst σ)⟩

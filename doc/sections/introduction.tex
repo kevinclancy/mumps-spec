@@ -82,7 +82,10 @@ The core language and the translation to it are also out of scope for now.
   tuples and unions what their names say, and theorems prove it: a string of a well-formed tuple
   splits at its delimiters in exactly one way, as \code{\$PIECE} reads it, and no string belongs to
   two alternatives of a well-formed union. The sorts \code{num} and \code{pos} admit the canonical
-  numbers of MUMPS, and are told apart from other sorts by their form instead of a prefix.
+  numbers of MUMPS, and are told apart from other sorts by their form instead of a prefix. Two more
+  sorts describe strings that are packed without delimiters: sets of flags, \code{(str from 'R', 'M')},
+  and numbers followed by a string, \code{tuple + \{ file :\ pos, flags :\ \ldots\ \}}
+  (\cref{sec:sorts-flags}).
   Formulas can speak about the fields of a packed string, as in \code{Clinic(v.clinic)}, so a schema
   can say that a piece of a key or of a stored string is a key elsewhere (\cref{sec:sorts-proj}).
   A refinement can distinguish the alternatives of a union by cases, for strings in which a type code
@@ -106,7 +109,7 @@ The core language and the translation to it are also out of scope for now.
   the F\# implementation, with pinned error messages, and round-trip tests for the printer.
 \end{itemize}
 
-The development has 13{,}018 lines of Lean in 38 files, including the examples and tests. It
+The development has 15{,}567 lines of Lean in 43 files, including the examples and tests. It
 requires Lean \code{v4.36.0} and nothing else; in particular it does not use Mathlib. It contains no
 \code{sorry}, and it does not use \code{native\_decide}. \Cref{sec:appendix} lists the modules.
 

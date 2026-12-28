@@ -45,7 +45,7 @@ $S$ schema & $\vdash \Delta_S \wedge \exists \kappa.\ \Delta_S; \kinding{\emptyc
 \end{table}
 
 The rules are syntax-directed: for each judgment, at most one rule applies to a given subject.
-The one exception is string subsorting with union and \code{without} sorts, whose rules overlap
+The one exception is string subsorting with union, \code{without} and \code{from} sorts, whose rules overlap
 (\cref{sec:sorts-rules}). Subsumption appears only as explicit premises (in \rulename{F-App}, \rulename{K-Dict},
 \rulename{K-Record}, \rulename{K-TyApp} and \rulename{K-IndApp}). This is what
 makes the checker of \cref{sec:checker} a straightforward recursive function.
@@ -62,7 +62,7 @@ nonempty strings (written \code{str+}), which the specification does not have: a
 $\strplus$ if $\nonempty(c)$, that is, if it admits only nonempty strings. On the sorts of the
 specification and $\strplus$, string subsorting is the order
 $\lit{s} \leq \strplus \leq \str$ for $s \neq \texttt{""}$, with $\lit{\texttt{""}} \leq \str$
-only. The tuple, union, \code{without} and number sorts of \cref{sec:sorts} add a formation judgment,
+only. The tuple, union, \code{without}, \code{from} and number sorts of \cref{sec:sorts} add a formation judgment,
 $\vdash c \isstrsort$, and eight more subsorting rules. \Cref{fig:sort-rules} gives them, and
 \cref{fig:index-rules} omits them.
 
@@ -330,7 +330,7 @@ $\Omega \vdash r$ root holds if $r$ is absent, or is $@ : \refine{a}{c}{\overlin
 $@? : \refine{a}{c}{\overline{\psi}}$ with $\vdash c \isstrsort$ and
 $\Omega, a : c \vdash \overline{\psi} \isclauses$ (\cref{fig:clause-rules});
 $\kappa_r$ is $\populated$ for a required root $@$ and is omitted otherwise. The families are
-separate when no key sort's discriminator meets a label or another family's discriminator
+separate when every key sort is apart from each label and from the other key sorts
 (\code{Family.Separate}). \rulename{K-Dict}, \rulename{K-Record} and \rulename{K-Refine} are the
 instances of \rulename{K-Node} for one family, only fields, and only a required root.}
 \label{fig:kinding-rules}

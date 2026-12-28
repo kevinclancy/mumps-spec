@@ -371,19 +371,19 @@ it. -/
 #check_schema sort Pair = tuple '|' { a : (str without ';'), b : str } str
 
 -- An alternative with no known prefix overlaps every other.
-/-- error: in the definition of U: the string sort (str | "x") is not well formed: the alternatives str and "x" of a union may admit the same string (the string "x" begins with the prefix ""), so a union is not discriminated by prefixes -/
+/-- error: in the definition of U: the string sort (str | "x") is not well formed: the alternatives str and "x" of a union may admit the same string (the string "x" begins with the prefix ""), and neither has a character that the other excludes -/
 #guard_msgs in
 #check_schema sort U = (str | "x") { [k : U] : str }
 
 -- `P:…` and `P:…` overlap, whatever follows the prefix.
-/-- error: in the definition of U: the string sort (tuple ':' { k : "P", a : (str without ':') } | tuple ':' { k : "P", b : str+ }) is not well formed: the alternatives tuple ':' { k : "P", a : (str without ':') } and tuple ':' { k : "P", b : str+ } of a union may admit the same string (the prefixes "P:" and "P:" overlap), so a union is not discriminated by prefixes -/
+/-- error: in the definition of U: the string sort (tuple ':' { k : "P", a : (str without ':') } | tuple ':' { k : "P", b : str+ }) is not well formed: the alternatives tuple ':' { k : "P", a : (str without ':') } and tuple ':' { k : "P", b : str+ } of a union may admit the same string (the prefixes "P:" and "P:" overlap), and neither has a character that the other excludes -/
 #guard_msgs in
 #check_schema
   sort U = (tuple ':' { k : "P", a : (str without ':') } | tuple ':' { k : "P", b : str+ })
   { [k : U] : str }
 
 -- The union is checked where it is used, as a formal of a predicate.
-/-- error: in the declaration of P: in the signature pred (k : ("a" | "a")): the string sort ("a" | "a") is not well formed: the alternatives "a" and "a" of a union may admit the same string (both are the string "a"), so a union is not discriminated by prefixes -/
+/-- error: in the declaration of P: in the signature pred (k : ("a" | "a")): the string sort ("a" | "a") is not well formed: the alternatives "a" and "a" of a union may admit the same string (both are the string "a"), and neither has a character that the other excludes -/
 #guard_msgs in
 #check_schema
   predicates

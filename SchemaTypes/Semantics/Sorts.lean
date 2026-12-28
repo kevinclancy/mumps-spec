@@ -8,14 +8,16 @@ The meaning of a string sort is `StrSort.Matches` (on lists of characters) or `S
 (on strings). This file proves that
 
 * the syntactic approximations of `SchemaTypes.Surface.Sorts` are sound: `Matches.chars`,
-  `Matches.nonempty`, `Matches.canon` and `Matches.disc`;
+  `Matches.nonempty`, `Matches.canon`, `Matches.first`, `Matches.must` and `Matches.disc`;
 * subsorting is sound: `StrSort.Le.admits`;
 * a well-formed tuple is *character-delimited*: each field ends at the first occurrence of the
   delimiter that follows it (`Wf.tuple_piece`), so a string of the tuple splits into its fields in
   exactly one way (`Wf.tuple_split_unique`). The first field is what MUMPS computes with
   `$PIECE(s, δ, 1)`, and the rest is what follows the first `δ`;
-* a well-formed union is *prefix-discriminated*: no string belongs to two of its alternatives
-  (`Wf.union_disjoint`), because their discriminators are disjoint.
+* in a string of a well-formed `tuple +`, the number is what a unary `+` reads, and the other field is
+  what follows it (`Wf.numTuple_split`);
+* no string belongs to two alternatives of a well-formed union (`Wf.union_disjoint`), because they
+  are apart (`StrSort.apart_sound`).
 -/
 
 namespace SchemaTypes.Surface
@@ -43,6 +45,13 @@ theorem StrSort.Matches.chars {c : StrSort} {l : List Char} (h : c.Matches l) {c
   | union ha _ ih =>
     simp only [StrSort.chars, StrSort.charsAny_eq, List.any_eq_true]
     exact ⟨_, ha, ih hch⟩
+  | numTuple hn _ hl ih =>
+    subst hl
+    simp only [StrSort.chars, Bool.or_eq_true]
+    exact (List.mem_append.mp hch).imp (isCanon_chars hn ch) ih
+  | only _ hcs ih =>
+    simp only [StrSort.chars, Bool.and_eq_true, List.contains_iff_mem]
+    exact ⟨ih hch, hcs ch hch⟩
   | @without _ _ cs _ hcs ih =>
     simp only [StrSort.chars, Bool.and_eq_true, Bool.not_eq_true']
     refine ⟨ih hch, ?_⟩
@@ -65,13 +74,14 @@ theorem StrSort.Matches.nonempty {c : StrSort} {l : List Char} (h : c.Matches l)
   | union ha _ ih =>
     simp only [StrSort.nonempty, StrSort.nonemptyAll_eq, List.all_eq_true] at hc
     exact ih (hc _ ha)
-  | without _ _ ih => exact ih hc
+  | numTuple hn _ hl => subst hl; simp [isCanon_nonempty hn]
+  | without _ _ ih | only _ _ ih => exact ih hc
 
 /-- The strings of a numeric sort are canonical numbers. -/
 theorem StrSort.Matches.canon {c : StrSort} {pos : Bool} {l : List Char} (h : c.Matches l)
     (hc : c.numeric pos = true) : isCanon pos l = true := by
   induction h with
-  | str | strPlus | tuple => simp [StrSort.numeric] at hc
+  | str | strPlus | tuple | numTuple => simp [StrSort.numeric] at hc
   | lit hl => subst hl; exact hc
   | @num q _ h =>
     refine isCanon_mono (q := q) ?_ h
@@ -81,7 +91,93 @@ theorem StrSort.Matches.canon {c : StrSort} {pos : Bool} {l : List Char} (h : c.
   | union ha _ ih =>
     simp only [StrSort.numeric, StrSort.numericAll_eq, List.all_eq_true] at hc
     exact ih (hc _ ha)
-  | without _ _ ih => simp only [StrSort.numeric] at hc; exact ih hc
+  | without _ _ ih | only _ _ ih => simp only [StrSort.numeric] at hc; exact ih hc
+
+/-! ## First characters, and characters that always occur -/
+
+theorem isCanonPrefix_head {pos : Bool} {ch : Char} {l : List Char} (h : isCanon pos l = true)
+    (hh : l.head? = some ch) : isCanonPrefix pos [ch] = true := by
+  cases l with
+  | nil => simp at hh
+  | cons a l =>
+    simp only [List.head?_cons, Option.some.injEq] at hh; subst hh
+    exact isCanonPrefix_iff.mpr ⟨l, h⟩
+
+theorem StrSort.Matches.first {c : StrSort} {l : List Char} (h : c.Matches l) {ch : Char}
+    (hh : l.head? = some ch) : c.first ch = true := by
+  induction h with
+  | str | strPlus => rfl
+  | lit hl => subst hl; simpa [StrSort.first] using hh
+  | num h => exact isCanonPrefix_head h hh
+  | field _ ih => simp only [StrSort.first]; exact ih hh
+  | @tuple c l₁ _ _ _ _ _ _ _ h₁ _ hl ih₁ _ =>
+    subst hl
+    simp only [StrSort.first, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq]
+    cases l₁ with
+    | nil =>
+      refine .inr ⟨?_, by simpa [eq_comm] using hh⟩
+      cases hn : c.nonempty
+      · rfl
+      · exact absurd rfl (h₁.nonempty hn)
+    | cons a l => exact .inl (ih₁ (by simpa using hh))
+  | @numTuple _ l₁ _ _ _ _ _ hn _ hl _ =>
+    subst hl
+    refine isCanonPrefix_head hn ?_
+    cases l₁ with
+    | nil => exact absurd rfl (isCanon_nonempty hn)
+    | cons a l => simpa using hh
+  | union ha _ ih =>
+    simp only [StrSort.first, StrSort.firstAny_eq, List.any_eq_true]
+    exact ⟨_, ha, ih hh⟩
+  | @without _ _ cs _ hcs ih =>
+    simp only [StrSort.first, Bool.and_eq_true, Bool.not_eq_true']
+    refine ⟨ih hh, ?_⟩
+    cases hm : cs.contains ch
+    · rfl
+    · exact absurd (List.mem_of_mem_head? hh) (hcs ch (List.contains_iff_mem.mp hm))
+  | only _ hcs ih =>
+    simp only [StrSort.first, Bool.and_eq_true, List.contains_iff_mem]
+    exact ⟨ih hh, hcs ch (List.mem_of_mem_head? hh)⟩
+
+theorem StrSort.mem_mustAll {ch : Char} : ∀ {alts : List StrSort} {a : StrSort}, a ∈ alts →
+    ch ∈ StrSort.mustAll alts → ch ∈ a.must
+  | [_], _, ha, h => by rw [List.mem_singleton] at ha; subst ha; exact h
+  | b :: b' :: r, a, ha, h => by
+    simp only [StrSort.mustAll, List.mem_filter, List.contains_iff_mem] at h
+    rcases List.mem_cons.mp ha with rfl | ha
+    · exact h.1
+    · exact StrSort.mem_mustAll ha h.2
+
+theorem StrSort.Matches.must {c : StrSort} {l : List Char} (h : c.Matches l) {ch : Char}
+    (hc : ch ∈ c.must) : ch ∈ l := by
+  induction h with
+  | str | strPlus | num => simp [StrSort.must] at hc
+  | lit hl => subst hl; exact hc
+  | field _ ih => exact ih (by simpa [StrSort.must, StrSort.mustRest] using hc)
+  | tuple _ _ hl ih₁ ih₂ =>
+    subst hl
+    simp only [StrSort.must, StrSort.mustRest, List.mem_append, List.mem_cons] at hc ih₂ ⊢
+    exact hc.imp ih₁ (·.imp id ih₂)
+  | numTuple _ _ hl ih => subst hl; exact List.mem_append_right _ (ih hc)
+  | union ha _ ih => exact ih (StrSort.mem_mustAll ha hc)
+  | without _ _ ih | only _ _ ih => exact ih hc
+
+/-- What follows the number of a well-formed `tuple +` does not continue the number. -/
+theorem StrSort.Matches.stop {c : StrSort} {l : List Char} (h : c.Matches l)
+    (hc : c.endsNum = true) : ∀ ch, l.head? = some ch → isNumMid ch = false := by
+  intro ch hh
+  have hf := h.first hh
+  simp only [StrSort.endsNum, List.all_eq_true, Bool.not_eq_true'] at hc
+  cases hm : isNumMid ch
+  · rfl
+  · have : ch ∈ numContinue := by
+      simp only [isNumMid, Bool.or_eq_true, beq_iff_eq] at hm
+      rcases hm with hm | rfl
+      · have := isDigit_mem hm
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at this
+        rcases this with h | h | h | h | h | h | h | h | h | h <;> subst h <;> decide
+      · decide
+    rw [hc ch this] at hf; cases hf
 
 /-! ## Discriminators -/
 
@@ -166,7 +262,8 @@ theorem StrSort.Matches.disc {c : StrSort} {l : List Char} (h : c.Matches l) : c
     cases hd : StrSort.discAny alts with
     | none => exact List.nil_prefix
     | some p => exact (StrSort.discAny_prefix ha hd).trans ih.prefix
-  | without _ _ ih => exact ih
+  | numTuple => exact List.nil_prefix
+  | without _ _ ih | only _ _ ih => exact ih
 
 /-- A string that begins with a prefix of no canonical number is not a canonical number. -/
 theorem not_isCanon_of_prefix {pos : Bool} {p l : List Char} (hp : isCanonPrefix pos p = false)
@@ -259,6 +356,35 @@ theorem Disc.disjoint_sound {D E : Disc} {l : List Char} (h : D.disjoint E = tru
     | numeric _ => exact numericThen_numeric h hD hE
     | numericThen _ _ => simp [Disc.disjoint] at h
 
+/-- **No string belongs to two sorts that are apart.** -/
+theorem StrSort.apart_sound {c d : StrSort} (h : c.apart d = true) {l : List Char}
+    (hc : c.Matches l) (hd : d.Matches l) : False := by
+  have byChar : ∀ {c d : StrSort}, c.apartByChar d = true → c.Matches l → d.Matches l → False := by
+    intro c d h hc hd
+    simp only [StrSort.apartByChar, List.any_eq_true, Bool.not_eq_true'] at h
+    obtain ⟨ch, hm, hn⟩ := h
+    rw [hd.chars (hc.must hm)] at hn; cases hn
+  have byFirst : ∀ {c d : StrSort}, c.apartByFirst d = true → c.Matches l → d.Matches l →
+      False := by
+    intro c d h hc hd
+    simp only [StrSort.apartByFirst, Bool.and_eq_true] at h
+    obtain ⟨hne, h⟩ := h
+    split at h
+    · next cl hcl =>
+      cases l with
+      | nil => exact hc.nonempty hne rfl
+      | cons a l =>
+        have := List.all_eq_true.mp h a (StrSort.mem_firstList hcl (hc.first rfl))
+        rw [hc.first rfl, hd.first rfl] at this; cases this
+    · cases h
+  simp only [StrSort.apart, Bool.or_eq_true] at h
+  rcases h with (((h | h) | h) | h) | h
+  · exact Disc.disjoint_sound h hc.disc hd.disc
+  · exact byChar h hc hd
+  · exact byChar h hd hc
+  · exact byFirst h hc hd
+  · exact byFirst h hd hc
+
 /-! ## Subsorting is sound -/
 
 theorem StrSort.Le.sound {c d : StrSort} (h : c ≤ d) {l : List Char} (hm : c.Matches l) :
@@ -272,6 +398,11 @@ theorem StrSort.Le.sound {c d : StrSort} (h : c ≤ d) {l : List Char} (hm : c.M
   | tuple _ _ ih₀ ih₁ => cases hm with | tuple h₁ h₂ hl => exact .tuple (ih₀ h₁) (ih₁ h₂) hl
   | unionL _ ih => cases hm with | union ha hm => exact ih _ ha hm
   | unionR ha _ ih => exact .union ha (ih hm)
+  | numTuple hpos _ ih =>
+    cases hm with | numTuple hn hm hl => exact .numTuple (isCanon_mono hpos hn) (ih hm) hl
+  | onlyL _ ih => cases hm with | only hm _ => exact ih hm
+  | onlyR _ hw ih =>
+    exact .only (ih hm) fun ch hl => (StrSort.within_iff.mp hw).2 ch (hm.chars hl)
   | withoutL _ ih => cases hm with | without hm _ => exact ih hm
   | withoutR _ hcs ih =>
     refine .without (ih hm) fun ch hch hl => ?_
@@ -336,6 +467,20 @@ theorem StrSort.Wf.tuple_split_unique {x y : String} {c e : StrSort} {δ : Char}
     rw [h, dropWhile_delim m₂ hm'] at h₂
     exact ⟨h₁.symm, (List.cons.inj h₂).2.symm⟩
 
+/-- In a string of a well-formed `tuple +`, the number is what a unary `+` reads, and the other field
+is what follows it. So the string splits in only one way. -/
+theorem StrSort.Wf.numTuple_split {x y : String} {pos : Bool} {c : StrSort}
+    (hw : (StrSort.numTuple x pos y c).Wf) {l : List Char}
+    (hm : (StrSort.numTuple x pos y c).Matches l) :
+    isCanon pos (numHead l) = true ∧ c.Matches (numRest l) := by
+  cases hw with
+  | numTuple _ he =>
+    cases hm with
+    | numTuple hn hm hl =>
+      subst hl
+      rw [numHead_append hn (hm.stop he), numRest_append hn (hm.stop he)]
+      exact ⟨hn, hm⟩
+
 /-! ## Fields of tuples -/
 
 theorem skipPast_sublist : ∀ (ds l : List Char), (skipPast ds l).Sublist l
@@ -346,6 +491,11 @@ theorem skipPast_sublist : ∀ (ds l : List Char), (skipPast ds l).Sublist l
 theorem upTo_sublist : ∀ (a : Option Char) (l : List Char), (upTo a l).Sublist l
   | none, l => List.Sublist.refl l
   | some _, _ => List.takeWhile_sublist _
+
+theorem Slot.read_sublist : ∀ (f : Slot) (l : List Char), (f.read l).Sublist l
+  | .piece _ _, _ => (upTo_sublist _ _).trans (skipPast_sublist _ _)
+  | .num, l => numHead_sublist l
+  | .rest, l => numRest_sublist l
 
 /-- In a string of a tuple, the field at a slot is what `projStr` reads. -/
 theorem StrSort.projRest_sound {after : Option Char} : ∀ {rest : List (Char × String × StrSort)}
@@ -389,14 +539,31 @@ theorem StrSort.projRest_sound {after : Option Char} : ∀ {rest : List (Char ×
 
 /-- **Projection is sound.** The field at a slot of a string of sort `c` has the sort that
 `StrSort.proj` gives it. -/
-theorem StrSort.proj_sound {before : List Char} {after : Option Char} {c d : StrSort}
-    {l : List Char} (h : c.proj before after = some d) (hm : c.Matches l) :
-    d.Matches (upTo after (skipPast before l)) := by
+theorem StrSort.proj_sound {f : Slot} {c d : StrSort}
+    {l : List Char} (h : c.proj f = some d) (hm : c.Matches l) : d.Matches (f.read l) := by
   induction hm generalizing d with
   | str | strPlus | lit | num => simp [StrSort.proj] at h
+  | numTuple hn hm hl =>
+    subst hl
+    cases f <;> simp only [StrSort.proj, StrSort.projNum] at h
+    · cases h
+    all_goals
+      split at h
+      · next he =>
+        simp only [Option.some.injEq] at h; subst h
+        first
+          | exact .num (by rw [Slot.read, numHead_append hn (hm.stop he)]; exact hn)
+          | rw [Slot.read, numRest_append hn (hm.stop he)]; exact hm
+      · cases h
   | field hm =>
+    cases f with
+    | num | rest => simp [StrSort.proj] at h
+    | piece before after => ?_
     exact StrSort.projRest_sound (x := "") (by simpa only [StrSort.proj] using h) (.field hm)
   | tuple h₁ h₂ hl =>
+    cases f with
+    | num | rest => simp [StrSort.proj] at h
+    | piece before after => ?_
     exact StrSort.projRest_sound (x := "") (by simpa only [StrSort.proj] using h) (.tuple h₁ h₂ hl)
   | union ha _ ih =>
     simp only [StrSort.proj, Option.map_eq_some_iff] at h
@@ -407,20 +574,28 @@ theorem StrSort.proj_sound {before : List Char} {after : Option Char} {c d : Str
     simp only [StrSort.proj, Option.map_eq_some_iff] at h
     obtain ⟨d', hd', rfl⟩ := h
     exact .without (ih hd') fun ch hch hin =>
-      hcs ch hch (((upTo_sublist _ _).trans (skipPast_sublist _ _)).subset hin)
+      hcs ch hch ((Slot.read_sublist f _).subset hin)
+  | only _ hcs ih =>
+    simp only [StrSort.proj, Option.map_eq_some_iff] at h
+    obtain ⟨d', hd', rfl⟩ := h
+    exact .only (ih hd') fun ch hin => hcs ch ((Slot.read_sublist f _).subset hin)
+
+theorem StrSort.proj_admits_slot {f : Slot} {c d : StrSort} {s : String} (h : c.proj f = some d)
+    (hs : c.Admits s) : d.Admits (f.str s) := by
+  simpa [StrSort.Admits, Slot.str] using StrSort.proj_sound h hs
 
 theorem StrSort.proj_admits {before : List Char} {after : Option Char} {c d : StrSort}
-    {s : String} (h : c.proj before after = some d) (hs : c.Admits s) :
-    d.Admits (projStr before after s) := by
-  simpa [StrSort.Admits, projStr] using StrSort.proj_sound h hs
+    {s : String} (h : c.proj (.piece before after) = some d) (hs : c.Admits s) :
+    d.Admits (projStr before after s) :=
+  StrSort.proj_admits_slot h hs
 
-/-! ## Unions are prefix-discriminated -/
+/-! ## The alternatives of a union are disjoint -/
 
 /-- No string belongs to two alternatives of a well-formed union. -/
 theorem StrSort.Wf.union_disjoint {alts : List StrSort} (hw : (StrSort.union alts).Wf) :
     alts.Pairwise (fun a b => ∀ l, a.Matches l → b.Matches l → False) := by
   cases hw with
-  | union _ hd => exact hd.imp fun h l ha hb => Disc.disjoint_sound h ha.disc hb.disc
+  | union _ hd => exact hd.imp fun h l ha hb => StrSort.apart_sound h ha hb
 
 /-! ## Exactly one branch of a `case` applies -/
 
@@ -439,7 +614,10 @@ theorem StrSort.Matches.alternative {l : List Char} : ∀ {c : StrSort}, c.Match
   | .without _ _, .without h hcs => by
     obtain ⟨a, ha, h⟩ := h.alternative
     exact ⟨.without a _, List.mem_map_of_mem ha, .without h hcs⟩
-  | .str, h | .strPlus, h | .lit _, h | .num _, h | .tuple .., h =>
+  | .only _ _, .only h hcs => by
+    obtain ⟨a, ha, h⟩ := h.alternative
+    exact ⟨.only a _, List.mem_map_of_mem ha, .only h hcs⟩
+  | .str, h | .strPlus, h | .lit _, h | .num _, h | .tuple .., h | .numTuple .., h =>
     ⟨_, List.mem_singleton_self _, h⟩
 
 /-- No string belongs to two separate sorts. -/
@@ -448,7 +626,7 @@ theorem StrSort.separate_sound {c d : StrSort} (h : c.separate d = true) {l : Li
   obtain ⟨a, ha, hal⟩ := hc.alternative
   obtain ⟨b, hb, hbl⟩ := hd.alternative
   simp only [StrSort.separate, List.all_eq_true] at h
-  exact Disc.disjoint_sound (h a ha b hb) hal.disc hbl.disc
+  exact StrSort.apart_sound (h a ha b hb) hal hbl
 
 /-- At most one branch applies: their sorts are disjoint. -/
 theorem Branch.unique {α : Type} {bs : List (Branch α)} {s : String}

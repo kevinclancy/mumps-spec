@@ -73,10 +73,13 @@ theorem StrSort.leN_sound : ∀ (n : Nat) (c d : StrSort), StrSort.leN n c d = t
         exact .unionR ha (leN_sound n c a h)
       · simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
         exact .withoutR (leN_sound n c _ h.1) h.2
+      · simp only [Bool.and_eq_true] at h
+        exact .onlyR (leN_sound n c _ h.1) h.2
       · simp at h
     · split at h
       · exact .unionL fun a ha => leN_sound n a d (List.all_eq_true.mp h a ha)
       · exact .withoutL (leN_sound n _ d h)
+      · exact .onlyL (leN_sound n _ d h)
       · simp at h
     · split at h
       · simp only [decide_eq_true_eq] at h; subst h; exact .lit
@@ -84,6 +87,8 @@ theorem StrSort.leN_sound : ∀ (n : Nat) (c d : StrSort), StrSort.leN n c d = t
       · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
         obtain ⟨⟨rfl, h₀⟩, h₁⟩ := h
         exact .tuple (leN_sound n _ _ h₀) (leN_sound n _ _ h₁)
+      · simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+        exact .numTuple (fun hq => h.1.resolve_left (by simp [hq])) (leN_sound n _ _ h.2)
       · simp at h
 
 theorem StrSort.leN_complete {c d : StrSort} (h : c ≤ d) :
@@ -136,7 +141,26 @@ theorem StrSort.leN_complete {c d : StrSort} (h : c ≤ d) :
       simp only [StrSort.leN, Bool.or_eq_true]
       refine Or.inl (Or.inl (List.any_eq_true.mpr ⟨_, ha, ih n ?_⟩))
       have := StrSort.size_le_sizeAll ha; omega
-  | withoutL _ ih =>
+  | numTuple hpos _ ih =>
+    intro n hn; cases n with
+    | zero => simp [StrSort.size] at hn
+    | succ n =>
+      simp only [StrSort.size] at hn
+      simp only [StrSort.leN, Bool.or_eq_true, Bool.false_eq_true, false_or, Bool.and_eq_true,
+        Bool.not_eq_true']
+      refine ⟨?_, ih n (by omega)⟩
+      rename_i pos' pos _ _ _ _ _ _ _
+      cases hp : pos'
+      · exact .inl rfl
+      · exact .inr (hpos hp)
+  | onlyR _ hw ih =>
+    intro n hn; cases n with
+    | zero => simp [StrSort.size] at hn
+    | succ n =>
+      simp only [StrSort.size] at hn
+      simp only [StrSort.leN, Bool.or_eq_true, Bool.and_eq_true]
+      exact Or.inl (Or.inl ⟨ih n (by omega), hw⟩)
+  | withoutL _ ih | onlyL _ ih =>
     intro n hn; cases n with
     | zero => simp [StrSort.size] at hn
     | succ n =>
@@ -174,7 +198,11 @@ theorem StrSort.wf_sound : ∀ c : StrSort, c.wf = true → c.Wf
     exact StrSort.wfRest_sound c rest (StrSort.wf_sound c h.1) h.2
   | .union alts, h => by
     simp only [StrSort.wf, Bool.and_eq_true] at h
-    exact .union (StrSort.wfAll_sound alts h.1) (StrSort.allDisjoint_iff.mp h.2)
+    exact .union (StrSort.wfAll_sound alts h.1) (StrSort.allApart_iff.mp h.2)
+  | .numTuple _ _ _ c, h => by
+    simp only [StrSort.wf, Bool.and_eq_true] at h
+    exact .numTuple (StrSort.wf_sound c h.1) h.2
+  | .only c _, h => .only (StrSort.wf_sound c (by simpa only [StrSort.wf] using h))
   | .without c _, h => .without (StrSort.wf_sound c (by simpa only [StrSort.wf] using h))
 theorem StrSort.wfRest_sound : ∀ (c : StrSort) (rest : List (Char × String × StrSort)) {x : String},
     c.Wf → StrSort.wfRest c rest = true → (StrSort.tuple x c rest).Wf
@@ -201,8 +229,9 @@ theorem StrSort.wf_complete {c : StrSort} (h : c.Wf) : c.wf = true := by
     simp [StrSort.wf, StrSort.wfRest, ih₁, hδ, ih₂.1, ih₂.2]
   | union _ hd ih =>
     simp only [StrSort.wf, StrSort.wfAll_eq, Bool.and_eq_true, List.all_eq_true]
-    exact ⟨ih, StrSort.allDisjoint_iff.mpr hd⟩
-  | without _ ih => simpa [StrSort.wf] using ih
+    exact ⟨ih, StrSort.allApart_iff.mpr hd⟩
+  | numTuple _ he ih => simp [StrSort.wf, ih, he]
+  | without _ ih | only _ ih => simpa [StrSort.wf] using ih
 
 theorem StrSort.wf_iff {c : StrSort} : c.wf = true ↔ c.Wf :=
   ⟨StrSort.wf_sound c, StrSort.wf_complete⟩
@@ -529,7 +558,7 @@ theorem checkRoot_ok_iff {Δ : PCtx} {Ω : Ctx} {loc : String} :
 
 theorem Family.separate_iff {G α : Type} {ls : List String} {Fs : List (Family G α)} :
     Family.separate ls Fs = true ↔ Family.Separate ls Fs := by
-  simp [Family.separate, Family.Separate, StrSort.allDisjoint_iff]
+  simp [Family.separate, Family.Separate, StrSort.allApart_iff]
 
 theorem kindOfFams_ok_iff {Δ : PCtx} {Ω : Ctx} {Γ : KCtx} :
     ∀ {Fs : List (Family Formula Ty)},

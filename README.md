@@ -44,3 +44,10 @@ SPEC BOOK(c:Code,d:Day,t:Num,p:Patient) FOR Clinic
 "#
 ```
 
+To read a schema in a web browser, with the comment of each name in a pop-up, run
+
+```
+lake exe schemahtml Examples/DataDictionary.lean -o FileManDD.html
+```
+
+A comment belongs to the definition or field on the line below it.

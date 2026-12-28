@@ -55,7 +55,7 @@ example : StrSort.num true ≤ .without .str ['-'] := by decide
 #guard_msgs in
 #check_schema sort Key = (num | "B" | tuple ':' { t : "P", n : pos }) { [k : Key] : str }
 
-/-- error: in the dictionary over k: the string sort (pos | "10") is not well formed: the alternatives pos and "10" of a union may admit the same string (the string "10" is a positive canonical number), so a union is not discriminated by prefixes -/
+/-- error: in the dictionary over k: the string sort (pos | "10") is not well formed: the alternatives pos and "10" of a union may admit the same string (the string "10" is a positive canonical number), and neither has a character that the other excludes -/
 #guard_msgs in
 #check_schema { [k : (pos | "10")] : str }
 
@@ -64,7 +64,7 @@ example : StrSort.num true ≤ .without .str ['-'] := by decide
 #guard_msgs in
 #check_schema { [k : (num | tuple ':' { t : "1", n : str })] : str }
 
-/-- error: in the dictionary over k: the string sort (num | tuple '.' { t : "1", n : str }) is not well formed: the alternatives num and tuple '.' { t : "1", n : str } of a union may admit the same string (some canonical numbers begin with "1."), so a union is not discriminated by prefixes -/
+/-- error: in the dictionary over k: the string sort (num | tuple '.' { t : "1", n : str }) is not well formed: the alternatives num and tuple '.' { t : "1", n : str } of a union may admit the same string (some canonical numbers begin with "1."), and neither has a character that the other excludes -/
 #guard_msgs in
 #check_schema { [k : (num | tuple '.' { t : "1", n : str })] : str }
 
@@ -72,7 +72,7 @@ example : StrSort.num true ≤ .without .str ['-'] := by decide
 example : (StrSort.union [.lit "0", .tuple "n" (.num true) [('^', "x", .str)], .lit "E",
     .num true]).wf = true := by decide
 
-/-- error: in the dictionary over k: the string sort ("5^" | tuple '^' { n : pos, x : str }) is not well formed: the alternatives "5^" and tuple '^' { n : pos, x : str } of a union may admit the same string (the string "5^" begins with a positive canonical number and '^'), so a union is not discriminated by prefixes -/
+/-- error: in the dictionary over k: the string sort ("5^" | tuple '^' { n : pos, x : str }) is not well formed: the alternatives "5^" and tuple '^' { n : pos, x : str } of a union may admit the same string (the string "5^" begins with a positive canonical number and '^'), and neither has a character that the other excludes -/
 #guard_msgs in
 #check_schema { [k : ("5^" | tuple '^' { n : pos, x : str })] : str }
 
@@ -81,11 +81,11 @@ example : (StrSort.union [.lit "0", .tuple "n" (.num true) [('^', "x", .str)], .
 #guard_msgs in
 #check_schema { [k : (tuple '^' { n : pos, x : str } | tuple ':' { t : "1", x : str })] : str }
 
-/-- error: in the dictionary over k: the string sort (tuple '^' { n : pos, x : str } | tuple '^' { t : "1", x : str }) is not well formed: the alternatives tuple '^' { n : pos, x : str } and tuple '^' { t : "1", x : str } of a union may admit the same string (some strings that begin with a positive canonical number and '^' begin with "1^"), so a union is not discriminated by prefixes -/
+/-- error: in the dictionary over k: the string sort (tuple '^' { n : pos, x : str } | tuple '^' { t : "1", x : str }) is not well formed: the alternatives tuple '^' { n : pos, x : str } and tuple '^' { t : "1", x : str } of a union may admit the same string (some strings that begin with a positive canonical number and '^' begin with "1^"), and neither has a character that the other excludes -/
 #guard_msgs in
 #check_schema { [k : (tuple '^' { n : pos, x : str } | tuple '^' { t : "1", x : str })] : str }
 
-/-- error: in the dictionary over k: the string sort (num | str+) is not well formed: the alternatives num and str+ of a union may admit the same string (one admits canonical numbers, and nothing is known about how the strings of the other begin), so a union is not discriminated by prefixes -/
+/-- error: in the dictionary over k: the string sort (num | str+) is not well formed: the alternatives num and str+ of a union may admit the same string (one admits canonical numbers, and nothing is known about how the strings of the other begin), and neither has a character that the other excludes -/
 #guard_msgs in
 #check_schema { [k : (num | str+)] : str }
 

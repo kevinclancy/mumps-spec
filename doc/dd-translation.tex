@@ -146,7 +146,7 @@ Optional nodes & done (\E1) & \U2 \\
 Nodes present only under a condition & partly done (\E1) & \U2 \\
 A value and children at one node, \g{DD(f,0)} & done (\E3) & \U3 \\
 File and field numbers, dates & done, approximately (\E2) & \U4 \\
-Flag strings in piece 2 & no & \U5 \\
+Flag strings in piece 2 & partly done (\code{from}, \code{tuple +}) & \U5 \\
 Pieces whose meaning depends on another piece & partly done (cases) & \U6 \\
 Omitted trailing pieces & partly (nesting, cases) & \U7 \\
 Lists inside a piece (sets of codes) & no & \U8 \\
@@ -301,6 +301,18 @@ Inside \g{DD}, FileMan uses its own multiple layout in several places (nodes \co
 and entries at subscripts \code{1}, \code{2}, \ldots, each with its own 0-node. A
 word-processing field (nodes \code{21} and \code{23}) has a header at \code{0} and one text line
 at each \code{$k$,0}.
+
+The header of a list has the same pieces as the header of a file, except that the first, the name of
+the file, is empty \cite{fm-gfs2b,fm-gfs4}. Piece~2 is the number of the subfile that describes the
+entries, perhaps with flags. Piece~3 is the number of the entry added last, which need not be the
+largest. Piece~4 is the number of entries. The manual's example is
+\code{\textasciicircum{}EMP(1,"SX",0)="\textasciicircum3.01A\textasciicircum2\textasciicircum2"}.
+The header of a word-processing field commonly has no subfile number, and the date of the last edit
+after the number of lines, as in
+\code{\textasciicircum\textasciicircum3\textasciicircum3\textasciicircum2940908\textasciicircum}.
+These pages do not describe that form, so it should be checked against a live \g{DD}, and so should
+the assumption of \code{FileManDD} (\cref{sec:implemented}) that a header always has at least four
+pieces.
 
 %==============================================================================================
 \section{Translation scheme}
@@ -625,7 +637,8 @@ six labels. With \E4 it proves that the 0-node and the index \code{"B"} agree: i
 \code{\$DATA(\textasciicircum{}DD(f,"B",\$PIECE(v,"\textasciicircum",1),n))} is nonzero
 (\code{header\_label\_indexed}). With a refinement by cases (\U6), it proves the same of the location
 and the index \code{"GL"}, for every field that is not computed
-(\code{header\_location\_indexed}). The schema covers fewer optional nodes than \cref{fig:full}, to stay short. The rest
+(\code{header\_location\_indexed}), and of a pointer and the index \code{"PT"} of the file that it points
+to (\code{header\_pointer\_indexed}, \U5). The schema covers fewer optional nodes than \cref{fig:full}, to stay short. The rest
 can be added in the same way.
 
 \subsection{The schema under \E1--\E4}
@@ -641,15 +654,16 @@ definitions, so it is a sketch and not a file that the checker accepts; the acce
 schema FileManDD :=
   -- sorts as in DDCore, with num/pos (E2) for Num, and:
   sort XrefHdr = tuple '^' { file : num, rest : str }    -- "3^B", "3^B^TRIGGER^5^.01" (U7)
+  sort ListHdr = tuple '^' { name : "", subfile : Piece, last : Piece, rest : str }  -- counts: U10
   predicates  -- as in DDCore
   end
 
-  type Lines = { "0"? : str, [k : pos] in true : { "0" : str } }      -- word processing (U10)
-  type Multiple = (T :: *) => { "0"? : str, [k : pos] in true : T }
+  type Multiple = (T :: *) => { "0"? : { h : ListHdr | true }, [k : pos] in true : T }
+  type Lines = (Multiple !{ "0" : str })                   -- word processing (U10)
   type Code = (Multiple !{ "0" : str })
 
   type FieldDef = (f : num) => prf File(f) => (n : pos) => prf Field(f, n) => {
-    "0"     : { h : FieldHdr | Label(f, n, h.label) },       -- E4; Stored by cases (U6), flags U5
+    "0"     : { h : FieldHdr | Label(f, n, h.label) },       -- E4; PointedBy, Stored by cases (U6)
     ".1"?   : str,
     "1"?    : (Multiple !{ "0" : { x : XrefHdr | File(x.file) },
                            "1"? : str, "2"? : str, "%D"? : Lines, "DT"? : num }),
@@ -753,7 +767,8 @@ of subscripts (\cref{tab:relocation}).
 as \code{[\_ :\ "UP"] Subfile(f) :\ num}, provided the predicate is observable somewhere. The
 other conditions cannot be stated even with \E1. ``Only for \code{.01}'' needs equality of an index
 with a literal, and formulas are only \code{true} or predicate applications. ``Only if computed''
-and ``only for variable pointers'' depend on flags in piece~2 of the 0-node (\U5, \U9).
+and ``only for variable pointers'' depend on flags in piece~2 of the 0-node, and a \code{case} on that piece
+is inside the 0-node, so it cannot govern another node (\U5, \U9).
 
 \subsection*{\U3. A value and children at one node}
 \emph{Where.} \g{DD(f,0)} holds the file header and has the children \code{"NM"}, \code{"PT"},
@@ -771,9 +786,9 @@ Field labels, which FileMan limits to 30 characters (the input transform of the 
 \code{X} when \code{\$L(X)>30!(\$L(X)<3)}).
 
 \emph{Why.} String sorts are built from $\str$, $\strplus$, literals, delimited tuples,
-prefix-discriminated unions and \code{without}. Nothing in this list bounds a length, requires a
-character class (``a digit'', ``an upper-case letter''), or repeats a pattern. \code{without} can
-exclude finitely many characters, but ``digits only'' would mean excluding every other character.
+prefix-discriminated unions, \code{without} and \code{from}. Nothing in this list bounds a length or
+repeats a pattern. \code{from}, a later addition (\U5), does express a character class, such as ``digits
+only'', by listing its characters, but the base language has no such sort.
 In \cref{fig:core}, \code{Num} is therefore only ``nonempty, without \caret, \code{;} or
 \code{,}''.
 
@@ -793,17 +808,47 @@ new argument.
 \emph{Where.} Piece~2 of every field 0-node, such as \code{RF}, \code{MRD}, \code{*P200'},
 \code{NJ8,2} and \code{3.01A}. Piece~2 of the file header is similar.
 
-\emph{Why.} The piece is a \emph{set} of codes written in any order with no separators, some of
-them carrying a number (\code{P200}, \code{J8,2}, the subfile number of a multiple). A tuple sort
-needs a delimiter character between its fields. A union is discriminated by a prefix, and the
-type letter need not come first (\code{RF}, \code{MRD}). So the piece can only be typed as
-\code{(str without '\textasciicircum')}. Even a regular-language sort (\U4) would only check the
-spelling. The \emph{meaning} of the flags, ``this field is required'' or ``this field points to
-file 200'', would still not be available to formulas, so the agreements \code{R}~$\leftrightarrow$
-\code{"RQ"} and \code{P}$g$~$\leftrightarrow$ \code{"PT"} (\U9) stay out of reach.
+\emph{Why.} The piece is a \emph{set} of codes with no separators, some of them carrying a number
+(\code{P200}, \code{J8,2}, the subfile number of a multiple). A tuple sort needs a delimiter
+character between its fields. The base language tells the alternatives of a union apart by a
+prefix, and the type letter need not come first (\code{RF}, \code{MRD}). So in the base language the
+piece can only be typed as \code{(str without '\textasciicircum')}.
 
-\emph{Remedy.} None proposed. The flags could be related to predicates only by a sort that parses
-a set of flags into named components, which is far beyond string sorts.
+\emph{Partial remedy, implemented.} FileMan reads the piece without splitting it. It tests a code with
+the operator \emph{contains}, as in \code{s["P"}, and reads the file of a pointer as
+\code{+\$P(s,"P",2)}. Three additions let a sort say the same:
+\begin{itemize}
+\item \code{(str from 'R', 'M', \ldots)}, the strings made of the listed characters: a set of flags;
+\item \code{tuple + \{ file :\ pos, after :\ c \}}, a number followed directly by a string, named after
+  the unary \code{+} that reads the number;
+\item alternatives of a union may be told apart by a character that one always contains and the other
+  never does, or by their first characters.
+\end{itemize}
+The letter \code{P} then serves as a delimiter:
+\begin{lean}
+sort Pointer = tuple 'P' { before : (str from 'R', 'M', '*', …),
+                           rest : tuple + { file : pos, after : (str from '\'', 'X', …) } }
+sort PointerMultiple = tuple 'P' { sub : tuple + { file : pos, before : (str from 'A', 'I') },
+                                   after : (str from 'A', 'I', 'O') }
+sort NotPointer = (str from 'F', 'S', 'N', 'D', …)
+sort Spec = | Pointer | PointerMultiple | NotPointer
+…
+"0" : { h : FieldHdr | …,
+  (case h.spec of
+    | Pointer p => File(p.rest.file), PointedBy(p.rest.file, f, n)
+    | _ => true), … }
+\end{lean}
+So a pointer is listed in the index \code{"PT"} of the file it points to (\U9). The second alternative is
+a multiple of pointers, such as \code{120.505P}, where the number is the subfile. In
+\code{FileManDD} a comment above each set explains the flags. A script compared these sorts with the
+data dictionaries of VistA as published by WorldVistA: they admit piece~2 of all but 5 of
+65{,}534 fields.
+
+\emph{What remains.} No formula says that a flag is in a set, so the agreement
+\code{R}~$\leftrightarrow$ \code{"RQ"} (\U9) stays out of reach. A union with one alternative for the
+strings with \code{R} and one for those without it would express it, but not together with the
+distinction above, except by an alternative for each combination. The numbers of \code{J8,2} and the
+subfile of a multiple that is not of pointers are only characters of \code{NotPointer}.
 
 \subsection*{\U6. Pieces whose meaning depends on another piece}
 \emph{Where.} Piece~3 of a field 0-node is a global root for a pointer, a list of codes for a set
@@ -816,10 +861,10 @@ by a union of tuples, one for each data type, whose alternatives are told apart 
 label in piece~1 is not an obstacle, because the last field of a tuple may contain the delimiter:
 the 0-node is a tuple of the label and the \emph{rest}, and the rest is a union that begins with
 piece~2. The obstacle is piece~2 itself. The type letter need not come first (\code{RP200'},
-\code{MRD}), so no prefix tells the types apart.
+\code{MRD}), so no prefix tells the types apart. Sorts that tell them apart by a character came later
+(\U5).
 
-\emph{Partial remedy, implemented.} Where the deciding code does come first, the language can now
-express the dependence. A refinement may distinguish the alternatives of a union by cases, and use
+\emph{Partial remedy, implemented.} A refinement may distinguish the alternatives of a union by cases, and use
 the fields that only one of them has. Piece~4 is such a place. What follows \code{node;} begins with
 \code{0} for a multiple, with the number of a piece, with \code{E} for an extract, or with a blank
 for a computed field, and this also decides whether piece~5 exists and what it is. \code{FileManDD}
@@ -827,10 +872,11 @@ uses it to say that the location is the one in the index \code{"GL"}:
 \begin{lean}
 sort InMultiple = "0"
 sort InPiece = tuple '^' { piece : pos, transform : str }
-sort InChars = tuple '^' { chars : tuple 'E' { t : "", range : Piece }, transform : str }
+sort InChars = tuple '^' { chars : tagged "E" { range : tuple ',' { first : pos, last : pos } },
+                           transform : str }
 sort Computed = tuple '^' { blank : " ", code : str }
 sort Position = | InMultiple | InPiece | InChars | Computed
-sort FieldHdr = tuple '^' { label : Label, spec : Piece, ref : Piece,
+sort FieldHdr = tuple '^' { label : Label, spec : Spec, ref : Piece,
                             rest : tuple ';' { node : Node, pos : Position } }
 …
 "0" : { h : FieldHdr | Label(f, n, h.label),
@@ -840,11 +886,16 @@ sort FieldHdr = tuple '^' { label : Label, spec : Piece, ref : Piece,
   | InChars c => Stored(f, n, h.rest.node, c.chars)
   | Computed => true }
 \end{lean}
+Here \code{tagged "E" \{ … \}} is a letter \code{E} followed by a string of the given sort. In the
+\g{DD} of the published VistA, 770 of the 771 extracts have two positive numbers after the \code{E}; the
+other one is \code{E1,245} with a space at the end.
+
 This assumes that \code{"GL"} records a multiple under the position \code{0} and an extract under
 \code{E}$m$\code{,}$n$, as the header writes them, which should be checked against a live \g{DD}.
 
-The type itself, and piece~3 with it, stays opaque. A simplified data dictionary, whose types are
-written with one letter at the beginning, shows what would be possible:
+Piece~2 has its own cases (\U5), but piece~3 is still an opaque string. A simplified data dictionary,
+in which the rest of the header is a union with an alternative for each type, shows how it can
+depend on piece~2:
 \begin{lean}
 sort Pointer = tuple '^' { spec : tuple 'P' { t : "", file : num }, root : (str+ without '^'),
                            loc : Piece }
@@ -855,8 +906,9 @@ sort Header  = tuple '^' { label : (str+ without '^'), body : (Pointer | Codes |
   | _ => true }
 \end{lean}
 This is from \code{Examples/Cases.lean}, which proves that if a field is a pointer to the file
-\code{g}, the index \code{"PT"} of \code{g} lists the field. For \g{DD} itself, the flags of \U5 must
-be solved first.
+\code{g}, the index \code{"PT"} of \code{g} lists the field. With the sorts of \U5 the same could be done
+for \g{DD} itself. Its schema leaves piece~3 alone, because an alternative for each type would have
+to repeat the last pieces.
 
 \subsection*{\U7. Omitted trailing pieces}
 \emph{Where.} The 0-node of a multiple has four pieces (\code{SKILL\textasciicircum3.01A\textasciicircum\textasciicircum{}SX;0}),
@@ -885,7 +937,7 @@ field, node \code{9.01}.
 \emph{Remedy.} A list sort \code{list ';' c} is easy to add, under the condition that \code{;}
 $\notin \chars(c)$. It would only check the shape, though: formulas cannot quantify over the
 elements of a list, so ``every code of the set has a meaning'' is the most it can say. And it would
-apply only once \U6 is solved for \g{DD}, because piece~3 is a list only for sets of codes.
+need a union of headers as in \U6, because piece~3 is a list only for sets of codes.
 
 \subsection*{\U9. Agreement between a value and the rest of the database}
 \emph{Where.}
@@ -905,9 +957,10 @@ more field of the top-level record.
 
 \emph{Remedy (a).} \E4 handles the pieces that are cleanly delimited. The label, and the file of a
 cross-reference or variable-pointer entry, are tied to their predicates in \code{FileManDD}. So is
-the location in piece~4, with cases for the forms of its position (\U6). The name in a two-piece
-cross-reference entry needs \U7. The flags need \U5. The
-global root in piece~3 needs \U6.
+the location in piece~4, with cases for the forms of its position (\U6), and the flag \code{P}$g$, with
+cases for the forms of piece~2 (\U5). The name in a two-piece
+cross-reference entry needs \U7. The flag \code{R} needs formulas about single flags (\U5). The
+global root in piece~3 needs \U6 and \g{DIC}.
 
 \emph{Why (b).} The natural predicate is $\mathit{Parent}(s, f)$ with $s \to f$. It is stored only
 as the \emph{value} of \g{DD(s,0,"UP")}, and observability, which the \code{schema} command
@@ -999,10 +1052,10 @@ implemented. In order of payoff for \g{DD}:
   optional trailing tuple fields (\U7).
 \item \E3, a value with children, needed only at \g{DD(f,0)}.
 \end{enumerate}
-Refinements with cases, a later addition, express pieces that depend on a code, but only if the
-code comes first. In \g{DD} this holds for the storage location of a field, which now agrees with
-the index \code{"GL"}, but not for its type (\U6).
-Flag strings, the pieces that depend on them, counts, embedded code, and the reflective role of \g{DD} as a
+Refinements with cases, a later addition, express pieces that depend on a code. With them the storage
+location of a field agrees with the index \code{"GL"} (\U6). Sorts for flags and for numbers without a
+delimiter, added after that, do the same for pointers and the index \code{"PT"} (\U5).
+The other flags, the pieces that depend on them, counts, embedded code, and the reflective role of \g{DD} as a
 schema of other globals remain outside the language (\U5, \U6, \U{10}--\U{12}). For the last,
 the realistic route is to generate schemas from a snapshot of \g{DD} outside the language, rather
 than to type \g{DD} itself more precisely.
@@ -1027,6 +1080,10 @@ VA FileMan V.~22.2 Programmer Manual, Global File Structure examples.
 \bibitem{fm-gfs2b}
 VA FileMan V.~22.2 Programmer Manual, File Header (Tables 110, 111).
 \url{https://hardhats.org/fileman/pm/gfs_2b.htm}
+
+\bibitem{fm-gfs4}
+VA FileMan V.~22.2 Programmer Manual, File Entries (Data Storage).
+\url{https://hardhats.org/fileman/pm/gfs_4.htm}
 
 \bibitem{vivian}
 FileMan routine sources (DICATT, DICATT2--5, DIU0, DIKZ, DIFROMS, DIDH), WorldVistA Vivian.

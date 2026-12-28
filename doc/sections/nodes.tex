@@ -83,16 +83,16 @@ kind is $\populated$ if the root is required or a field is populated. Two premis
 \paragraph{Separation.}
 A key of a node must belong to at most one entry. Otherwise the semantics would have to choose an
 entry for it, and the observability check (below) could not tell from a key what is stored there.
-\code{Family.Separate} requires that the discriminator of each family's key sort is disjoint from
-each label, and that the discriminators of the families are pairwise disjoint:
+\code{Family.Separate} requires that each family's key sort is apart from each label, and that the
+key sorts of the families are pairwise apart:
 \begin{lean}
 def Family.Separate {G α} (ls : List String) (Fs : List (Family G α)) : Prop :=
-  (∀ F ∈ Fs, ∀ l ∈ ls, F.c.disc.disjoint (.exact l.toList) = true) ∧
-    (Fs.map (·.c)).Pairwise (fun a b => a.disc.disjoint b.disc = true)
+  (∀ F ∈ Fs, ∀ l ∈ ls, F.c.apart (.lit l) = true) ∧
+    (Fs.map (·.c)).Pairwise (fun a b => a.apart b = true)
 \end{lean}
-This is the test that discriminates the alternatives of a union sort (\cref{sec:sorts}), applied
-to a label as the discriminator \code{exact} of a literal. \code{Disc.disjoint\_sound} makes it
-sound: no string is admitted by two sorts whose discriminators are disjoint. A family over
+This is the test that tells the alternatives of a union sort apart (\cref{sec:sorts-rules}), with a
+label as a literal. \code{StrSort.apart\_sound} makes it sound: no string is admitted by two sorts that
+are apart. A family over
 \code{str} therefore cannot sit beside a label, and two families over \code{str} cannot sit
 together. A family whose keys begin with a fixed prefix can:
 \begin{lean}
@@ -329,12 +329,24 @@ which are a key family. FileMan numbers fields with positive numbers such as \co
 and \code{2.5}. No common prefix tells them apart from \code{"0"}, but the sort \code{pos}
 does (\cref{sec:sorts-numbers}). Files have the sort \code{num}, because file \code{0} is the
 description of the data dictionary itself. The nodes of a field that are not always present are
-optional fields, as in \code{"AUDIT"? :\ \{ a :\ Audit | true \}}. The header of a field is a packed
+optional fields, as in \code{"AUDIT"? :\ \{ a :\ Audit | true \}}. FileMan stores every list inside
+the dictionary in one way, with an optional header at \code{0} and entries numbered from \code{1}, so the
+schema has one type operator for lists:
+\begin{lean}
+sort ListHdr = tuple '^' { name : "", subfile : Piece, last : Piece, rest : str }
+type Multiple = (T :: *) => { "0"? : { h : ListHdr | true }, [k : pos] : T }
+\end{lean}
+A header such as \code{\^{}.1\^{}3\^{}2} names the subfile that describes the entries, the entry added
+last, and the number of entries. The sort gives its form, but no formula can say that the number is
+right. The header of a field is a packed
 string whose first piece is the label of the field, and a formula about that piece
 (\cref{sec:sorts-proj}) says that it is the label recorded in the index \code{"B"}:
 \begin{lean}
 type FieldDef = (f : num) => prf File(f) => (n : pos) => prf Field(f, n) => {
   "0" : { h : FieldHdr | Label(f, n, h.label),
+    (case h.spec of
+      | Pointer p => File(p.rest.file), PointedBy(p.rest.file, f, n)
+      | _ => true),
     case h.rest.pos of
     | InMultiple m => Stored(f, n, h.rest.node, m)
     | InPiece p => Stored(f, n, h.rest.node, p.piece)
@@ -345,21 +357,38 @@ type FieldDef = (f : num) => prf File(f) => (n : pos) => prf Field(f, n) => {
   "V"? : (Multiple !{ "0" : { v : VEntry | File(v.file) } })
 }
 \end{lean}
-The \code{case} (\cref{sec:sorts-cases}) is about where the field is stored. The fourth piece of the
+The second \code{case} (\cref{sec:sorts-cases}) is about where the field is stored. The fourth piece of the
 header is \code{node;position}, and the form of the position says what kind of field it is and what
 follows:
 \begin{lean}
 sort InMultiple = "0"
 sort InPiece = tuple '^' { piece : pos, transform : str }
-sort InChars = tuple '^' { chars : tuple 'E' { t : "", range : Piece }, transform : str }
+sort InChars = tuple '^' { chars : tagged "E" { range : tuple ',' { first : pos, last : pos } },
+                           transform : str }
 sort Computed = tuple '^' { blank : " ", code : str }
 sort Position = | InMultiple | InPiece | InChars | Computed
-sort FieldHdr = tuple '^' { label : Label, spec : Piece, ref : Piece,
+sort FieldHdr = tuple '^' { label : Label, spec : Spec, ref : Piece,
                             rest : tuple ';' { node : Node, pos : Position } }
 \end{lean}
 The position is \code{0} for a multiple, whose header ends there, a positive number for a field in a
 \code{\^{}}-piece, \code{E1,30} for one in the characters 1 to 30, and a blank for a computed field,
 which is not stored. In the first three cases the location must be the one in the index \code{"GL"}.
+
+The first \code{case} is about the second piece, which packs the type of the field and its flags into
+one string, as in \code{RP200'}: a required pointer to file 200. Its sort is a union of three forms
+(\cref{sec:sorts-flags}):
+\begin{lean}
+sort Pointer = tuple 'P' { before : (str from 'R', 'M', '*', …),
+                           rest : tuple + { file : pos, after : (str from '\'', 'X', 'I', …) } }
+sort PointerMultiple = tuple 'P' { sub : tuple + { file : pos, before : (str from 'A', 'I') },
+                                   after : (str from 'A', 'I', 'O') }
+sort NotPointer = (str from 'F', 'S', 'N', 'D', …)
+sort Spec = | Pointer | PointerMultiple | NotPointer
+\end{lean}
+In the file, a comment above each set of flags explains every flag. The second form is that of a
+multiple whose entries are pointers, such as \code{120.505P}, in which the number is that of the
+subfile and not of the file pointed to. If the field is a pointer, the file that it points to must
+exist, and must list the field in its index \code{"PT"}.
 
 All ten predicates are observable, at the locations where a FileMan programmer would look:
 \begin{leanout}
@@ -374,7 +403,7 @@ Sub at ^DD(f,"SB",s,n)
 PointedBy at ^DD(f,"0","PT",g,m)
 Xref at ^DD(f,"0","IX",x,g,m)
 \end{leanout}
-The file proves four theorems about a conforming global:
+The file proves five theorems about a conforming global:
 \begin{lean}
 theorem field_iff {f n : String} (hf : isCanon false f.toList = true)
     (hn : isCanon true n.toList = true) :
@@ -391,6 +420,11 @@ theorem header_label_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield : �
 theorem header_location_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield : ρ.get 2 [f, n])
     (hv : glo ["DD", f, n, "0"] = some v) (hs : ¬ FileManDD.Computed.Admits (position v)) :
     glo.Active ["DD", f, "GL", node v, projStr [] (some '^') (position v), n]
+
+theorem header_pointer_indexed {f n v : String} (hfile : ρ.get 0 [f]) (hfield : ρ.get 2 [f, n])
+    (hv : glo ["DD", f, n, "0"] = some v)
+    (hp : FileManDD.Pointer.Admits (projStr ['^'] (some '^') v)) :
+    glo.Active ["DD", target v, "0", "PT", f, n]
 \end{lean}
 As for patients, the hypothesis on \code{n} is needed, because \code{\textasciicircum{}DD(f,0)}
 and \code{\textasciicircum{}DD(f,"B")} hold data and are not fields. The third theorem says that the
@@ -399,9 +433,14 @@ header of a field and the index agree: \code{projStr [] (some '\^{}') v} is
 the same of the location and the index \code{"GL"}. Here \code{node v} and \code{position v} are the
 parts of \code{\$PIECE(v,"\^{}",4)} before and after the semicolon, the latter with the pieces that
 follow it. The proof uses the fact that the four forms are all there are, so a position that is not
-that of a computed field has one of the first three. The schema does not relate the type of a
-field, such as \code{P200'}, to the index \code{"PT"}, because FileMan writes the type among other
-flags in any order (\cref{sec:sorts-cases}).
+that of a computed field has one of the first three. The fifth says that a pointer is in the index
+\code{"PT"} of the file that it points to. Here \code{target v} is
+\code{+\$PIECE(\$PIECE(v,"\^{}",2),"P",2)}, which is how FileMan itself finds that file.
+
+The sort \code{Spec} was checked with a script against the data dictionaries of VistA as WorldVistA
+publishes them. Of 65{,}534 fields, all but 5 have a second piece of this sort, 10{,}079 of them
+pointers. The five have a letter or a mark that the FileMan manual does not document there, or a
+\code{P} without a number.
 
 \subsection{What node types leave out}
 

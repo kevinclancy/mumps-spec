@@ -361,7 +361,9 @@ def without := 7
 def sort := 8
 def num := 9
 def pos := 10
-example : str + pred + prf + predicates + type + tuple + without + sort + num + pos = 55 := rfl
+def tagged := 11
+example : str + pred + prf + predicates + type + tuple + without + sort + num + pos + tagged =
+  66 := rfl
 end Keywords
 
 end Examples.Accept

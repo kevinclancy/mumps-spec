@@ -4,8 +4,7 @@ import SchemaTypes.Surface.Syntax
 /-!
 # Syntactic facts about string sorts
 
-The rules for string sorts consult four syntactic approximations of the strings that a sort
-admits:
+The rules for string sorts consult syntactic approximations of the strings that a sort admits:
 
 * `StrSort.chars c ch`: whether the character `ch` may occur in a string of sort `c`. A tuple is
   well formed only if no field may contain the delimiter that follows it, so that each field ends
@@ -13,11 +12,19 @@ admits:
 * `StrSort.nonempty c`: whether every string of sort `c` is nonempty, so that `c ≤ str+`.
 * `StrSort.numeric pos c`: whether every string of sort `c` is a canonical number (a positive one,
   if `pos`), so that `c ≤ num` (or `c ≤ pos`).
+* `StrSort.charList c`: the characters that may occur in a string of sort `c`, if they are finitely
+  many, so that `c ≤ (d from 'δ₁', …)` can be decided.
+* `StrSort.first c ch`: whether a string of sort `c` may begin with `ch`. What follows the number of
+  a `tuple +` may not begin with a character that could continue the number.
+* `StrSort.must c`: characters that occur in every string of sort `c`.
 * `StrSort.disc c`, the *discriminator* of `c`: one string that is the only string of sort `c`, or
   a prefix that every string of sort `c` begins with, or that every such string is a canonical
-  number. A union is well formed only if the
-  discriminators of its alternatives are pairwise disjoint, so that a string's prefix determines
-  the one alternative that can admit it.
+  number.
+
+A union is well formed only if its alternatives are pairwise *apart* (`StrSort.apart`), so that at
+most one of them admits a string. Two sorts are apart if their discriminators are disjoint, or if
+one always contains a character that the other never contains, as with the MUMPS test `s["P"`, or if
+no character can begin a string of both.
 
 `SchemaTypes.Semantics.Sorts` proves that each approximation is sound. This file also finds the
 fields of a tuple (`StrSort.proj` and `StrSort.slots`).
@@ -39,7 +46,9 @@ def StrSort.chars : StrSort → Char → Bool
   | .num pos, ch => isNumChar pos ch
   | .tuple _ c rest, ch => c.chars ch || StrSort.charsRest rest ch
   | .union alts, ch => StrSort.charsAny alts ch
+  | .numTuple _ pos _ e, ch => isNumChar pos ch || e.chars ch
   | .without c cs, ch => c.chars ch && !cs.contains ch
+  | .only c cs, ch => c.chars ch && cs.contains ch
 /-- `chars`, for the later fields of a tuple and their delimiters. -/
 def StrSort.charsRest : List (Char × String × StrSort) → Char → Bool
   | [], _ => false
@@ -67,6 +76,94 @@ theorem StrSort.chars_tuple_nil (x : String) (c : StrSort) (ch : Char) :
     (StrSort.tuple x c []).chars ch = c.chars ch := by
   simp [StrSort.chars, StrSort.charsRest]
 
+/-- The elements of two lists, if both are given. -/
+def appendAll : Option (List Char) → Option (List Char) → Option (List Char)
+  | some l, some m => some (l ++ m)
+  | _, _ => none
+
+theorem appendAll_eq_some {a b : Option (List Char)} {l : List Char} :
+    appendAll a b = some l ↔ ∃ l₁ l₂, a = some l₁ ∧ b = some l₂ ∧ l = l₁ ++ l₂ := by
+  cases a <;> cases b <;> simp [appendAll, eq_comm]
+
+mutual
+/-- The characters that may occur in a string of sort `c`, or `none` if they are not known to be
+finitely many. -/
+def StrSort.charList : StrSort → Option (List Char)
+  | .str | .strPlus => none
+  | .lit s => some s.toList
+  | .num pos => some (numChars pos)
+  | .tuple _ c rest => appendAll c.charList (StrSort.charListRest rest)
+  | .numTuple _ pos _ e => appendAll (some (numChars pos)) e.charList
+  | .union alts => StrSort.charListAny alts
+  | .without c cs => c.charList.map (·.filter (!cs.contains ·))
+  | .only c cs => some (cs.filter c.chars)
+/-- `charList`, for the later fields of a tuple and their delimiters. -/
+def StrSort.charListRest : List (Char × String × StrSort) → Option (List Char)
+  | [] => some []
+  | (d, _, e) :: r => appendAll (some [d]) (appendAll e.charList (StrSort.charListRest r))
+/-- `charList`, for the alternatives of a union. -/
+def StrSort.charListAny : List StrSort → Option (List Char)
+  | [] => some []
+  | a :: r => appendAll a.charList (StrSort.charListAny r)
+end
+
+mutual
+/-- `charList` lists the same characters as `chars`. -/
+theorem StrSort.mem_charList {ch : Char} : ∀ {c : StrSort} {l : List Char}, c.charList = some l →
+    (ch ∈ l ↔ c.chars ch = true)
+  | .str, _, h | .strPlus, _, h => by simp [StrSort.charList] at h
+  | .lit s, l, h => by
+    simp only [StrSort.charList, Option.some.injEq] at h; subst h; simp [StrSort.chars]
+  | .num pos, l, h => by
+    simp only [StrSort.charList, Option.some.injEq] at h; subst h; exact mem_numChars
+  | .tuple _ c rest, l, h => by
+    simp only [StrSort.charList, appendAll_eq_some] at h
+    obtain ⟨l₁, l₂, h₁, h₂, rfl⟩ := h
+    simp [StrSort.chars, StrSort.mem_charList h₁, StrSort.mem_charListRest h₂]
+  | .numTuple _ pos _ e, l, h => by
+    simp only [StrSort.charList, appendAll_eq_some, Option.some.injEq] at h
+    obtain ⟨l₁, l₂, rfl, h₂, rfl⟩ := h
+    simp [StrSort.chars, StrSort.mem_charList h₂, mem_numChars]
+  | .union alts, l, h => StrSort.mem_charListAny (alts := alts) h
+  | .without c cs, l, h => by
+    simp only [StrSort.charList, Option.map_eq_some_iff] at h
+    obtain ⟨l₁, h₁, rfl⟩ := h
+    simp [StrSort.chars, StrSort.mem_charList h₁]
+  | .only c cs, l, h => by
+    simp only [StrSort.charList, Option.some.injEq] at h; subst h
+    simp [StrSort.chars, and_comm]
+theorem StrSort.mem_charListRest {ch : Char} : ∀ {rest : List (Char × String × StrSort)}
+    {l : List Char}, StrSort.charListRest rest = some l →
+    (ch ∈ l ↔ StrSort.charsRest rest ch = true)
+  | [], l, h => by simp only [StrSort.charListRest, Option.some.injEq] at h; subst h
+                   simp [StrSort.charsRest]
+  | (d, _, e) :: r, l, h => by
+    simp only [StrSort.charListRest, appendAll_eq_some, Option.some.injEq] at h
+    obtain ⟨_, _, rfl, ⟨l₁, l₂, h₁, h₂, rfl⟩, rfl⟩ := h
+    simp [StrSort.charsRest, StrSort.mem_charList h₁, StrSort.mem_charListRest h₂, or_assoc]
+theorem StrSort.mem_charListAny {ch : Char} : ∀ {alts : List StrSort} {l : List Char},
+    StrSort.charListAny alts = some l → (ch ∈ l ↔ StrSort.charsAny alts ch = true)
+  | [], l, h => by simp only [StrSort.charListAny, Option.some.injEq] at h; subst h
+                   simp [StrSort.charsAny]
+  | a :: r, l, h => by
+    simp only [StrSort.charListAny, appendAll_eq_some] at h
+    obtain ⟨l₁, l₂, h₁, h₂, rfl⟩ := h
+    simp [StrSort.charsAny, StrSort.mem_charList h₁, StrSort.mem_charListAny h₂]
+end
+
+/-- Whether only the characters `cs` can occur in a string of sort `c`. -/
+def StrSort.within (cs : List Char) (c : StrSort) : Bool :=
+  match c.charList with
+  | some l => l.all cs.contains
+  | none => false
+
+theorem StrSort.within_iff {cs : List Char} {c : StrSort} :
+    c.within cs = true ↔ c.charList.isSome = true ∧ ∀ ch, c.chars ch = true → ch ∈ cs := by
+  unfold StrSort.within
+  split
+  · next l h => simp [h, ← StrSort.mem_charList h]
+  · next h => simp [h]
+
 /-! ## Nonempty sorts -/
 
 mutual
@@ -79,7 +176,8 @@ def StrSort.nonempty : StrSort → Bool
   | .tuple _ c [] => c.nonempty
   | .tuple _ _ (_ :: _) => true
   | .union alts => StrSort.nonemptyAll alts
-  | .without c _ => c.nonempty
+  | .numTuple .. => true
+  | .without c _ | .only c _ => c.nonempty
 /-- `nonempty`, for the alternatives of a union. -/
 def StrSort.nonemptyAll : List StrSort → Bool
   | [] => true
@@ -103,7 +201,8 @@ def StrSort.numeric (pos : Bool) : StrSort → Bool
   | .tuple _ c [] => c.numeric pos
   | .tuple _ _ (_ :: _) => false
   | .union alts => StrSort.numericAll pos alts
-  | .without c _ => c.numeric pos
+  | .numTuple .. => false
+  | .without c _ | .only c _ => c.numeric pos
 /-- `numeric`, for the alternatives of a union. -/
 def StrSort.numericAll (pos : Bool) : List StrSort → Bool
   | [] => true
@@ -116,10 +215,127 @@ end
   | nil => rfl
   | cons a r ih => simp [StrSort.numericAll, ih]
 
+/-! ## First characters -/
+
+mutual
+/-- Whether a string of sort `c` may begin with the character `ch` (an over-approximation). -/
+def StrSort.first : StrSort → Char → Bool
+  | .str, _ | .strPlus, _ => true
+  | .lit s, ch => s.toList.head? == some ch
+  | .num pos, ch | .numTuple _ pos _ _, ch => isCanonPrefix pos [ch]
+  | .tuple _ c [], ch => c.first ch
+  | .tuple _ c ((d, _, _) :: _), ch => c.first ch || (!c.nonempty && ch == d)
+  | .union alts, ch => StrSort.firstAny alts ch
+  | .without c cs, ch => c.first ch && !cs.contains ch
+  | .only c cs, ch => c.first ch && cs.contains ch
+/-- `first`, for the alternatives of a union. -/
+def StrSort.firstAny : List StrSort → Char → Bool
+  | [], _ => false
+  | a :: r, ch => a.first ch || StrSort.firstAny r ch
+end
+
+@[simp] theorem StrSort.firstAny_eq (alts : List StrSort) (ch : Char) :
+    StrSort.firstAny alts ch = alts.any (·.first ch) := by
+  induction alts with
+  | nil => rfl
+  | cons a r ih => simp [StrSort.firstAny, ih]
+
+mutual
+/-- Characters among which are all those that a string of sort `c` may begin with, or `none` if they
+are not known to be finitely many. -/
+def StrSort.firstList : StrSort → Option (List Char)
+  | .str | .strPlus => none
+  | .lit s => some (s.toList.take 1)
+  | .num pos | .numTuple _ pos _ _ => some (numChars pos)
+  | .tuple _ c [] => c.firstList
+  | .tuple _ c ((d, _, _) :: _) => c.firstList.map (d :: ·)
+  | .union alts => StrSort.firstListAny alts
+  | .without c _ => c.firstList
+  | .only _ cs => some cs
+/-- `firstList`, for the alternatives of a union. -/
+def StrSort.firstListAny : List StrSort → Option (List Char)
+  | [] => some []
+  | a :: r => appendAll a.firstList (StrSort.firstListAny r)
+end
+
+mutual
+/-- `firstList` contains every character that `first` allows. -/
+theorem StrSort.mem_firstList {ch : Char} : ∀ {c : StrSort} {l : List Char},
+    c.firstList = some l → c.first ch = true → ch ∈ l
+  | .str, _, h, _ | .strPlus, _, h, _ => by simp [StrSort.firstList] at h
+  | .lit s, l, h, hf => by
+    simp only [StrSort.firstList, Option.some.injEq] at h; subst h
+    simp only [StrSort.first, beq_iff_eq] at hf
+    cases hs : s.toList with
+    | nil => simp [hs] at hf
+    | cons a r => simp [hs] at hf; simp [hf]
+  | .num pos, l, h, hf | .numTuple _ pos _ _, l, h, hf => by
+    simp only [StrSort.firstList, Option.some.injEq] at h; subst h
+    obtain ⟨t, ht⟩ := isCanonPrefix_iff.mp hf
+    exact mem_numChars.mpr (isCanon_chars ht ch (by simp))
+  | .tuple _ c [], l, h, hf => StrSort.mem_firstList (c := c) h hf
+  | .tuple _ c ((d, _, _) :: _), l, h, hf => by
+    simp only [StrSort.firstList, Option.map_eq_some_iff] at h
+    obtain ⟨l', h', rfl⟩ := h
+    simp only [StrSort.first, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hf
+    rcases hf with hf | ⟨-, rfl⟩
+    · exact List.mem_cons_of_mem _ (StrSort.mem_firstList h' hf)
+    · exact List.mem_cons_self
+  | .union alts, l, h, hf => StrSort.mem_firstListAny (alts := alts) h hf
+  | .without c _, l, h, hf => by
+    simp only [StrSort.first, Bool.and_eq_true] at hf
+    exact StrSort.mem_firstList (c := c) h hf.1
+  | .only c cs, l, h, hf => by
+    simp only [StrSort.firstList, Option.some.injEq] at h; subst h
+    simp only [StrSort.first, Bool.and_eq_true] at hf
+    simpa using hf.2
+/-- `mem_firstList`, for the alternatives of a union. -/
+theorem StrSort.mem_firstListAny {ch : Char} : ∀ {alts : List StrSort} {l : List Char},
+    StrSort.firstListAny alts = some l → StrSort.firstAny alts ch = true → ch ∈ l
+  | [], _, _, hf => by simp [StrSort.firstAny] at hf
+  | a :: r, l, h, hf => by
+    simp only [StrSort.firstListAny, appendAll_eq_some] at h
+    obtain ⟨l₁, l₂, h₁, h₂, rfl⟩ := h
+    simp only [StrSort.firstAny, Bool.or_eq_true] at hf
+    rcases hf with hf | hf
+    · exact List.mem_append_left _ (StrSort.mem_firstList h₁ hf)
+    · exact List.mem_append_right _ (StrSort.mem_firstListAny h₂ hf)
+end
+
+/-- The characters that could continue a number: digits, a point, and `E`, which begins an exponent
+in MUMPS. -/
+def numContinue : List Char := ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', 'E']
+
+/-- Whether a number followed by a string of sort `c` ends where a unary `+` stops reading: no string
+of sort `c` begins with a character that could continue the number. -/
+def StrSort.endsNum (c : StrSort) : Bool := numContinue.all fun ch => !c.first ch
+
+/-! ## Characters that always occur -/
+
+mutual
+/-- Characters that occur in every string of sort `c`. -/
+def StrSort.must : StrSort → List Char
+  | .str | .strPlus | .num _ => []
+  | .lit s => s.toList
+  | .tuple _ c rest => c.must ++ StrSort.mustRest rest
+  | .numTuple _ _ _ e => e.must
+  | .union alts => StrSort.mustAll alts
+  | .without c _ | .only c _ => c.must
+/-- `must`, for the later fields of a tuple and their delimiters. -/
+def StrSort.mustRest : List (Char × String × StrSort) → List Char
+  | [] => []
+  | (d, _, e) :: r => d :: (e.must ++ StrSort.mustRest r)
+/-- `must`, for a union: the characters that occur in every string of each alternative. -/
+def StrSort.mustAll : List StrSort → List Char
+  | [] => []
+  | [a] => a.must
+  | a :: b :: r => a.must.filter (StrSort.mustAll (b :: r)).contains
+end
+
 /-! ## Fields of tuples
 
-A field of a tuple is given by its *slot*: the delimiters before it, in order, and the delimiter
-after it, if it is not the last (see `Atom.proj`). -/
+A field of a tuple is given by its slot (`Slot`): the delimiters before it, in order, and the
+delimiter after it, if it is not the last; or, in a `tuple +`, the number or what follows it. -/
 
 /-- The sort of the field at the slot `before`, `after` of a tuple with first field `c` and later
 fields `rest`. `none` if the tuple has no such field, or if a field that comes before the end of the
@@ -133,28 +349,37 @@ def StrSort.projRest (after : Option Char) :
     if δ' = δ ∧ c.chars δ = false then StrSort.projRest after e r ds else none
   | _, [], _ :: _ => none
 
+/-- The sort of the field at the slot `s` of a `tuple +`: of the number, or of what follows it. -/
+def StrSort.projNum (pos : Bool) (e : StrSort) : Slot → Option StrSort
+  | .num => if e.endsNum then some (.num pos) else none
+  | .rest => if e.endsNum then some e else none
+  | .piece _ _ => none
+
 mutual
-/-- The sort of the field at the slot `before`, `after` of the strings of sort `c`, if they have
-one: `c` is a tuple, a tuple without some characters, or a union of sorts that all have the
-field. -/
-def StrSort.proj (before : List Char) (after : Option Char) : StrSort → Option StrSort
-  | .tuple _ c rest => StrSort.projRest after c rest before
-  | .union alts => (StrSort.projAll before after alts).map .union
-  | .without c cs => (c.proj before after).map (.without · cs)
+/-- The sort of the field at the slot `s` of the strings of sort `c`, if they have one: `c` is a
+tuple, a tuple restricted to some characters, or a union of sorts that all have the field. -/
+def StrSort.proj (s : Slot) : StrSort → Option StrSort
+  | .tuple _ c rest =>
+    match s with
+    | .piece before after => StrSort.projRest after c rest before
+    | .num | .rest => none
+  | .numTuple _ pos _ e => StrSort.projNum pos e s
+  | .union alts => (StrSort.projAll s alts).map .union
+  | .without c cs => (c.proj s).map (.without · cs)
+  | .only c cs => (c.proj s).map (.only · cs)
   | .str | .strPlus | .lit _ | .num _ => none
 /-- `proj`, for the alternatives of a union. -/
-def StrSort.projAll (before : List Char) (after : Option Char) :
-    List StrSort → Option (List StrSort)
+def StrSort.projAll (s : Slot) : List StrSort → Option (List StrSort)
   | [] => some []
   | a :: r =>
-    match a.proj before after, StrSort.projAll before after r with
+    match a.proj s, StrSort.projAll s r with
     | some b, some bs => some (b :: bs)
     | _, _ => none
 end
 
-theorem StrSort.projAll_mem {before : List Char} {after : Option Char} :
-    ∀ {alts bs : List StrSort} {a : StrSort}, StrSort.projAll before after alts = some bs →
-    a ∈ alts → ∃ b ∈ bs, a.proj before after = some b
+theorem StrSort.projAll_mem {s : Slot} :
+    ∀ {alts bs : List StrSort} {a : StrSort}, StrSort.projAll s alts = some bs →
+    a ∈ alts → ∃ b ∈ bs, a.proj s = some b
   | [], _, _, _, h => by cases h
   | a :: r, bs, a', h, hm => by
     simp only [StrSort.projAll] at h
@@ -168,24 +393,25 @@ theorem StrSort.projAll_mem {before : List Char} {after : Option Char} :
     · simp at h
 
 /-- A slot with the name of its field. -/
-abbrev Slot := String × List Char × Option Char
+abbrev NamedSlot := String × Slot
 
 /-- The slots of a tuple, whose first field `x` comes after the delimiters `before`. -/
 def StrSort.slotsRest (before : List Char) (x : String) :
-    List (Char × String × StrSort) → List Slot
-  | [] => [(x, before, none)]
-  | (δ, y, _) :: r => (x, before, some δ) :: StrSort.slotsRest (before ++ [δ]) y r
+    List (Char × String × StrSort) → List NamedSlot
+  | [] => [(x, .piece before none)]
+  | (δ, y, _) :: r => (x, .piece before (some δ)) :: StrSort.slotsRest (before ++ [δ]) y r
 
 mutual
 /-- The named fields of the strings of sort `c`. A union has the fields that all of its alternatives
 have, at the same slot and with the same name. Only the elaborator and the printer use the names. -/
-def StrSort.slots : StrSort → List Slot
+def StrSort.slots : StrSort → List NamedSlot
   | .tuple x _ rest => StrSort.slotsRest [] x rest
   | .union alts => (StrSort.slotsAll alts).getD []
-  | .without c _ => c.slots
+  | .numTuple x _ y _ => [(x, .num), (y, .rest)]
+  | .without c _ | .only c _ => c.slots
   | .str | .strPlus | .lit _ | .num _ => []
 /-- The fields common to the alternatives of a union, if it has any alternatives. -/
-def StrSort.slotsAll : List StrSort → Option (List Slot)
+def StrSort.slotsAll : List StrSort → Option (List NamedSlot)
   | [] => none
   | a :: r => some <| match StrSort.slotsAll r with
     | none => a.slots
@@ -203,7 +429,7 @@ def StrSort.size : StrSort → Nat
   | .str | .strPlus | .lit _ | .num _ => 1
   | .tuple _ c rest => c.size + StrSort.sizeRest rest + 1
   | .union alts => StrSort.sizeAll alts + 1
-  | .without c _ => c.size + 1
+  | .numTuple _ _ _ c | .without c _ | .only c _ => c.size + 1
 def StrSort.sizeRest : List (Char × String × StrSort) → Nat
   | [] => 0
   | (_, _, e) :: r => e.size + StrSort.sizeRest r + 1
@@ -214,7 +440,7 @@ end
 
 theorem StrSort.size_pos : ∀ c : StrSort, 0 < c.size
   | .str | .strPlus | .lit _ | .num _ => by simp [StrSort.size]
-  | .tuple .. | .union _ | .without .. => by simp [StrSort.size]
+  | .tuple .. | .numTuple .. | .union _ | .without .. | .only .. => by simp [StrSort.size]
 
 theorem StrSort.size_le_sizeAll : ∀ {alts : List StrSort} {a : StrSort}, a ∈ alts →
     a.size ≤ StrSort.sizeAll alts
@@ -299,7 +525,8 @@ def StrSort.disc : StrSort → Disc
   | .num pos => .numeric pos
   | .tuple _ c rest => StrSort.discRest rest c.disc
   | .union alts => .startsWith ((StrSort.discAny alts).getD [])
-  | .without c _ => c.disc
+  | .numTuple .. => .startsWith []
+  | .without c _ | .only c _ => c.disc
 /-- `disc`, for a tuple whose first field has discriminator `D`, followed by `rest`. -/
 def StrSort.discRest : List (Char × String × StrSort) → Disc → Disc
   | [], D => D
@@ -321,15 +548,34 @@ theorem StrSort.disc_tuple_cons (x y : String) (c e : StrSort) (d : Char)
     (StrSort.tuple x c ((d, y, e) :: r)).disc = c.disc.cat d (StrSort.tuple y e r).disc := by
   simp [StrSort.disc, StrSort.discRest]
 
-/-- Whether the discriminators of a list of sorts are pairwise disjoint. -/
-def StrSort.allDisjoint : List StrSort → Bool
-  | [] => true
-  | a :: r => r.all (fun b => a.disc.disjoint b.disc) && StrSort.allDisjoint r
+/-! ## Sorts that are apart -/
 
-theorem StrSort.allDisjoint_iff : ∀ {alts : List StrSort},
-    StrSort.allDisjoint alts = true ↔ alts.Pairwise (fun a b => a.disc.disjoint b.disc = true)
-  | [] => by simp [StrSort.allDisjoint]
-  | a :: r => by simp [StrSort.allDisjoint, allDisjoint_iff (alts := r)]
+/-- Every string of `c` contains a character that no string of `d` contains. In MUMPS, a program
+tells such sorts apart with the operator "contains", as in `s["P"`. -/
+def StrSort.apartByChar (c d : StrSort) : Bool := c.must.any fun ch => !d.chars ch
+
+/-- No string of `d` begins as the strings of `c` do, which are nonempty and begin with one of
+finitely many characters. -/
+def StrSort.apartByFirst (c d : StrSort) : Bool :=
+  c.nonempty && match c.firstList with
+    | some l => l.all fun ch => !(c.first ch && d.first ch)
+    | none => false
+
+/-- Whether `c` and `d` are told apart, so that no string belongs to both: by their discriminators,
+by a character that one always contains and the other never does, or by their first characters. -/
+def StrSort.apart (c d : StrSort) : Bool :=
+  c.disc.disjoint d.disc || c.apartByChar d || d.apartByChar c || c.apartByFirst d ||
+    d.apartByFirst c
+
+/-- Whether the sorts of a list are pairwise apart. -/
+def StrSort.allApart : List StrSort → Bool
+  | [] => true
+  | a :: r => r.all (fun b => a.apart b) && StrSort.allApart r
+
+theorem StrSort.allApart_iff : ∀ {alts : List StrSort},
+    StrSort.allApart alts = true ↔ alts.Pairwise (fun a b => a.apart b = true)
+  | [] => by simp [StrSort.allApart]
+  | a :: r => by simp [StrSort.allApart, allApart_iff (alts := r)]
 
 /-! ## Alternatives -/
 
@@ -337,12 +583,13 @@ theorem StrSort.allDisjoint_iff : ∀ {alts : List StrSort},
 def StrSort.alternatives : StrSort → List StrSort
   | .union alts => alts
   | .without c cs => c.alternatives.map (.without · cs)
+  | .only c cs => c.alternatives.map (.only · cs)
   | c => [c]
 
-/-- The strings of `c` and `d` are told apart by the prefixes of their alternatives. This tells more
-sorts apart than their own discriminators do, because the discriminator of a union is only the
-longest common prefix of its alternatives. -/
+/-- Each alternative of `c` is apart from each alternative of `d`. This tells more sorts apart than
+`apart` does on the unions themselves, because the discriminator of a union is only the longest common
+prefix of its alternatives. -/
 def StrSort.separate (c d : StrSort) : Bool :=
-  c.alternatives.all fun a => d.alternatives.all fun b => a.disc.disjoint b.disc
+  c.alternatives.all fun a => d.alternatives.all fun b => a.apart b
 
 end SchemaTypes.Surface

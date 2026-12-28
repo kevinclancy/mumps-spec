@@ -1,6 +1,6 @@
 name = "SchemaTypes"
 version = "0.1.0"
-defaultTargets = ["SchemaTypes", "Examples"]
+defaultTargets = ["SchemaTypes", "Examples", "schemahtml"]
 
 [[lean_lib]]
 name = "SchemaTypes"
@@ -9,3 +9,10 @@ name = "SchemaTypes"
 [[lean_lib]]
 name = "Examples"
 globs = ["Examples.+"]
+
+# `lake exe schemahtml FILE.lean` displays the schemas of a file as a web page. The program loads the
+# grammar of schemas while it runs, so it needs the interpreter.
+[[lean_exe]]
+name = "schemahtml"
+root = "SchemaHtml"
+supportInterpreter = true

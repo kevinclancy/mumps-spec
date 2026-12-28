@@ -35,13 +35,19 @@ differences:
 \item the string sort \code{str+} admits the nonempty strings, and \code{str+} is also the type
   $\refine{\_}{\strplus}{\cdot}$, a refinement with no formulas. The specification has only \code{str} and literals. The token
   is \code{str} followed by \code{+} without whitespace, so \code{str+} is not a new keyword of Lean;
-\item string sorts include the character-delimited tuples, prefix-discriminated unions and
-  \code{without} sorts of SchemaTypes2, such as \code{tuple '\^{}' \{ clinic :\ Code, day :\ Day \}},
-  \code{(Patient | Staff | "anon")} and \code{(str+ without ':')}, and a schema may begin with sort
+\item string sorts include the character-delimited tuples, discriminated unions and
+  \code{without} sorts of SchemaTypes2, such as
+  \code{tuple '\^{}' \{ clinic :\ Code, day :\ Day \}} or the union
+  \code{(Patient | Staff | "anon")}, and \code{(str+ without ':')}, and a schema may begin with sort
   definitions \code{sort Code = (str+ without ':')} (\cref{sec:sorts}). The elaborator expands each
   sort name to its definition;
 \item the string sorts \code{num} and \code{pos} admit the canonical numbers of MUMPS and the
   positive ones (\cref{sec:sorts-numbers}). Like \code{str+}, they are also types;
+\item the string sort \code{(c from 'R', 'M')} admits the strings of \code{c} made of the listed
+  characters, and \code{tuple + \{ n :\ num, x :\ c \}} a number followed directly by a string of
+  \code{c} (\cref{sec:sorts-flags});
+\item the string sort \code{tagged "E" \{ x :\ c \}} admits the strings of \code{c} with the tag \code{E} in
+  front of them. It is a derived form, short for a tuple (\cref{sec:sorts-syntax});
 \item an atom may be a field of a variable whose sort is a tuple, as in
   \code{Clinic(v.clinic)} or \code{Site(l.place.site)}, and a refinement may have several formulas,
   as in \code{\{ l :\ Line | P(l.a), Q(l.b) \}} (\cref{sec:sorts-proj});
@@ -97,7 +103,10 @@ differences:
  & \mid & \texttt{tuple}\ \mathit{char}^{?}\ \texttt{\{}\ \mathit{tfield}\texttt{,}^{+}\ \texttt{\}} \\
  & \mid & \texttt{(}\ \mathit{strsort}\ (\texttt{|}\ \mathit{strsort})^{+}\ \texttt{)}
   \;\mid\; \texttt{(}\ (\texttt{|}\ \mathit{strsort})^{+}\ \texttt{)} \\
- & \mid & \texttt{(}\ \mathit{strsort}\ \texttt{without}\ \mathit{char}\texttt{,}^{+}\ \texttt{)} \\
+ & \mid & \texttt{tuple +}\ \texttt{\{}\ \mathit{tfield}\texttt{,}\ \mathit{tfield}\ \texttt{\}} \\
+ & \mid & \texttt{tagged}\ \mathit{string}\ \texttt{\{}\ \mathit{ident}\ \texttt{:}\ \mathit{strsort}\ \texttt{\}} \\
+ & \mid & \texttt{(}\ \mathit{strsort}\ \texttt{without}\ \mathit{char}\texttt{,}^{+}\ \texttt{)}
+  \;\mid\; \texttt{(}\ \mathit{strsort}\ \texttt{from}\ \mathit{char}\texttt{,}^{+}\ \texttt{)} \\
 \mathit{tfield} & ::= & \mathit{ident}\ \texttt{:}\ \mathit{strsort} \;\mid\;
   \mathit{ident}\ \texttt{:}\ \mathit{strsort}\ \texttt{:}\ \mathit{char}
 \end{array}
@@ -113,8 +122,8 @@ associative. A $\mathit{char}$ is a Lean character literal such as \texttt{'|'}.
 
 Adding \code{syntax "str" : st\_strsort} to Lean would normally add \code{str} to Lean's global
 token table. \code{str} would become a keyword everywhere, and ordinary Lean code that uses it as an
-identifier would break. The surface language has fourteen such words: \code{str}, \code{num}, \code{pos}, \code{pred},
-\code{prf}, \code{true}, \code{predicates}, \code{type}, \code{tuple}, \code{without},
+identifier would break. The surface language has fifteen such words: \code{str}, \code{num}, \code{pos}, \code{pred},
+\code{prf}, \code{true}, \code{predicates}, \code{type}, \code{tuple}, \code{tagged}, \code{without},
 \code{case}, \code{of}, \code{sort} and \code{schema}.
 
 All syntax categories of the DSL are declared with \code{(behavior := symbol)}. In a category with
@@ -128,7 +137,7 @@ cannot come first, it gets a category of its own: \code{without}, which follows 
 only production of \code{st\_without}, \code{of}, which follows the string of a \code{case},
 starts the only production of \code{st\_branches}, and \code{predicates}, which may follow sort definitions,
 starts the only production of \code{st\_predblock}. The words
-\code{end} and \code{in} are not leading, but they are already Lean keywords. As a result, a file that imports the library can still declare
+\code{end} and \code{in} are not leading, but they are already Lean keywords, and so is \code{from}. As a result, a file that imports the library can still declare
 \code{def str := 1}, \code{def pred := 2}, and so on. Tests in
 \code{Examples/Accept.lean} and, for \code{case} and \code{of}, in \code{Examples/Cases.lean} check
 this for every word except \code{true} (a Lean constructor) and \code{schema}.
@@ -375,6 +384,38 @@ elaborator computed a wrong kind, the kernel would reject \code{Eq.refl true}.
 In addition, \code{toString} prints a \code{Schema}, a \code{Ty} or a \code{Kind} in the concrete
 syntax
 (\cref{sec:printing}).
+
+\subsection{Reading a schema in a browser}
+\label{sec:html}
+
+A schema such as \code{FileManDD} has a comment for every sort, field, predicate and type, and a reader
+who meets a name far from its definition needs that comment. The program \code{schemahtml} writes a
+web page that shows it:
+\begin{lean}
+lake exe schemahtml Examples/DataDictionary.lean -o FileManDD.html
+\end{lean}
+The page displays the schemas of the file with their layout as written. When the mouse is over a name,
+or the name has the keyboard focus, a window shows its definition on one line and its comment. The names
+in a window open further windows in the same way, so a reader can follow \code{FieldHdr} to \code{Spec} and
+\code{Pointer} without leaving the place where they started. A click goes to the definition. The page is a single file that needs no server and no other files.
+
+The \emph{header comment} of a definition is the block of comments on the lines directly above it. A
+blank line in between separates the two, so a remark about several definitions belongs to none of
+them. The definitions that can have a comment are sorts, fields of tuples, predicates, types, and the
+entries of node types. If a node type has a single entry without a comment, as in
+\code{"B" :\ \{ [l :\ Label, n :\ pos] … \}}, the window of that entry shows the comment of the field around
+it. A variable shows the comment of its sort and that of the entry or definition that binds it. The page
+hides the comments that its windows show, unless the reader asks for them; other comments stay
+visible.
+
+The program is written in Lean and has no grammar of its own. It parses the file with the syntax
+categories of this section and runs the \code{schema} command on each schema, so it writes no page for a
+schema that has an error. It skips the proofs in the file. \code{Html/Symbols.lean} then walks over the
+concrete syntax and links each name to its definition by the scoping rules of the elaborator. It
+repeats these rules, because the abstract syntax has neither comments nor sort names. The two could
+disagree, but nothing is proved from the page, and the program reports every name for which it finds
+no definition. It also lists the definitions that have no comment. \code{Html/Page.lean} produces the
+page.
 
 \subsection{What the elaborator is trusted for}
 \label{sec:trust-dsl}

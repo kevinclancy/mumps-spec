@@ -205,7 +205,7 @@ kind checker (\cref{sec:normal-forms}).
 \midrule
 35 & field may contain its delimiter & \code{in the dictionary over k: the string sort tuple '|' \{ a : str, b : str \} is not well formed: the field a of sort str may contain its delimiter '|', so a tuple cannot be split into its fields} \\
 36 & the same, in an unused definition & \code{in the definition of Pair: the string sort tuple '|' \{ a : (str without ';'), b : str \} is not well formed: the field a \ldots{} may contain its delimiter '|', \ldots} \\
-37 & alternative with no prefix & \code{in the definition of U: \ldots{} the alternatives str and "x" of a union may admit the same string (the string "x" begins with the prefix ""), so a union is not discriminated by prefixes} \\
+37 & alternative with no prefix & \code{in the definition of U: \ldots{} the alternatives str and "x" of a union may admit the same string (the string "x" begins with the prefix ""), and neither has a character that the other excludes} \\
 38 & equal prefixes after a literal field & \code{\ldots{} (the prefixes "P:" and "P:" overlap) \ldots} \\
 39 & ill-formed union as a formal & \code{in the declaration of P: in the signature pred (k : ("a" | "a")): \ldots{} (both are the string "a") \ldots} \\
 40 & unknown sort & \code{unknown string sort 'Code'; a sort is defined with 'sort Code = …' at the beginning of a schema} \quad (at \code{Code}) \\
@@ -283,6 +283,18 @@ apply, a branch \code{\_} that covers nothing, a second one, a \code{case} on a 
 literal, a field that only one alternative has, and formulas whose proof is missing after a
 \code{case} or inside a branch. It also checks that \code{case} and \code{of} are not reserved.
 
+\subsection{Flag sets}
+
+\code{Flags.lean} tests \cref{sec:sorts-flags}. It accepts and rejects \code{from} sorts as fields of
+tuples and in subsorting, \code{tuple +} sorts, and unions whose alternatives are told apart by a
+character or by their first characters. Eight rejected schemas have pinned messages, among them a
+\code{tuple +} whose second field may begin with a digit or an \code{E}. The printed form and the normal
+form of the schema \code{Links}, whose links are written \code{RP200X}, are pinned, and
+\code{link\_indexed} proves that a link is listed at the item that it refers to if its value contains a
+\code{P}. \code{Links} is also round-tripped, and so is \code{Tags}, a schema with \code{tagged} sorts. The
+file pins the tuple that a \code{tagged} sort stands for, how it is printed, and the messages for an empty tag, a
+second field, a delimiter, and two tags of which one is a prefix of the other.
+
 \subsection{Numbers and FileMan's data dictionary}
 
 \code{Numbers.lean} tests the sorts of \cref{sec:sorts-numbers}. It sorts eleven canonical numbers
@@ -292,7 +304,10 @@ messages, among them tuples that begin with a number. It also checks that \code{
 of variables and fields. \code{DataDictionary.lean} contains the schema \code{FileManDD} and the
 theorems of \cref{sec:nodes-dd}, pins the locations of its predicates, and proves that two headers
 from the FileMan manual, that of a multiple, \code{SKILL\^{}3.01A\^{}\^{}SX;0}, and that of a field in
-a piece, belong to the sort \code{FieldHdr}, and what their locations are.
+a piece, belong to the sort \code{FieldHdr}, and what their locations are. Two
+examples prove that \code{RP200'X} belongs to the sort \code{Pointer} and that it refers to file 200. Two
+more prove that the header of a list of entries and that of three lines of text belong to the sort
+\code{ListHdr}.
 
 \subsection{Clinic appointments}
 
@@ -318,6 +333,13 @@ the function in its name or its parameters, an unknown schema, a sort that the s
 define, a misspelled predicate, a variable
 that is not a parameter, and a reserved case name. \code{AddCard.lean} itself writes its function
 and specification in the notation, so every proof there is about parsed terms.
+
+\subsection{Comments}
+
+\code{Comments.lean} pins the rules of \cref{sec:html} on two small schemas: which comment belongs to
+which definition, and which definition each use of a name refers to. The names include a sort and a
+predicate with the same name, a key with the name of a sort, and a field of a field. The page
+itself is not tested by \code{lake build}.
 
 \subsection{What is not tested}
 

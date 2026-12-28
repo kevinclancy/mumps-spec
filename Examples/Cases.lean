@@ -7,8 +7,9 @@ A packed string often begins with a code that says what the rest of it means. Su
 union of tuple sorts, one alternative for each code. A `case` in a refinement states what must hold
 in each alternative, and can name the fields that only one alternative has.
 
-The branches must cover the sort of the string, and their sorts must be told apart by prefixes, so
-exactly one branch applies to any string.
+The branches must cover the sort of the string, and their sorts must be told apart: by prefixes, by a
+character that one contains and the other does not, or by their first characters. So exactly one
+branch applies to any string.
 -/
 
 namespace Examples.Cases
@@ -23,9 +24,8 @@ pointer `P` points to, the meanings of a set of codes `S`, or nothing for free t
 `tuple 'P' { t : "", … }` is that of strings that begin with `P`: an empty field, then the delimiter
 `P`.
 
-`FileManDD` uses a `case` for the location of a field, but not for its type, because the types of
-FileMan are written with letters in many combinations (`RP200'`), not with one letter at the
-beginning. -/
+FileMan really writes the type among other letters, as in `RP200'`. `FileManDD` splits such a string
+with the sorts of `Examples/Flags.lean`, and has the same rule for pointers. -/
 
 /-- Files and fields. The target of a pointer must be a file, and the file must list the pointer in
 its index `"PT"`. -/
@@ -173,7 +173,7 @@ example {ρ : Interp} {η : Env} {bs : List (Branch Clause)} {c : StrSort} {s : 
 #check_schema { r : { h : ("a" | "b" | "c") | case h of | "a" => true } }
 
 -- Branches that may both apply.
-/-- error: in field r: in the refinement { h : ("a" | "b") | case h of | "a" => true | str => true }: the branches of the case on h are not told apart by prefixes: those for "a" and str may both apply (the string "a" begins with the prefix "") -/
+/-- error: in field r: in the refinement { h : ("a" | "b") | case h of | "a" => true | str => true }: the branches of the case on h are not told apart: those for "a" and str may both apply (the string "a" begins with the prefix "") -/
 #guard_msgs in
 #check_schema { r : { h : ("a" | "b") | case h of | "a" => true | str => true } }
 

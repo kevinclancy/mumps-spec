@@ -53,7 +53,7 @@ namespace SchemaTypes.Surface
 inductive NAtom where
   | key (ℓ : Nat)
   | lit (s : String)
-  | proj (a : NAtom) (before : List Char) (after : Option Char)
+  | proj (a : NAtom) (f : Slot)
   deriving DecidableEq, Repr, Inhabited
 
 /-- A declared predicate applied to strings. -/
@@ -98,7 +98,7 @@ inductive NTy where
 def NAtom.str (keys : List String) : NAtom → String
   | .key ℓ => keys.getD ℓ ""
   | .lit s => s
-  | .proj a before after => projStr before after (a.str keys)
+  | .proj a f => f.str (a.str keys)
 
 /-- `P(a₁, …, aₙ)` holds of the keys. -/
 def NApp.Holds (ρ : Interp) (keys : List String) (a : NApp) : Prop :=
@@ -199,8 +199,8 @@ end NTy.Mem
 @[simp] theorem NAtom.str_key (keys : List String) (ℓ : Nat) :
     (NAtom.key ℓ).str keys = keys.getD ℓ "" := rfl
 @[simp] theorem NAtom.str_lit (keys : List String) (s : String) : (NAtom.lit s).str keys = s := rfl
-@[simp] theorem NAtom.str_proj (keys : List String) (a : NAtom) (b : List Char) (f : Option Char) :
-    (NAtom.proj a b f).str keys = projStr b f (a.str keys) := rfl
+@[simp] theorem NAtom.str_proj (keys : List String) (a : NAtom) (f : Slot) :
+    (NAtom.proj a f).str keys = f.str (a.str keys) := rfl
 @[simp] theorem NApp.holds_mk (ρ : Interp) (keys : List String) (i : Nat) (args : List NAtom) :
     NApp.Holds ρ keys ⟨i, args⟩ ↔ ρ.get i (args.map (NAtom.str keys)) := Iff.rfl
 
@@ -258,7 +258,7 @@ with the key of a new dictionary does not change the value of anything in the en
 def NAtom.Scoped (d : Nat) : NAtom → Prop
   | .key ℓ => ℓ < d
   | .lit _ => True
-  | .proj a _ _ => a.Scoped d
+  | .proj a _ => a.Scoped d
 
 def SVal.Scoped (d : Nat) : SVal → Prop
   | .str a => a.Scoped d
@@ -279,7 +279,7 @@ def NArg.Scoped (d : Nat) : NArg → Prop
 theorem NAtom.Scoped.mono {d d' : Nat} (h : d ≤ d') : ∀ {a : NAtom}, a.Scoped d → a.Scoped d'
   | .key ℓ, ha => by simp only [NAtom.Scoped] at ha ⊢; omega
   | .lit _, _ => trivial
-  | .proj a _ _, ha => NAtom.Scoped.mono (a := a) h ha
+  | .proj a _, ha => NAtom.Scoped.mono (a := a) h ha
 
 theorem SVal.Scoped.mono {d d' : Nat} (h : d ≤ d') : ∀ {v : SVal}, v.Scoped d → v.Scoped d'
   | .str _, hv => NAtom.Scoped.mono h hv
@@ -310,7 +310,7 @@ theorem NAtom.str_append {d : Nat} (hd : keys.length = d) (ext : List String) :
     simp only [NAtom.Scoped] at ha
     simp [List.getD_eq_getElem?_getD, List.getElem?_append_left (show ℓ < keys.length by omega)]
   | .lit _, _ => rfl
-  | .proj a _ _, ha => by simp only [NAtom.str_proj, NAtom.str_append hd ext (a := a) ha]
+  | .proj a _, ha => by simp only [NAtom.str_proj, NAtom.str_append hd ext (a := a) ha]
 
 theorem SVal.den_append {d : Nat} (hd : keys.length = d) (ext : List String) :
     ∀ {v : SVal}, v.Scoped d → v.den ρ (keys ++ ext) = v.den ρ keys
@@ -343,9 +343,9 @@ def resolveAtom (σ : List SVal) : Atom → Option SVal
   | .var i => σ[i]?
   | .glob i => some (.pred i)
   | .lit s => some (.str (.lit s))
-  | .proj e before after =>
+  | .proj e f =>
     match resolveAtom σ e with
-    | some (.str a) => some (.str (.proj a before after))
+    | some (.str a) => some (.str (.proj a f))
     | _ => none
 
 /-- The strings of a list of atoms, if they all denote strings. -/
@@ -405,7 +405,7 @@ variable {ρ : Interp} {keys : List String}
 theorem resolveAtom_val {σ : List SVal} {e : Atom} {v : SVal} (h : resolveAtom σ e = some v) :
     e.val ρ (σ.map (SVal.den ρ keys)) = some (v.den ρ keys) := by
   induction e generalizing v with
-  | proj e b a ih =>
+  | proj e f ih =>
     simp only [resolveAtom] at h
     split at h
     · rename_i x hx
@@ -419,7 +419,7 @@ theorem resolveAtom_val {σ : List SVal} {e : Atom} {v : SVal} (h : resolveAtom 
 theorem resolveAtom_scoped {d : Nat} {σ : List SVal} (hσ : ∀ v ∈ σ, v.Scoped d) {e : Atom}
     {v : SVal} (h : resolveAtom σ e = some v) : v.Scoped d := by
   induction e generalizing v with
-  | proj e b a ih =>
+  | proj e f ih =>
     simp only [resolveAtom] at h
     split at h
     · rename_i x hx
@@ -527,7 +527,7 @@ end Resolve
 def NAtom.sortIn (ks : List StrSort) : NAtom → Option StrSort
   | .key ℓ => if ℓ < ks.length then some (ks.getD ℓ .str) else none
   | .lit s => some (.lit s)
-  | .proj a before after => (a.sortIn ks).bind (·.proj before after)
+  | .proj a f => (a.sortIn ks).bind (·.proj f)
 
 /-- The string `a` lies in the sort `c`, if the keys lie in the sorts `ks`. -/
 def admitsAt (ks : List StrSort) (a : NAtom) (c : StrSort) : Bool :=
@@ -688,11 +688,11 @@ theorem NAtom.sortIn_sound {ks : List StrSort} {keys : List String}
     intro c h
     simp only [NAtom.sortIn, Option.some.injEq] at h; subst h
     exact (StrSort.admits_lit s s).mpr rfl
-  | proj a b f ih =>
+  | proj a f ih =>
     intro c h
     simp only [NAtom.sortIn, Option.bind_eq_some_iff] at h
     obtain ⟨d, hd, hc⟩ := h
-    exact StrSort.proj_admits hc (ih hd)
+    exact StrSort.proj_admits_slot hc (ih hd)
 
 theorem admitsAt_sound {ks : List StrSort} {keys : List String}
     (hk : Forall₂ (fun s c => StrSort.Admits c s) keys ks) {a : NAtom} {c : StrSort}
@@ -940,9 +940,9 @@ def ppAtomSort (names : List Var) (aliases : List (NAtom × Var)) (a : NAtom) :
       | some v => (v.name, v.sort)
       | none => (s!"#{ℓ}", none)
     | .lit s => (s.quote, some (.lit s))
-    | .proj a before after =>
+    | .proj a f =>
       let (x, c) := ppAtomSort names aliases a
-      ppProj x c before after
+      ppProj x c f
 
 def ppAtom (names : List Var) (a : NAtom) (aliases : List (NAtom × Var) := []) : String :=
   (ppAtomSort names aliases a).1

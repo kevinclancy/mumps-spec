@@ -31,7 +31,8 @@ checker of `SchemaTypes.Surface.Check` decides each of them.
 * A predicate signature may declare functional dependencies among its formals, which the paper
   does not have. `S-Pred` checks that they are well formed, and `Q-Pred` that the dependencies of
   the predicate passed derive those of the signature expected.
-* String sorts include tuple, union and `without` sorts, which the paper does not have. They need
+* String sorts include tuple, `tuple +`, union, `without` and `from` sorts, which the paper does not
+  have. They need
   a formation judgment `⊢ c strsort` (`StrSort.Wf`), which `S-Str`, `S-Pred` and `K-Node` (for
   the root and the key sorts) check, and more subsorting rules.
 -/
@@ -56,6 +57,9 @@ inductive StrSort.Le : StrSort → StrSort → Prop
   /-- `C-Tuple`: tuples with the same delimiters are compared field by field. -/
   | tuple : StrSort.Le c₀ d₀ → StrSort.Le (.tuple y c₁ r) (.tuple y' d₁ r') →
       StrSort.Le (.tuple x c₀ ((δ, y, c₁) :: r)) (.tuple x' d₀ ((δ, y', d₁) :: r'))
+  /-- `C-NumTuple`: two sorts `tuple +` are compared field by field. -/
+  | numTuple : (pos' = true → pos = true) → StrSort.Le c d →
+      StrSort.Le (.numTuple x pos y c) (.numTuple x' pos' y' d)
   /-- `C-UnionL`: a union is a subsort of `d` if each of its alternatives is -/
   | unionL : (∀ a ∈ alts, StrSort.Le a d) → StrSort.Le (.union alts) d
   /-- `C-UnionR`: a subsort of an alternative is a subsort of the union -/
@@ -65,11 +69,16 @@ inductive StrSort.Le : StrSort → StrSort → Prop
   /-- `C-WithoutR`: a subsort of `d` none of whose strings contain the characters `cs` is a subsort
   of `d` without them -/
   | withoutR : StrSort.Le c d → (∀ ch ∈ cs, c.chars ch = false) → StrSort.Le c (.without d cs)
+  /-- `C-FromL`: restricting the characters makes a sort smaller -/
+  | onlyL : StrSort.Le c d → StrSort.Le (.only c cs) d
+  /-- `C-FromR`: a subsort of `d` whose strings contain only the characters `cs` is a subsort of `d`
+  restricted to them -/
+  | onlyR : StrSort.Le c d → c.within cs = true → StrSort.Le c (.only d cs)
 
 instance : LE StrSort := ⟨StrSort.Le⟩
 
-/-- `⊢ c strsort`: string sort formation. Tuples must be character-delimited, and unions
-prefix-discriminated. -/
+/-- `⊢ c strsort`: string sort formation. A string must split into the fields of a tuple in one way,
+and belong to at most one alternative of a union. -/
 inductive StrSort.Wf : StrSort → Prop
   /-- `SS-Str` -/
   | str : StrSort.Wf .str
@@ -85,12 +94,16 @@ inductive StrSort.Wf : StrSort → Prop
   ends at the first occurrence of `δ` -/
   | tuple : StrSort.Wf c → c.chars δ = false → StrSort.Wf (.tuple y e r) →
       StrSort.Wf (.tuple x c ((δ, y, e) :: r))
-  /-- `SS-Union`: the alternatives have pairwise disjoint discriminators, so that a string's prefix
-  determines the one alternative that can admit it -/
+  /-- `SS-NumTuple`: what follows the number may not begin with a character that could continue it,
+  so that the number ends where a unary `+` stops reading -/
+  | numTuple : StrSort.Wf c → c.endsNum = true → StrSort.Wf (.numTuple x pos y c)
+  /-- `SS-Union`: the alternatives are pairwise apart, so that at most one of them admits a string -/
   | union : (∀ a ∈ alts, StrSort.Wf a) →
-      alts.Pairwise (fun a b => a.disc.disjoint b.disc = true) → StrSort.Wf (.union alts)
+      alts.Pairwise (fun a b => a.apart b = true) → StrSort.Wf (.union alts)
   /-- `SS-Without` -/
   | without : StrSort.Wf c → StrSort.Wf (.without c cs)
+  /-- `SS-From` -/
+  | only : StrSort.Wf c → StrSort.Wf (.only c cs)
 
 /-- `q ≤ q'`: subsorting. -/
 inductive IdxSort.Le : IdxSort → IdxSort → Prop
@@ -200,7 +213,7 @@ mutual
 inductive WfClause (Δ : PCtx) : Ctx → Clause → Prop
   /-- `CL-Formula` -/
   | holds : WfFormula Δ Ω φ → WfClause Δ Ω (.holds φ)
-  /-- `CL-Case`: the branches cover the sort of `e`, and their sorts are told apart by prefixes.
+  /-- `CL-Case`: the branches cover the sort of `e`, and their sorts are separate.
   Each branch is checked for a variable of its sort. -/
   | cases : e.sortIn Δ Ω = some (.str c) → c ≤ Branch.sort bs → (∀ b ∈ bs, b.c.Wf) →
       (bs.map (·.c)).Pairwise (fun c d => c.separate d = true) →
@@ -218,12 +231,12 @@ def Root.Wf (Δ : PCtx) (Ω : Ctx) : Option (Root (List Clause)) → Prop
   | some r => r.c.Wf ∧ WfClauses Δ (.var r.x (.str r.c) :: Ω) r.φ
 
 /-- The key families `Fs` of a node type with labels `ls` are *separate*: no family's key sort can
-admit a label, and no two families' key sorts can admit the same string. Both are decided by the
-discriminators of the key sorts, as for the alternatives of a union, so a key of the node belongs to
+admit a label, and no two families' key sorts can admit the same string. Both are decided by
+`StrSort.apart`, as for the alternatives of a union, so a key of the node belongs to
 at most one family, and never to a family if it is a label. -/
 def Family.Separate {G α : Type} (ls : List String) (Fs : List (Family G α)) : Prop :=
-  (∀ F ∈ Fs, ∀ l ∈ ls, F.c.disc.disjoint (.exact l.toList) = true) ∧
-    (Fs.map (·.c)).Pairwise (fun a b => a.disc.disjoint b.disc = true)
+  (∀ F ∈ Fs, ∀ l ∈ ls, F.c.apart (.lit l) = true) ∧
+    (Fs.map (·.c)).Pairwise (fun a b => a.apart b = true)
 
 /-- `Δ; Ω | Γ ⊢ τ : κ`: kinding. -/
 inductive HasKind (Δ : PCtx) : Ctx → KCtx → Ty → Kind → Prop

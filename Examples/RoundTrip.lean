@@ -6,6 +6,7 @@ import Examples.Nodes
 import Examples.DataDictionary
 import Examples.Fields
 import Examples.Cases
+import Examples.Flags
 
 /-!
 # Round trips through the pretty printer
@@ -95,6 +96,8 @@ elab "#test_roundtrip " c:ident : command => do
 #test_roundtrip Fields.Renamed
 #test_roundtrip Cases.Dict
 #test_roundtrip Cases.Nested
+#test_roundtrip Flags.Links
+#test_roundtrip Flags.Tags
 #test_roundtrip Accept.sortedOperator
 #test_roundtrip PackedKeys.Visits
 

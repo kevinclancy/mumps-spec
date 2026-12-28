@@ -35,6 +35,11 @@ theorem StrSort.Le.refl : ∀ (c : StrSort), c ≤ c
   | .union alts => .unionL fun a ha => .unionR ha (StrSort.Le.reflAll alts a ha)
   | .without c cs => .withoutR (.withoutL (StrSort.Le.refl c)) fun ch hch => by
       simp [StrSort.chars, hch]
+  | .numTuple _ _ _ c => .numTuple id (StrSort.Le.refl c)
+  | .only c cs => .onlyR (.onlyL (StrSort.Le.refl c)) <| StrSort.within_iff.mpr
+      ⟨rfl, fun ch hch => by
+        simp only [StrSort.chars, Bool.and_eq_true, List.contains_iff_mem] at hch
+        exact hch.2⟩
 theorem StrSort.Le.reflRest : ∀ (rest : List (Char × String × StrSort)) (x : String) (c : StrSort),
     c ≤ c → StrSort.tuple x c rest ≤ StrSort.tuple x c rest
   | [], _, _, hc => .field hc
@@ -50,7 +55,8 @@ mutual
 /-- A sort of canonical numbers is a sort of nonempty strings. -/
 theorem StrSort.numeric_nonempty {pos : Bool} : ∀ (c : StrSort), c.numeric pos = true →
     c.nonempty = true
-  | .str, h | .strPlus, h | .tuple _ _ (_ :: _), h => by simp [StrSort.numeric] at h
+  | .str, h | .strPlus, h | .tuple _ _ (_ :: _), h | .numTuple .., h => by
+    simp [StrSort.numeric] at h
   | .lit s, h => by
     simp only [StrSort.numeric] at h
     simp only [StrSort.nonempty, bne_iff_ne, ne_eq]
@@ -62,7 +68,7 @@ theorem StrSort.numeric_nonempty {pos : Bool} : ∀ (c : StrSort), c.numeric pos
   | .union alts, h => by
     simp only [StrSort.numeric] at h
     simpa only [StrSort.nonempty] using StrSort.numericAll_nonempty alts h
-  | .without c _, h => by
+  | .without c _, h | .only c _, h => by
     simp only [StrSort.numeric] at h
     simpa only [StrSort.nonempty] using StrSort.numeric_nonempty c h
 theorem StrSort.numericAll_nonempty {pos : Bool} : ∀ (alts : List StrSort),
@@ -78,7 +84,8 @@ mutual
 /-- The characters of a sort of canonical numbers. -/
 theorem StrSort.numeric_chars {pos : Bool} {ch : Char} : ∀ (c : StrSort), c.numeric pos = true →
     c.chars ch = true → isNumChar pos ch = true
-  | .str, h, _ | .strPlus, h, _ | .tuple _ _ (_ :: _), h, _ => by simp [StrSort.numeric] at h
+  | .str, h, _ | .strPlus, h, _ | .tuple _ _ (_ :: _), h, _ | .numTuple .., h, _ => by
+    simp [StrSort.numeric] at h
   | .lit s, h, hc => by
     simp only [StrSort.numeric] at h
     simp only [StrSort.chars, List.contains_iff_mem] at hc
@@ -93,7 +100,7 @@ theorem StrSort.numeric_chars {pos : Bool} {ch : Char} : ∀ (c : StrSort), c.nu
     simp only [StrSort.numeric] at h
     simp only [StrSort.chars] at hc
     exact StrSort.numericAll_chars alts h hc
-  | .without c _, h, hc => by
+  | .without c _, h, hc | .only c _, h, hc => by
     simp only [StrSort.numeric] at h
     simp only [StrSort.chars, Bool.and_eq_true] at hc
     exact StrSort.numeric_chars c h hc.1
@@ -113,7 +120,8 @@ mutual
 /-- A sort of positive canonical numbers is a sort of canonical numbers. -/
 theorem StrSort.numeric_mono {p q : Bool} (hpq : p = true → q = true) : ∀ (c : StrSort),
     c.numeric q = true → c.numeric p = true
-  | .str, h | .strPlus, h | .tuple _ _ (_ :: _), h => by simp [StrSort.numeric] at h
+  | .str, h | .strPlus, h | .tuple _ _ (_ :: _), h | .numTuple .., h => by
+    simp [StrSort.numeric] at h
   | .lit s, h => by
     simp only [StrSort.numeric] at h ⊢
     exact isCanon_mono hpq h
@@ -122,7 +130,7 @@ theorem StrSort.numeric_mono {p q : Bool} (hpq : p = true → q = true) : ∀ (c
     cases p with
     | false => rfl
     | true => rw [hpq rfl] at h; exact h
-  | .tuple _ c [], h | .without c _, h => by
+  | .tuple _ c [], h | .without c _, h | .only c _, h => by
     simp only [StrSort.numeric] at h ⊢
     exact StrSort.numeric_mono hpq c h
   | .union alts, h => by
@@ -136,11 +144,77 @@ theorem StrSort.numericAll_mono {p q : Bool} (hpq : p = true → q = true) :
     exact ⟨StrSort.numeric_mono hpq a h.1, StrSort.numericAll_mono hpq r h.2⟩
 end
 
+mutual
+/-- A sort of canonical numbers has finitely many characters. -/
+theorem StrSort.numeric_finite {pos : Bool} : ∀ (c : StrSort), c.numeric pos = true →
+    c.charList.isSome = true
+  | .str, h | .strPlus, h | .tuple _ _ (_ :: _), h | .numTuple .., h => by
+    simp [StrSort.numeric] at h
+  | .lit _, _ | .num _, _ | .only _ _, _ => rfl
+  | .tuple _ c [], h => by
+    have := StrSort.numeric_finite c (by simpa only [StrSort.numeric] using h)
+    obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp this
+    simp [StrSort.charList, StrSort.charListRest, hl, appendAll]
+  | .union alts, h => StrSort.numericAll_finite alts (by simpa only [StrSort.numeric] using h)
+  | .without c _, h => by
+    simpa [StrSort.charList] using
+      StrSort.numeric_finite c (by simpa only [StrSort.numeric] using h)
+theorem StrSort.numericAll_finite {pos : Bool} : ∀ (alts : List StrSort),
+    StrSort.numericAll pos alts = true → (StrSort.charListAny alts).isSome = true
+  | [], _ => rfl
+  | a :: r, h => by
+    simp only [StrSort.numericAll, Bool.and_eq_true] at h
+    obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp (StrSort.numeric_finite a h.1)
+    obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp (StrSort.numericAll_finite r h.2)
+    simp [StrSort.charListAny, hl, hm, appendAll]
+end
+
+mutual
+/-- The first characters of a sort of canonical numbers. -/
+theorem StrSort.numeric_first {pos : Bool} {ch : Char} : ∀ (c : StrSort), c.numeric pos = true →
+    c.first ch = true → isCanonPrefix pos [ch] = true
+  | .str, h, _ | .strPlus, h, _ | .tuple _ _ (_ :: _), h, _ | .numTuple .., h, _ => by
+    simp [StrSort.numeric] at h
+  | .lit s, h, hc => by
+    simp only [StrSort.numeric] at h
+    simp only [StrSort.first, beq_iff_eq] at hc
+    cases hs : s.toList with
+    | nil => simp [hs] at hc
+    | cons a l =>
+      simp only [hs, List.head?_cons, Option.some.injEq] at hc
+      subst hc
+      exact isCanonPrefix_iff.mpr ⟨l, by simpa [hs] using h⟩
+  | .num q, h, hc => isCanonPrefix_mono (q := q) (by
+      rintro rfl; simpa only [StrSort.numeric, Bool.not_true, Bool.false_or] using h) hc
+  | .tuple _ c [], h, hc => by
+    simp only [StrSort.numeric] at h
+    simp only [StrSort.first] at hc
+    exact StrSort.numeric_first c h hc
+  | .union alts, h, hc => by
+    simp only [StrSort.numeric] at h
+    simp only [StrSort.first] at hc
+    exact StrSort.numericAll_first alts h hc
+  | .without c _, h, hc | .only c _, h, hc => by
+    simp only [StrSort.numeric] at h
+    simp only [StrSort.first, Bool.and_eq_true] at hc
+    exact StrSort.numeric_first c h hc.1
+theorem StrSort.numericAll_first {pos : Bool} {ch : Char} : ∀ (alts : List StrSort),
+    StrSort.numericAll pos alts = true → StrSort.firstAny alts ch = true →
+    isCanonPrefix pos [ch] = true
+  | [], _, hc => by simp [StrSort.firstAny] at hc
+  | a :: r, h, hc => by
+    simp only [StrSort.numericAll, Bool.and_eq_true] at h
+    simp only [StrSort.firstAny, Bool.or_eq_true] at hc
+    rcases hc with hc | hc
+    · exact StrSort.numeric_first a h.1 hc
+    · exact StrSort.numericAll_first r h.2 hc
+end
+
 /-- A subsort of a sort of canonical numbers is a sort of canonical numbers. -/
 theorem StrSort.Le.numeric {c d : StrSort} {pos : Bool} (h : c ≤ d) (hd : d.numeric pos = true) :
     c.numeric pos = true := by
   induction h with
-  | str | strPlus | tuple => simp [StrSort.numeric] at hd
+  | str | strPlus | tuple | numTuple => simp [StrSort.numeric] at hd
   | @num _ q h =>
     refine StrSort.numeric_mono (q := q) ?_ _ h
     rintro rfl
@@ -153,8 +227,8 @@ theorem StrSort.Le.numeric {c d : StrSort} {pos : Bool} (h : c ≤ d) (hd : d.nu
   | unionR ha _ ih =>
     simp only [StrSort.numeric, StrSort.numericAll_eq, List.all_eq_true] at hd
     exact ih (hd _ ha)
-  | withoutL _ ih => simp only [StrSort.numeric]; exact ih hd
-  | withoutR _ _ ih => simp only [StrSort.numeric] at hd; exact ih hd
+  | withoutL _ ih | onlyL _ ih => simp only [StrSort.numeric]; exact ih hd
+  | withoutR _ _ ih | onlyR _ _ ih => simp only [StrSort.numeric] at hd; exact ih hd
 
 /-- A subsort of a sort of nonempty strings is a sort of nonempty strings. -/
 theorem StrSort.Le.nonempty {c d : StrSort} (h : c ≤ d) (hd : d.nonempty = true) :
@@ -165,15 +239,15 @@ theorem StrSort.Le.nonempty {c d : StrSort} (h : c ≤ d) (hd : d.nonempty = tru
   | num h => exact StrSort.numeric_nonempty _ h
   | lit => exact hd
   | field _ ih => exact ih (by simpa [StrSort.nonempty] using hd)
-  | tuple => rfl
+  | tuple | numTuple => rfl
   | unionL _ ih =>
     simp only [StrSort.nonempty, StrSort.nonemptyAll_eq, List.all_eq_true]
     exact fun a ha => ih a ha hd
   | unionR ha _ ih =>
     simp only [StrSort.nonempty, StrSort.nonemptyAll_eq, List.all_eq_true] at hd
     exact ih (hd _ ha)
-  | withoutL _ ih => exact ih hd
-  | withoutR _ _ ih => exact ih hd
+  | withoutL _ ih | onlyL _ ih => exact ih hd
+  | withoutR _ _ ih | onlyR _ _ ih => exact ih hd
 
 /-- The characters of a subsort are characters of the sort. -/
 theorem StrSort.Le.chars {c d : StrSort} (h : c ≤ d) {ch : Char} (hc : c.chars ch = true) :
@@ -191,6 +265,9 @@ theorem StrSort.Le.chars {c d : StrSort} (h : c ≤ d) {ch : Char} (hc : c.chars
     · exact Or.inl (Or.inl (ih₀ hc))
     · exact Or.inl (Or.inr hc)
     · exact Or.inr (ih₁ hc)
+  | numTuple hpos _ ih =>
+    simp only [StrSort.chars, Bool.or_eq_true] at hc ⊢
+    exact hc.imp (isNumChar_mono hpos) ih
   | unionL _ ih =>
     simp only [StrSort.chars, StrSort.charsAny_eq, List.any_eq_true] at hc
     obtain ⟨a, ha, hc⟩ := hc
@@ -198,9 +275,12 @@ theorem StrSort.Le.chars {c d : StrSort} (h : c ≤ d) {ch : Char} (hc : c.chars
   | unionR ha _ ih =>
     simp only [StrSort.chars, StrSort.charsAny_eq, List.any_eq_true]
     exact ⟨_, ha, ih hc⟩
-  | withoutL _ ih =>
+  | withoutL _ ih | onlyL _ ih =>
     simp only [StrSort.chars, Bool.and_eq_true] at hc
     exact ih hc.1
+  | onlyR _ hw ih =>
+    simp only [StrSort.chars, Bool.and_eq_true, List.contains_iff_mem]
+    exact ⟨ih hc, (StrSort.within_iff.mp hw).2 _ hc⟩
   | @withoutR _ _ cs _ hcs ih =>
     simp only [StrSort.chars, Bool.and_eq_true, Bool.not_eq_true']
     refine ⟨ih hc, ?_⟩
@@ -208,22 +288,150 @@ theorem StrSort.Le.chars {c d : StrSort} (h : c ≤ d) {ch : Char} (hc : c.chars
     · rfl
     · rw [hcs ch (List.contains_iff_mem.mp hm)] at hc; cases hc
 
+/-- A subsort of a sort with finitely many characters has finitely many. -/
+theorem StrSort.Le.finite {c d : StrSort} (h : c ≤ d) (hd : d.charList.isSome = true) :
+    c.charList.isSome = true := by
+  have app : ∀ {a b : Option (List Char)},
+      (appendAll a b).isSome = true ↔ a.isSome = true ∧ b.isSome = true := by
+    intro a b; cases a <;> cases b <;> simp [appendAll]
+  have any : ∀ {alts : List StrSort}, (StrSort.charListAny alts).isSome = true ↔
+      ∀ a ∈ alts, a.charList.isSome = true := by
+    intro alts
+    induction alts with
+    | nil => simp [StrSort.charListAny]
+    | cons a r ih => simp [StrSort.charListAny, app, ih]
+  induction h with
+  | str | strPlus => simp [StrSort.charList] at hd
+  | num h => exact StrSort.numeric_finite _ h
+  | lit => exact hd
+  | field _ ih =>
+    simp only [StrSort.charList, app] at hd ⊢
+    exact ⟨ih hd.1, hd.2⟩
+  | tuple _ _ ih₀ ih₁ =>
+    simp only [StrSort.charList, StrSort.charListRest, app] at hd ih₁ ⊢
+    exact ⟨ih₀ hd.1, rfl, ih₁ hd.2.2⟩
+  | numTuple _ _ ih => simp only [StrSort.charList, app] at hd ⊢; exact ⟨rfl, ih hd.2⟩
+  | unionL _ ih => exact any.mpr fun a ha => ih a ha hd
+  | unionR ha _ ih => exact ih (any.mp hd _ ha)
+  | withoutL _ ih => simpa [StrSort.charList] using ih hd
+  | withoutR _ _ ih => exact ih (by simpa [StrSort.charList] using hd)
+  | onlyL => rfl
+  | onlyR _ hw _ => exact (StrSort.within_iff.mp hw).1
+
+/-- A subsort of a sort whose strings contain only the characters `cs` is another one. -/
+theorem StrSort.Le.within {c d : StrSort} {cs : List Char} (h : c ≤ d) (hd : d.within cs = true) :
+    c.within cs = true :=
+  have ⟨h₁, h₂⟩ := StrSort.within_iff.mp hd
+  StrSort.within_iff.mpr ⟨h.finite h₁, fun ch hc => h₂ ch (h.chars hc)⟩
+
+mutual
+/-- The first characters of a sort are characters of the sort. -/
+theorem StrSort.first_chars {ch : Char} : ∀ (c : StrSort), c.first ch = true → c.chars ch = true
+  | .str, _ | .strPlus, _ => rfl
+  | .lit s, h => by
+    simp only [StrSort.first, beq_iff_eq] at h
+    simpa [StrSort.chars] using List.mem_of_mem_head? h
+  | .num pos, h => by
+    obtain ⟨t, ht⟩ := isCanonPrefix_iff.mp h
+    exact isCanon_chars ht ch (by simp)
+  | .tuple _ c [], h => by
+    simp only [StrSort.first] at h
+    rw [StrSort.chars_tuple_nil]; exact StrSort.first_chars c h
+  | .tuple _ c ((d, y, e) :: r), h => by
+    simp only [StrSort.first, Bool.or_eq_true, Bool.and_eq_true] at h
+    simp only [StrSort.chars_tuple_cons, Bool.or_eq_true]
+    exact .inl (h.imp (StrSort.first_chars c) (·.2))
+  | .numTuple _ pos _ e, h => by
+    obtain ⟨t, ht⟩ := isCanonPrefix_iff.mp h
+    simp only [StrSort.chars, Bool.or_eq_true]
+    exact .inl (isCanon_chars ht ch (by simp))
+  | .union alts, h => StrSort.firstAny_chars alts h
+  | .without c _, h | .only c _, h => by
+    simp only [StrSort.first, Bool.and_eq_true] at h
+    simp only [StrSort.chars, Bool.and_eq_true]
+    exact ⟨StrSort.first_chars c h.1, h.2⟩
+theorem StrSort.firstAny_chars {ch : Char} : ∀ (alts : List StrSort),
+    StrSort.firstAny alts ch = true → StrSort.charsAny alts ch = true
+  | [], h => by simp [StrSort.firstAny] at h
+  | a :: r, h => by
+    simp only [StrSort.firstAny, Bool.or_eq_true] at h
+    simp only [StrSort.charsAny, Bool.or_eq_true]
+    exact h.imp (StrSort.first_chars a) (StrSort.firstAny_chars r)
+end
+
+/-- The first characters of a subsort are first characters of the sort. -/
+theorem StrSort.Le.first {c d : StrSort} (h : c ≤ d) {ch : Char} (hc : c.first ch = true) :
+    d.first ch = true := by
+  induction h with
+  | str | strPlus => rfl
+  | num h => exact StrSort.numeric_first _ h hc
+  | lit => exact hc
+  | field _ ih => simp only [StrSort.first] at hc ⊢; exact ih hc
+  | @tuple c₀ d₀ _ _ _ _ _ _ _ _ _ h₀ _ ih₀ _ =>
+    simp only [StrSort.first, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hc ⊢
+    refine hc.imp ih₀ fun ⟨hn, hδ⟩ => ⟨?_, hδ⟩
+    cases hd : d₀.nonempty
+    · rfl
+    · rw [StrSort.Le.nonempty h₀ hd] at hn; cases hn
+  | numTuple hpos _ _ => simp only [StrSort.first] at hc ⊢; exact isCanonPrefix_mono hpos hc
+  | unionL _ ih =>
+    simp only [StrSort.first, StrSort.firstAny_eq, List.any_eq_true] at hc
+    obtain ⟨a, ha, hc⟩ := hc
+    exact ih a ha hc
+  | unionR ha _ ih =>
+    simp only [StrSort.first, StrSort.firstAny_eq, List.any_eq_true]
+    exact ⟨_, ha, ih hc⟩
+  | withoutL _ ih | onlyL _ ih =>
+    simp only [StrSort.first, Bool.and_eq_true] at hc
+    exact ih hc.1
+  | @withoutR c _ cs _ hcs ih =>
+    simp only [StrSort.first, Bool.and_eq_true, Bool.not_eq_true']
+    refine ⟨ih hc, ?_⟩
+    cases hm : cs.contains ch
+    · rfl
+    · have := StrSort.first_chars c hc
+      rw [hcs ch (List.contains_iff_mem.mp hm)] at this; cases this
+  | @onlyR c _ _ _ hw ih =>
+    simp only [StrSort.first, Bool.and_eq_true, List.contains_iff_mem]
+    exact ⟨ih hc, (StrSort.within_iff.mp hw).2 _ (StrSort.first_chars c hc)⟩
+
+/-- If the strings of `d` do not continue a number, those of a subsort do not either. -/
+theorem StrSort.Le.endsNum {c d : StrSort} (h : c ≤ d) (hd : d.endsNum = true) :
+    c.endsNum = true := by
+  simp only [StrSort.endsNum, List.all_eq_true, Bool.not_eq_true'] at hd ⊢
+  intro ch hch
+  cases hc : c.first ch
+  · rfl
+  · rw [← hd ch hch, h.first hc]
+
 mutual
 /-- The characters of a field are characters of the tuple. -/
-theorem StrSort.proj_chars {after : Option Char} {ch : Char} : ∀ {c c' : StrSort}
-    {before : List Char}, c.proj before after = some c' → c'.chars ch = true → c.chars ch = true
-  | .tuple x c rest, c', before, h, hc => StrSort.projRest_chars (x := x) h hc
-  | .union alts, c', before, h, hc => by
+theorem StrSort.proj_chars {s : Slot} {ch : Char} : ∀ {c c' : StrSort},
+    c.proj s = some c' → c'.chars ch = true → c.chars ch = true
+  | .tuple x c rest, c', h, hc => by
+    cases s with
+    | piece before after => exact StrSort.projRest_chars (x := x) h hc
+    | num | rest => simp [StrSort.proj] at h
+  | .numTuple x pos y e, c', h, hc => by
+    cases s <;> simp only [StrSort.proj, StrSort.projNum] at h
+    · cases h
+    all_goals
+      split at h
+      · simp only [Option.some.injEq] at h; subst h
+        simp only [StrSort.chars, Bool.or_eq_true] at hc ⊢
+        first | exact .inl hc | exact .inr hc
+      · cases h
+  | .union alts, c', h, hc => by
     simp only [StrSort.proj, Option.map_eq_some_iff] at h
     obtain ⟨bs, hbs, rfl⟩ := h
     simp only [StrSort.chars] at hc ⊢
     exact StrSort.projAll_chars hbs hc
-  | .without c cs, c', before, h, hc => by
+  | .without c cs, c', h, hc | .only c cs, c', h, hc => by
     simp only [StrSort.proj, Option.map_eq_some_iff] at h
     obtain ⟨d, hd, rfl⟩ := h
     simp only [StrSort.chars, Bool.and_eq_true] at hc ⊢
     exact ⟨StrSort.proj_chars hd hc.1, hc.2⟩
-  | .str, _, _, h, _ | .strPlus, _, _, h, _ | .lit _, _, _, h, _ | .num _, _, _, h, _ => by
+  | .str, _, h, _ | .strPlus, _, h, _ | .lit _, _, h, _ | .num _, _, h, _ => by
     simp [StrSort.proj] at h
 
 theorem StrSort.projRest_chars {after : Option Char} {ch : Char} :
@@ -249,11 +457,11 @@ theorem StrSort.projRest_chars {after : Option Char} {ch : Char} :
     · simp at h
   | [], _, _, _, _ :: _, h, _ => by simp [StrSort.projRest] at h
 
-theorem StrSort.projAll_chars {after : Option Char} {ch : Char} : ∀ {alts bs : List StrSort}
-    {before : List Char}, StrSort.projAll before after alts = some bs →
+theorem StrSort.projAll_chars {s : Slot} {ch : Char} : ∀ {alts bs : List StrSort},
+    StrSort.projAll s alts = some bs →
     StrSort.charsAny bs ch = true → StrSort.charsAny alts ch = true
-  | [], bs, _, h, hc => by cases h; exact hc
-  | a :: r, bs, _, h, hc => by
+  | [], bs, h, hc => by cases h; exact hc
+  | a :: r, bs, h, hc => by
     simp only [StrSort.projAll] at h
     split at h
     · rename_i b bs' hb hbs
@@ -263,17 +471,94 @@ theorem StrSort.projAll_chars {after : Option Char} {ch : Char} : ∀ {alts bs :
     · simp at h
 end
 
+theorem appendAll_isSome {a b : Option (List Char)} :
+    (appendAll a b).isSome = true ↔ a.isSome = true ∧ b.isSome = true := by
+  cases a <;> cases b <;> simp [appendAll]
+
+mutual
+/-- A field of a sort with finitely many characters has finitely many. -/
+theorem StrSort.proj_finite {s : Slot} : ∀ {c c' : StrSort}, c.proj s = some c' →
+    c.charList.isSome = true → c'.charList.isSome = true
+  | .tuple x c rest, c', h, hc => by
+    cases s with
+    | piece before after => exact StrSort.projRest_finite (x := x) h hc
+    | num | rest => simp [StrSort.proj] at h
+  | .numTuple x pos y e, c', h, hc => by
+    simp only [StrSort.charList, appendAll_isSome] at hc
+    cases s <;> simp only [StrSort.proj, StrSort.projNum] at h
+    · cases h
+    all_goals
+      split at h
+      · simp only [Option.some.injEq] at h; subst h
+        first | exact hc.2 | rfl
+      · cases h
+  | .union alts, c', h, hc => by
+    simp only [StrSort.proj, Option.map_eq_some_iff] at h
+    obtain ⟨bs, hbs, rfl⟩ := h
+    exact StrSort.projAll_finite hbs hc
+  | .without c cs, c', h, hc => by
+    simp only [StrSort.proj, Option.map_eq_some_iff] at h
+    obtain ⟨d, hd, rfl⟩ := h
+    simpa [StrSort.charList] using
+      StrSort.proj_finite hd (by simpa [StrSort.charList] using hc)
+  | .only c cs, c', h, _ => by
+    simp only [StrSort.proj, Option.map_eq_some_iff] at h
+    obtain ⟨d, _, rfl⟩ := h
+    rfl
+  | .str, _, h, _ | .strPlus, _, h, _ | .lit _, _, h, _ | .num _, _, h, _ => by
+    simp [StrSort.proj] at h
+theorem StrSort.projRest_finite {after : Option Char} :
+    ∀ {rest : List (Char × String × StrSort)} {x : String} {c c' : StrSort} {before : List Char},
+    StrSort.projRest after c rest before = some c' →
+    (StrSort.tuple x c rest).charList.isSome = true → c'.charList.isSome = true
+  | [], x, c, c', [], h, hc => by
+    simp only [StrSort.charList, appendAll_isSome] at hc
+    simp only [StrSort.projRest] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h; exact hc.1
+    · simp at h
+  | (δ, y, e) :: r, x, c, c', [], h, hc => by
+    simp only [StrSort.charList, appendAll_isSome] at hc
+    simp only [StrSort.projRest] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h; exact hc.1
+    · simp at h
+  | (δ, y, e) :: r, x, c, c', _ :: ds, h, hc => by
+    simp only [StrSort.charList, StrSort.charListRest, appendAll_isSome] at hc
+    simp only [StrSort.projRest] at h
+    split at h
+    · exact StrSort.projRest_finite (x := y) h
+        (by simpa only [StrSort.charList, appendAll_isSome] using hc.2.2)
+    · simp at h
+  | [], _, _, _, _ :: _, h, _ => by simp [StrSort.projRest] at h
+theorem StrSort.projAll_finite {s : Slot} : ∀ {alts bs : List StrSort},
+    StrSort.projAll s alts = some bs → (StrSort.charListAny alts).isSome = true →
+    (StrSort.charListAny bs).isSome = true
+  | [], bs, h, hc => by cases h; exact hc
+  | a :: r, bs, h, hc => by
+    simp only [StrSort.charListAny, appendAll_isSome] at hc
+    simp only [StrSort.projAll] at h
+    split at h
+    · rename_i b bs' hb hbs
+      simp only [Option.some.injEq] at h; subst h
+      simp only [StrSort.charListAny, appendAll_isSome]
+      exact ⟨StrSort.proj_finite hb hc.1, StrSort.projAll_finite hbs hc.2⟩
+    · simp at h
+end
+
 /-- **Subsorts have the fields of their supersorts.** If the strings of `d` have a field, those of
 a subsort `c` have a field at the same slot, and its sort is a subsort. So a formula about a field
 of a variable of sort `d` still makes sense after the variable is replaced by one of sort `c`,
 whatever the fields of `c` are called. -/
-theorem StrSort.Le.proj {after : Option Char} {c d : StrSort} (h : c ≤ d) :
-    ∀ {before : List Char} {d' : StrSort}, d.proj before after = some d' →
-    ∃ c', c.proj before after = some c' ∧ c' ≤ d' := by
+theorem StrSort.Le.proj {c d : StrSort} (h : c ≤ d) :
+    ∀ {s : Slot} {d' : StrSort}, d.proj s = some d' → ∃ c', c.proj s = some c' ∧ c' ≤ d' := by
   induction h with
   | str | strPlus | lit | num => intro _ _ h; simp [StrSort.proj] at h
   | @field c d x y hle _ =>
-    intro before d' h
+    intro s d' h
+    cases s with
+    | num | rest => simp [StrSort.proj] at h
+    | piece before after => ?_
     cases before with
     | cons _ _ => simp [StrSort.proj, StrSort.projRest] at h
     | nil =>
@@ -287,7 +572,10 @@ theorem StrSort.Le.proj {after : Option Char} {c d : StrSort} (h : c ≤ d) :
       cases hc : c₀.chars δ
       · rfl
       · rw [StrSort.Le.chars hle₀ hc] at hd; cases hd
-    intro before d' h
+    intro s d' h
+    cases s with
+    | num | rest => simp [StrSort.proj] at h
+    | piece before after => ?_
     cases before with
     | nil =>
       simp only [StrSort.proj, StrSort.projRest] at h ⊢
@@ -301,12 +589,26 @@ theorem StrSort.Le.proj {after : Option Char} {c d : StrSort} (h : c ≤ d) :
       split at h
       · rename_i ha
         rw [ite_eq_left ⟨ha.1, hδ ha.2⟩]
-        exact ih (by simpa only [StrSort.proj] using h)
+        have := ih (s := .piece ds after) (d' := d') (by simpa only [StrSort.proj] using h)
+        simpa only [StrSort.proj] using this
       · simp at h
+  | @numTuple pos' pos c d x y x' y' hpos hle _ =>
+    intro s d' h
+    cases s <;> simp only [StrSort.proj, StrSort.projNum] at h ⊢
+    · cases h
+    all_goals
+      split at h
+      · next he =>
+        simp only [Option.some.injEq] at h; subst h
+        simp only [hle.endsNum he, ite_true, Option.some.injEq, exists_eq_left']
+        first
+          | exact hle
+          | exact .num (by cases pos' <;> simp_all [StrSort.numeric])
+      · cases h
   | @unionL alts d _ ih =>
-    intro before d' h
+    intro s d' h
     have : ∀ l : List StrSort, (∀ a ∈ l, a ∈ alts) →
-        ∃ bs, StrSort.projAll before after l = some bs ∧ ∀ b ∈ bs, b ≤ d' := by
+        ∃ bs, StrSort.projAll s l = some bs ∧ ∀ b ∈ bs, b ≤ d' := by
       intro l hl
       induction l with
       | nil => exact ⟨[], rfl, by simp⟩
@@ -321,18 +623,30 @@ theorem StrSort.Le.proj {after : Option Char} {c d : StrSort} (h : c ≤ d) :
     obtain ⟨bs, hbs, hles⟩ := this alts fun _ ha => ha
     exact ⟨.union bs, by simp [StrSort.proj, hbs], .unionL hles⟩
   | unionR ha _ ih =>
-    intro before d' h
+    intro s d' h
     simp only [StrSort.proj, Option.map_eq_some_iff] at h
     obtain ⟨bs, hbs, rfl⟩ := h
     obtain ⟨b, hb, hab⟩ := StrSort.projAll_mem hbs ha
     obtain ⟨c', hc', hle⟩ := ih hab
     exact ⟨c', hc', .unionR hb hle⟩
+  | @onlyL _ _ cs _ ih =>
+    intro s d' h
+    obtain ⟨c', hc', hle⟩ := ih h
+    exact ⟨.only c' cs, by simp [StrSort.proj, hc'], .onlyL hle⟩
+  | @onlyR c _ cs hle' hw ih =>
+    intro s d' h
+    simp only [StrSort.proj, Option.map_eq_some_iff] at h
+    obtain ⟨d'', hd'', rfl⟩ := h
+    obtain ⟨c', hc', hle⟩ := ih hd''
+    have ⟨hf, hcs⟩ := StrSort.within_iff.mp hw
+    exact ⟨c', hc', .onlyR hle (StrSort.within_iff.mpr
+      ⟨StrSort.proj_finite hc' hf, fun ch hc => hcs ch (StrSort.proj_chars hc' hc)⟩)⟩
   | @withoutL _ _ cs _ ih =>
-    intro before d' h
+    intro s d' h
     obtain ⟨c', hc', hle⟩ := ih h
     exact ⟨.without c' cs, by simp [StrSort.proj, hc'], .withoutL hle⟩
   | withoutR _ hcs ih =>
-    intro before d' h
+    intro s d' h
     simp only [StrSort.proj, Option.map_eq_some_iff] at h
     obtain ⟨d'', hd'', rfl⟩ := h
     obtain ⟨c', hc', hle⟩ := ih hd''
@@ -342,9 +656,9 @@ theorem StrSort.Le.proj {after : Option Char} {c d : StrSort} (h : c ≤ d) :
     · rw [← hcs ch hch, StrSort.proj_chars hc' hc]
 
 /-! Transitivity is by induction on the second derivation. Where it ends with a rule for the shape
-of the middle sort (`C-Field`, `C-Tuple`, `C-UnionL`, `C-WithoutL`), the first derivation is
+of the middle sort (`C-Field`, `C-Tuple`, `C-NumTuple`, `C-UnionL`, `C-WithoutL`, `C-FromL`), the first derivation is
 inverted by an inner induction: it ends with the matching rule for that shape on the right, or
-with a rule for the shape of the subsort (`C-UnionL`, `C-WithoutL`), which the inner induction
+with a rule for the shape of the subsort (`C-UnionL`, `C-WithoutL`, `C-FromL`), which the inner induction
 pushes through. -/
 
 private theorem StrSort.Le.trans_field {c d e : StrSort} {y y' : String}
@@ -354,7 +668,8 @@ private theorem StrSort.Le.trans_field {c d e : StrSort} {y y' : String}
   | field h' => cases hD; exact .field (ih h')
   | unionL _ ih' => exact .unionL fun a ha => ih' a ha hD
   | withoutL _ ih' => exact .withoutL (ih' hD)
-  | str | strPlus | num | lit | tuple | unionR | withoutR => cases hD
+  | onlyL _ ih' => exact .onlyL (ih' hD)
+  | str | strPlus | num | lit | tuple | numTuple | unionR | withoutR | onlyR => cases hD
 
 private theorem StrSort.Le.trans_tuple {c d₀ d₁ e₀ e₁ : StrSort} {x x' y y' : String} {δ : Char}
     {r r' : List (Char × String × StrSort)} (h : c ≤ .tuple x d₀ ((δ, y, d₁) :: r))
@@ -366,7 +681,19 @@ private theorem StrSort.Le.trans_tuple {c d₀ d₁ e₀ e₁ : StrSort} {x x' y
   | tuple h₀ h₁ => cases hD; exact .tuple (ih₀ h₀) (ih₁ h₁)
   | unionL _ ih' => exact .unionL fun a ha => ih' a ha hD
   | withoutL _ ih' => exact .withoutL (ih' hD)
-  | str | strPlus | num | lit | field | unionR | withoutR => cases hD
+  | onlyL _ ih' => exact .onlyL (ih' hD)
+  | str | strPlus | num | lit | field | numTuple | unionR | withoutR | onlyR => cases hD
+
+private theorem StrSort.Le.trans_numTuple {c d e : StrSort} {x x' y y' : String} {p q : Bool}
+    (h : c ≤ .numTuple x p y d) (hpq : q = true → p = true)
+    (ih : ∀ {c : StrSort}, c ≤ d → c ≤ e) : c ≤ .numTuple x' q y' e := by
+  generalize hD : StrSort.numTuple x p y d = D at h
+  induction h with
+  | numTuple hp h' => cases hD; exact .numTuple (hp ∘ hpq) (ih h')
+  | unionL _ ih' => exact .unionL fun a ha => ih' a ha hD
+  | withoutL _ ih' => exact .withoutL (ih' hD)
+  | onlyL _ ih' => exact .onlyL (ih' hD)
+  | str | strPlus | num | lit | field | tuple | unionR | withoutR | onlyR => cases hD
 
 private theorem StrSort.Le.trans_union {c e : StrSort} {alts : List StrSort}
     (h : c ≤ .union alts) (ih : ∀ a ∈ alts, ∀ {c : StrSort}, c ≤ a → c ≤ e) : c ≤ e := by
@@ -375,7 +702,8 @@ private theorem StrSort.Le.trans_union {c e : StrSort} {alts : List StrSort}
   | unionR ha h' => cases hD; exact ih _ ha h'
   | unionL _ ih' => exact .unionL fun a ha => ih' a ha hD
   | withoutL _ ih' => exact .withoutL (ih' hD)
-  | str | strPlus | num | lit | field | tuple | withoutR => cases hD
+  | onlyL _ ih' => exact .onlyL (ih' hD)
+  | str | strPlus | num | lit | field | tuple | numTuple | withoutR | onlyR => cases hD
 
 private theorem StrSort.Le.trans_without {c d e : StrSort} {cs : List Char}
     (h : c ≤ .without d cs) (ih : ∀ {c : StrSort}, c ≤ d → c ≤ e) : c ≤ e := by
@@ -384,7 +712,18 @@ private theorem StrSort.Le.trans_without {c d e : StrSort} {cs : List Char}
   | withoutR h' => cases hD; exact ih h'
   | unionL _ ih' => exact .unionL fun a ha => ih' a ha hD
   | withoutL _ ih' => exact .withoutL (ih' hD)
-  | str | strPlus | num | lit | field | tuple | unionR => cases hD
+  | onlyL _ ih' => exact .onlyL (ih' hD)
+  | str | strPlus | num | lit | field | tuple | numTuple | unionR | onlyR => cases hD
+
+private theorem StrSort.Le.trans_only {c d e : StrSort} {cs : List Char}
+    (h : c ≤ .only d cs) (ih : ∀ {c : StrSort}, c ≤ d → c ≤ e) : c ≤ e := by
+  generalize hD : StrSort.only d cs = D at h
+  induction h with
+  | onlyR h' => cases hD; exact ih h'
+  | unionL _ ih' => exact .unionL fun a ha => ih' a ha hD
+  | withoutL _ ih' => exact .withoutL (ih' hD)
+  | onlyL _ ih' => exact .onlyL (ih' hD)
+  | str | strPlus | num | lit | field | tuple | numTuple | unionR | withoutR => cases hD
 
 theorem StrSort.Le.trans {c₁ c₂ c₃ : StrSort} (h₁ : c₁ ≤ c₂) (h₂ : c₂ ≤ c₃) : c₁ ≤ c₃ := by
   induction h₂ generalizing c₁ with
@@ -396,7 +735,10 @@ theorem StrSort.Le.trans {c₁ c₂ c₃ : StrSort} (h₁ : c₁ ≤ c₂) (h₂
   | tuple _ _ ih₀ ih₁ => exact trans_tuple h₁ ih₀ ih₁
   | unionL _ ih => exact trans_union h₁ ih
   | unionR ha _ ih => exact .unionR ha (ih h₁)
+  | numTuple hpq _ ih => exact trans_numTuple h₁ hpq ih
   | withoutL _ ih => exact trans_without h₁ ih
+  | onlyL _ ih => exact trans_only h₁ ih
+  | onlyR _ hw ih => exact .onlyR (ih h₁) (h₁.within hw)
   | withoutR _ hcs ih =>
     refine .withoutR (ih h₁) fun ch hch => ?_
     cases hc : StrSort.chars _ ch
